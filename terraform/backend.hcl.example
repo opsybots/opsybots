@@ -1,0 +1,7 @@
+# Copy to terraform/backend.hcl (gitignored), set your names, then per stack:
+#   terraform -chdir=terraform/<stack> init -backend-config=../backend.hcl
+#
+# These must match what the bootstrap stack creates:
+#   <resource_prefix>-terraform-state  /  <resource_prefix>-terraform-locks
+bucket         = "opsybots-terraform-state"
+dynamodb_table = "opsybots-terraform-locks"

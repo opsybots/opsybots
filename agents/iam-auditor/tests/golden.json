@@ -1,0 +1,1149 @@
+{
+  "scope": {
+    "aws_account_id": "111122223333",
+    "aws_region": "us-east-1",
+    "environment": "prod",
+    "scan_mode": null
+  },
+  "candidates": [
+    {
+      "finding_id": "iam-users-stale-console",
+      "severity": "low",
+      "title": "1 IAM users with console access not used in >90 days",
+      "description": "Found 1 console-enabled IAM users whose passwords have not been used in 90+ days. 0 of these have administrator-equivalent permissions. Stale credentials with admin power are a top-tier compromise vector.",
+      "resource": {
+        "type": "aws:iam:user",
+        "ids": [
+          "user-001"
+        ],
+        "region": null,
+        "total_count": 1
+      },
+      "evidence": {
+        "query": "credential_report filtered password_enabled=true and password_last_used < now-90d",
+        "raw": [
+          {
+            "username": "redacted-097",
+            "days_since_login": 323,
+            "last_login": "redacted-098",
+            "has_admin": false,
+            "_severity": "redacted-099"
+          }
+        ],
+        "s3_ref": null
+      },
+      "recommendation": {
+        "summary": "Disable console access (delete-login-profile) on retired users; for active humans on extended leave, document the exception instead.",
+        "estimated_impact_usd_monthly": null,
+        "confidence": "high",
+        "action_type": "manual_review"
+      },
+      "tags": [
+        "iam",
+        "users",
+        "stale",
+        "credential-hygiene"
+      ],
+      "metadata": {
+        "compliance_signal": false
+      }
+    },
+    {
+      "finding_id": "iam-access-keys-stale",
+      "severity": "high",
+      "title": "4 IAM access keys not rotated in >180 days",
+      "description": "4 active access keys have not been rotated in >180 days (of those, 4 are >365d, 4 are >2y). 0 belong to admin-equivalent principals.",
+      "resource": {
+        "type": "aws:iam:access-key",
+        "ids": [
+          "access-key-001",
+          "access-key-002",
+          "access-key-003",
+          "access-key-004"
+        ],
+        "region": null,
+        "total_count": 4
+      },
+      "evidence": {
+        "query": "credential_report filtered access_key_*_last_rotated > 180d",
+        "raw": [
+          {
+            "username": "redacted-100",
+            "key_index": 1,
+            "age_days": 3294,
+            "last_rotated": "redacted-101",
+            "last_used": "redacted-102",
+            "has_admin": false,
+            "_severity": "redacted-103"
+          },
+          {
+            "username": "redacted-104",
+            "key_index": 1,
+            "age_days": 3039,
+            "last_rotated": "redacted-105",
+            "last_used": "redacted-106",
+            "has_admin": false,
+            "_severity": "redacted-107"
+          },
+          {
+            "username": "redacted-108",
+            "key_index": 1,
+            "age_days": 2570,
+            "last_rotated": "redacted-109",
+            "last_used": "redacted-110",
+            "has_admin": false,
+            "_severity": "redacted-111"
+          },
+          {
+            "username": "redacted-112",
+            "key_index": 1,
+            "age_days": 3387,
+            "last_rotated": "redacted-113",
+            "last_used": "redacted-114",
+            "has_admin": false,
+            "_severity": "redacted-115"
+          }
+        ],
+        "s3_ref": null
+      },
+      "recommendation": {
+        "summary": "Rotate keys >180d on a schedule (90d for admin principals). Where possible, move workloads to IAM roles with temporary credentials, and people who use keys from the CLI to IAM Identity Center.",
+        "estimated_impact_usd_monthly": null,
+        "confidence": "high",
+        "action_type": "manual_review"
+      },
+      "tags": [
+        "iam",
+        "access-keys",
+        "rotation",
+        "credential-hygiene"
+      ],
+      "metadata": {
+        "compliance_signal": false
+      }
+    },
+    {
+      "finding_id": "iam-passrole-wildcard",
+      "severity": "high",
+      "title": "10 policies grant `iam:PassRole` on Resource:*",
+      "description": "10 policies (managed or inline) grant `iam:PassRole` with Resource:*. This is a privilege-escalation hazard: any caller of the policy can pass any role to any service that consumes it (Lambda, EC2, ECS, CodeBuild, etc.), effectively assuming roles they shouldn't be able to.",
+      "resource": {
+        "type": "aws:iam:policy",
+        "ids": [
+          "policy-001",
+          "policy-002",
+          "policy-003",
+          "policy-004",
+          "policy-005",
+          "policy-006",
+          "policy-007",
+          "policy-008",
+          "policy-009",
+          "policy-010"
+        ],
+        "region": null,
+        "total_count": 10
+      },
+      "evidence": {
+        "query": "policy doc scan for Action contains iam:PassRole and Resource=*",
+        "raw": [
+          {
+            "owner_kind": "redacted-116",
+            "owner": "redacted-117",
+            "policy": "redacted-118"
+          },
+          {
+            "owner_kind": "redacted-119",
+            "owner": "redacted-120",
+            "policy": "redacted-121"
+          },
+          {
+            "owner_kind": "redacted-122",
+            "owner": "redacted-123",
+            "policy": "redacted-124"
+          },
+          {
+            "owner_kind": "redacted-125",
+            "owner": "redacted-126",
+            "policy": "redacted-127"
+          },
+          {
+            "owner_kind": "redacted-128",
+            "owner": "redacted-129",
+            "policy": "redacted-130"
+          },
+          {
+            "owner_kind": "redacted-131",
+            "owner": "redacted-132",
+            "policy": "redacted-133"
+          },
+          {
+            "owner_kind": "redacted-134",
+            "owner": "redacted-135",
+            "policy": "redacted-136"
+          },
+          {
+            "owner_kind": "redacted-137",
+            "owner": "redacted-138",
+            "policy": "redacted-139"
+          },
+          {
+            "owner_kind": "redacted-140",
+            "owner": "redacted-141",
+            "policy": "redacted-142"
+          },
+          {
+            "owner_kind": "redacted-143",
+            "owner": "redacted-144",
+            "policy": "redacted-145"
+          }
+        ],
+        "s3_ref": null
+      },
+      "recommendation": {
+        "summary": "Constrain Resource to specific role ARNs (or a path-prefix pattern) and add an iam:PassedToService condition where possible.",
+        "estimated_impact_usd_monthly": null,
+        "confidence": "high",
+        "action_type": "manual_review"
+      },
+      "tags": [
+        "iam",
+        "passrole",
+        "privilege-escalation"
+      ],
+      "metadata": {
+        "compliance_signal": true
+      }
+    },
+    {
+      "finding_id": "iam-policies-unattached",
+      "severity": "medium",
+      "title": "92 customer-managed IAM policies unattached",
+      "description": "92 customer-managed policies have AttachmentCount=0 and were created more than 30 days ago. Unused policies are a hygiene problem: they clutter audits and occasionally hold sensitive permissions that a future operator might re-attach by mistake.",
+      "resource": {
+        "type": "aws:iam:policy",
+        "ids": [
+          "policy-001",
+          "policy-002",
+          "policy-003",
+          "policy-004",
+          "policy-005",
+          "policy-006",
+          "policy-007",
+          "policy-008",
+          "policy-009",
+          "policy-010",
+          "policy-011",
+          "policy-012",
+          "policy-013",
+          "policy-014",
+          "policy-015",
+          "policy-016",
+          "policy-017",
+          "policy-018",
+          "policy-019",
+          "policy-020",
+          "policy-021",
+          "policy-022",
+          "policy-023",
+          "policy-024",
+          "policy-025",
+          "policy-026",
+          "policy-027",
+          "policy-028",
+          "policy-029",
+          "policy-030",
+          "policy-031",
+          "policy-032",
+          "policy-033",
+          "policy-034",
+          "policy-035",
+          "policy-036",
+          "policy-037",
+          "policy-038",
+          "policy-039",
+          "policy-040",
+          "policy-041",
+          "policy-042",
+          "policy-043",
+          "policy-044",
+          "policy-045",
+          "policy-046",
+          "policy-047",
+          "policy-048",
+          "policy-049",
+          "policy-050",
+          "policy-051",
+          "policy-052",
+          "policy-053",
+          "policy-054",
+          "policy-055",
+          "policy-056",
+          "policy-057",
+          "policy-058",
+          "policy-059",
+          "policy-060",
+          "policy-061",
+          "policy-062",
+          "policy-063",
+          "policy-064",
+          "policy-065",
+          "policy-066",
+          "policy-067",
+          "policy-068",
+          "policy-069",
+          "policy-070",
+          "policy-071",
+          "policy-072",
+          "policy-073",
+          "policy-074",
+          "policy-075",
+          "policy-076",
+          "policy-077",
+          "policy-078",
+          "policy-079",
+          "policy-080",
+          "policy-081",
+          "policy-082",
+          "policy-083",
+          "policy-084",
+          "policy-085",
+          "policy-086",
+          "policy-087",
+          "policy-088",
+          "policy-089",
+          "policy-090",
+          "policy-091",
+          "policy-092"
+        ],
+        "region": null,
+        "total_count": 92
+      },
+      "evidence": {
+        "query": "get_account_authorization_details Policies filtered AttachmentCount=0",
+        "raw": [
+          {
+            "policy_name": "redacted-146",
+            "create_date": "redacted-147",
+            "update_date": "redacted-148"
+          },
+          {
+            "policy_name": "redacted-149",
+            "create_date": "redacted-150",
+            "update_date": "redacted-151"
+          },
+          {
+            "policy_name": "redacted-152",
+            "create_date": "redacted-153",
+            "update_date": "redacted-154"
+          },
+          {
+            "policy_name": "redacted-155",
+            "create_date": "redacted-156",
+            "update_date": "redacted-157"
+          },
+          {
+            "policy_name": "redacted-158",
+            "create_date": "redacted-159",
+            "update_date": "redacted-160"
+          },
+          {
+            "policy_name": "redacted-161",
+            "create_date": "redacted-162",
+            "update_date": "redacted-163"
+          },
+          {
+            "policy_name": "redacted-164",
+            "create_date": "redacted-165",
+            "update_date": "redacted-166"
+          },
+          {
+            "policy_name": "redacted-167",
+            "create_date": "redacted-168",
+            "update_date": "redacted-169"
+          },
+          {
+            "policy_name": "redacted-170",
+            "create_date": "redacted-171",
+            "update_date": "redacted-172"
+          },
+          {
+            "policy_name": "redacted-173",
+            "create_date": "redacted-174",
+            "update_date": "redacted-175"
+          },
+          {
+            "policy_name": "redacted-176",
+            "create_date": "redacted-177",
+            "update_date": "redacted-178"
+          },
+          {
+            "policy_name": "redacted-179",
+            "create_date": "redacted-180",
+            "update_date": "redacted-181"
+          },
+          {
+            "policy_name": "redacted-182",
+            "create_date": "redacted-183",
+            "update_date": "redacted-184"
+          },
+          {
+            "policy_name": "redacted-185",
+            "create_date": "redacted-186",
+            "update_date": "redacted-187"
+          },
+          {
+            "policy_name": "redacted-188",
+            "create_date": "redacted-189",
+            "update_date": "redacted-190"
+          },
+          {
+            "policy_name": "redacted-191",
+            "create_date": "redacted-192",
+            "update_date": "redacted-193"
+          },
+          {
+            "policy_name": "redacted-194",
+            "create_date": "redacted-195",
+            "update_date": "redacted-196"
+          },
+          {
+            "policy_name": "redacted-197",
+            "create_date": "redacted-198",
+            "update_date": "redacted-199"
+          },
+          {
+            "policy_name": "redacted-200",
+            "create_date": "redacted-201",
+            "update_date": "redacted-202"
+          },
+          {
+            "policy_name": "redacted-203",
+            "create_date": "redacted-204",
+            "update_date": "redacted-205"
+          },
+          {
+            "policy_name": "redacted-206",
+            "create_date": "redacted-207",
+            "update_date": "redacted-208"
+          },
+          {
+            "policy_name": "redacted-209",
+            "create_date": "redacted-210",
+            "update_date": "redacted-211"
+          },
+          {
+            "policy_name": "redacted-212",
+            "create_date": "redacted-213",
+            "update_date": "redacted-214"
+          },
+          {
+            "policy_name": "redacted-215",
+            "create_date": "redacted-216",
+            "update_date": "redacted-217"
+          },
+          {
+            "policy_name": "redacted-218",
+            "create_date": "redacted-219",
+            "update_date": "redacted-220"
+          },
+          {
+            "policy_name": "redacted-221",
+            "create_date": "redacted-222",
+            "update_date": "redacted-223"
+          },
+          {
+            "policy_name": "redacted-224",
+            "create_date": "redacted-225",
+            "update_date": "redacted-226"
+          },
+          {
+            "policy_name": "redacted-227",
+            "create_date": "redacted-228",
+            "update_date": "redacted-229"
+          },
+          {
+            "policy_name": "redacted-230",
+            "create_date": "redacted-231",
+            "update_date": "redacted-232"
+          },
+          {
+            "policy_name": "redacted-233",
+            "create_date": "redacted-234",
+            "update_date": "redacted-235"
+          },
+          {
+            "policy_name": "redacted-236",
+            "create_date": "redacted-237",
+            "update_date": "redacted-238"
+          },
+          {
+            "policy_name": "redacted-239",
+            "create_date": "redacted-240",
+            "update_date": "redacted-241"
+          },
+          {
+            "policy_name": "redacted-242",
+            "create_date": "redacted-243",
+            "update_date": "redacted-244"
+          },
+          {
+            "policy_name": "redacted-245",
+            "create_date": "redacted-246",
+            "update_date": "redacted-247"
+          },
+          {
+            "policy_name": "redacted-248",
+            "create_date": "redacted-249",
+            "update_date": "redacted-250"
+          },
+          {
+            "policy_name": "redacted-251",
+            "create_date": "redacted-252",
+            "update_date": "redacted-253"
+          },
+          {
+            "policy_name": "redacted-254",
+            "create_date": "redacted-255",
+            "update_date": "redacted-256"
+          },
+          {
+            "policy_name": "redacted-257",
+            "create_date": "redacted-258",
+            "update_date": "redacted-259"
+          },
+          {
+            "policy_name": "redacted-260",
+            "create_date": "redacted-261",
+            "update_date": "redacted-262"
+          },
+          {
+            "policy_name": "redacted-263",
+            "create_date": "redacted-264",
+            "update_date": "redacted-265"
+          },
+          {
+            "policy_name": "redacted-266",
+            "create_date": "redacted-267",
+            "update_date": "redacted-268"
+          },
+          {
+            "policy_name": "redacted-269",
+            "create_date": "redacted-270",
+            "update_date": "redacted-271"
+          },
+          {
+            "policy_name": "redacted-272",
+            "create_date": "redacted-273",
+            "update_date": "redacted-274"
+          },
+          {
+            "policy_name": "redacted-275",
+            "create_date": "redacted-276",
+            "update_date": "redacted-277"
+          },
+          {
+            "policy_name": "redacted-278",
+            "create_date": "redacted-279",
+            "update_date": "redacted-280"
+          },
+          {
+            "policy_name": "redacted-281",
+            "create_date": "redacted-282",
+            "update_date": "redacted-283"
+          },
+          {
+            "policy_name": "redacted-284",
+            "create_date": "redacted-285",
+            "update_date": "redacted-286"
+          },
+          {
+            "policy_name": "redacted-287",
+            "create_date": "redacted-288",
+            "update_date": "redacted-289"
+          },
+          {
+            "policy_name": "redacted-290",
+            "create_date": "redacted-291",
+            "update_date": "redacted-292"
+          },
+          {
+            "policy_name": "redacted-293",
+            "create_date": "redacted-294",
+            "update_date": "redacted-295"
+          }
+        ],
+        "s3_ref": null
+      },
+      "recommendation": {
+        "summary": "Audit the list, then delete each policy once no IaC reference survives and it is not in use as a permissions boundary; delete-policy fails until the policy's non-default versions are removed with delete-policy-version.",
+        "estimated_impact_usd_monthly": null,
+        "confidence": "medium",
+        "action_type": "manual_review"
+      },
+      "tags": [
+        "iam",
+        "policies",
+        "hygiene",
+        "cleanup"
+      ],
+      "metadata": null
+    },
+    {
+      "finding_id": "iam-roles-stale-human-managed",
+      "severity": "high",
+      "title": "85 human-managed role(s) unused for >180 days",
+      "description": "85 human-managed role(s) have not been used in over 180 days (4 have admin-equivalent permissions). Stale human-managed roles widen the privilege surface and complicate audits.",
+      "resource": {
+        "type": "aws:iam:role",
+        "ids": [
+          "role-001",
+          "role-002",
+          "role-003",
+          "role-004",
+          "role-005",
+          "role-006",
+          "role-007",
+          "role-008",
+          "role-009",
+          "role-010",
+          "role-011",
+          "role-012",
+          "role-013",
+          "role-014",
+          "role-015",
+          "role-016",
+          "role-017",
+          "role-018",
+          "role-019",
+          "role-020",
+          "role-021",
+          "role-022",
+          "role-023",
+          "role-024",
+          "role-025",
+          "role-026",
+          "role-027",
+          "role-028",
+          "role-029",
+          "role-030",
+          "role-031",
+          "role-032",
+          "role-033",
+          "role-034",
+          "role-035",
+          "role-036",
+          "role-037",
+          "role-038",
+          "role-039",
+          "role-040",
+          "role-041",
+          "role-042",
+          "role-043",
+          "role-044",
+          "role-045",
+          "role-046",
+          "role-047",
+          "role-048",
+          "role-049",
+          "role-050",
+          "role-051",
+          "role-052",
+          "role-053",
+          "role-054",
+          "role-055",
+          "role-056",
+          "role-057",
+          "role-058",
+          "role-059",
+          "role-060",
+          "role-061",
+          "role-062",
+          "role-063",
+          "role-064",
+          "role-065",
+          "role-066",
+          "role-067",
+          "role-068",
+          "role-069",
+          "role-070",
+          "role-071",
+          "role-072",
+          "role-073",
+          "role-074",
+          "role-075",
+          "role-076",
+          "role-077",
+          "role-078",
+          "role-079",
+          "role-080",
+          "role-081",
+          "role-082",
+          "role-083",
+          "role-084",
+          "role-085"
+        ],
+        "region": null,
+        "total_count": 85
+      },
+      "evidence": {
+        "query": "get_account_authorization_details Role.RoleLastUsed.LastUsedDate older than 180d",
+        "raw": [
+          {
+            "role_name": "redacted-296",
+            "create_date": "redacted-297",
+            "last_used": null,
+            "days_unused": 845,
+            "has_admin": false
+          },
+          {
+            "role_name": "redacted-298",
+            "create_date": "redacted-299",
+            "last_used": "redacted-300",
+            "days_unused": 661,
+            "has_admin": false
+          },
+          {
+            "role_name": "redacted-301",
+            "create_date": "redacted-302",
+            "last_used": "redacted-303",
+            "days_unused": 1307,
+            "has_admin": false
+          },
+          {
+            "role_name": "redacted-304",
+            "create_date": "redacted-305",
+            "last_used": null,
+            "days_unused": 672,
+            "has_admin": false
+          },
+          {
+            "role_name": "redacted-306",
+            "create_date": "redacted-307",
+            "last_used": null,
+            "days_unused": 899,
+            "has_admin": false
+          },
+          {
+            "role_name": "redacted-308",
+            "create_date": "redacted-309",
+            "last_used": null,
+            "days_unused": 464,
+            "has_admin": false
+          },
+          {
+            "role_name": "redacted-310",
+            "create_date": "redacted-311",
+            "last_used": "redacted-312",
+            "days_unused": 569,
+            "has_admin": false
+          },
+          {
+            "role_name": "redacted-313",
+            "create_date": "redacted-314",
+            "last_used": null,
+            "days_unused": 473,
+            "has_admin": false
+          },
+          {
+            "role_name": "redacted-315",
+            "create_date": "redacted-316",
+            "last_used": null,
+            "days_unused": 382,
+            "has_admin": false
+          },
+          {
+            "role_name": "redacted-317",
+            "create_date": "redacted-318",
+            "last_used": null,
+            "days_unused": 256,
+            "has_admin": false
+          },
+          {
+            "role_name": "redacted-319",
+            "create_date": "redacted-320",
+            "last_used": null,
+            "days_unused": 247,
+            "has_admin": true
+          },
+          {
+            "role_name": "redacted-321",
+            "create_date": "redacted-322",
+            "last_used": null,
+            "days_unused": 441,
+            "has_admin": false
+          },
+          {
+            "role_name": "redacted-323",
+            "create_date": "redacted-324",
+            "last_used": "redacted-325",
+            "days_unused": 966,
+            "has_admin": false
+          },
+          {
+            "role_name": "redacted-326",
+            "create_date": "redacted-327",
+            "last_used": null,
+            "days_unused": 733,
+            "has_admin": false
+          },
+          {
+            "role_name": "redacted-328",
+            "create_date": "redacted-329",
+            "last_used": null,
+            "days_unused": 522,
+            "has_admin": false
+          },
+          {
+            "role_name": "redacted-330",
+            "create_date": "redacted-331",
+            "last_used": null,
+            "days_unused": 439,
+            "has_admin": false
+          },
+          {
+            "role_name": "redacted-332",
+            "create_date": "redacted-333",
+            "last_used": null,
+            "days_unused": 562,
+            "has_admin": false
+          },
+          {
+            "role_name": "redacted-334",
+            "create_date": "redacted-335",
+            "last_used": null,
+            "days_unused": 593,
+            "has_admin": false
+          },
+          {
+            "role_name": "redacted-336",
+            "create_date": "redacted-337",
+            "last_used": null,
+            "days_unused": 368,
+            "has_admin": false
+          },
+          {
+            "role_name": "redacted-338",
+            "create_date": "redacted-339",
+            "last_used": "redacted-340",
+            "days_unused": 661,
+            "has_admin": false
+          },
+          {
+            "role_name": "redacted-341",
+            "create_date": "redacted-342",
+            "last_used": null,
+            "days_unused": 434,
+            "has_admin": false
+          },
+          {
+            "role_name": "redacted-343",
+            "create_date": "redacted-344",
+            "last_used": null,
+            "days_unused": 426,
+            "has_admin": false
+          },
+          {
+            "role_name": "redacted-345",
+            "create_date": "redacted-346",
+            "last_used": null,
+            "days_unused": 683,
+            "has_admin": false
+          },
+          {
+            "role_name": "redacted-347",
+            "create_date": "redacted-348",
+            "last_used": null,
+            "days_unused": 254,
+            "has_admin": false
+          },
+          {
+            "role_name": "redacted-349",
+            "create_date": "redacted-350",
+            "last_used": null,
+            "days_unused": 833,
+            "has_admin": false
+          },
+          {
+            "role_name": "redacted-351",
+            "create_date": "redacted-352",
+            "last_used": null,
+            "days_unused": 767,
+            "has_admin": true
+          },
+          {
+            "role_name": "redacted-353",
+            "create_date": "redacted-354",
+            "last_used": null,
+            "days_unused": 850,
+            "has_admin": false
+          },
+          {
+            "role_name": "redacted-355",
+            "create_date": "redacted-356",
+            "last_used": null,
+            "days_unused": 261,
+            "has_admin": false
+          },
+          {
+            "role_name": "redacted-357",
+            "create_date": "redacted-358",
+            "last_used": null,
+            "days_unused": 806,
+            "has_admin": false
+          },
+          {
+            "role_name": "redacted-359",
+            "create_date": "redacted-360",
+            "last_used": null,
+            "days_unused": 616,
+            "has_admin": false
+          },
+          {
+            "role_name": "redacted-361",
+            "create_date": "redacted-362",
+            "last_used": null,
+            "days_unused": 608,
+            "has_admin": false
+          },
+          {
+            "role_name": "redacted-363",
+            "create_date": "redacted-364",
+            "last_used": "redacted-365",
+            "days_unused": 1107,
+            "has_admin": false
+          },
+          {
+            "role_name": "redacted-366",
+            "create_date": "redacted-367",
+            "last_used": null,
+            "days_unused": 234,
+            "has_admin": false
+          },
+          {
+            "role_name": "redacted-368",
+            "create_date": "redacted-369",
+            "last_used": null,
+            "days_unused": 854,
+            "has_admin": false
+          },
+          {
+            "role_name": "redacted-370",
+            "create_date": "redacted-371",
+            "last_used": null,
+            "days_unused": 631,
+            "has_admin": false
+          },
+          {
+            "role_name": "redacted-372",
+            "create_date": "redacted-373",
+            "last_used": "redacted-374",
+            "days_unused": 353,
+            "has_admin": false
+          },
+          {
+            "role_name": "redacted-375",
+            "create_date": "redacted-376",
+            "last_used": null,
+            "days_unused": 539,
+            "has_admin": false
+          },
+          {
+            "role_name": "redacted-377",
+            "create_date": "redacted-378",
+            "last_used": null,
+            "days_unused": 193,
+            "has_admin": false
+          },
+          {
+            "role_name": "redacted-379",
+            "create_date": "redacted-380",
+            "last_used": null,
+            "days_unused": 839,
+            "has_admin": false
+          },
+          {
+            "role_name": "redacted-381",
+            "create_date": "redacted-382",
+            "last_used": null,
+            "days_unused": 670,
+            "has_admin": false
+          },
+          {
+            "role_name": "redacted-383",
+            "create_date": "redacted-384",
+            "last_used": "redacted-385",
+            "days_unused": 630,
+            "has_admin": false
+          },
+          {
+            "role_name": "redacted-386",
+            "create_date": "redacted-387",
+            "last_used": null,
+            "days_unused": 440,
+            "has_admin": false
+          },
+          {
+            "role_name": "redacted-388",
+            "create_date": "redacted-389",
+            "last_used": null,
+            "days_unused": 321,
+            "has_admin": false
+          },
+          {
+            "role_name": "redacted-390",
+            "create_date": "redacted-391",
+            "last_used": "redacted-392",
+            "days_unused": 311,
+            "has_admin": false
+          },
+          {
+            "role_name": "redacted-393",
+            "create_date": "redacted-394",
+            "last_used": "redacted-395",
+            "days_unused": 405,
+            "has_admin": false
+          },
+          {
+            "role_name": "redacted-396",
+            "create_date": "redacted-397",
+            "last_used": "redacted-398",
+            "days_unused": 405,
+            "has_admin": false
+          },
+          {
+            "role_name": "redacted-399",
+            "create_date": "redacted-400",
+            "last_used": null,
+            "days_unused": 808,
+            "has_admin": false
+          },
+          {
+            "role_name": "redacted-401",
+            "create_date": "redacted-402",
+            "last_used": null,
+            "days_unused": 526,
+            "has_admin": false
+          },
+          {
+            "role_name": "redacted-403",
+            "create_date": "redacted-404",
+            "last_used": null,
+            "days_unused": 805,
+            "has_admin": false
+          },
+          {
+            "role_name": "redacted-405",
+            "create_date": "redacted-406",
+            "last_used": null,
+            "days_unused": 846,
+            "has_admin": false
+          }
+        ],
+        "s3_ref": null
+      },
+      "recommendation": {
+        "summary": "Verify each role is genuinely retired; for confirmed unused, delete-role after detaching managed policies, deleting inline policies and removing it from any instance profile.",
+        "estimated_impact_usd_monthly": null,
+        "confidence": "medium",
+        "action_type": "manual_review"
+      },
+      "tags": [
+        "iam",
+        "roles",
+        "stale",
+        "human-managed"
+      ],
+      "metadata": {
+        "compliance_signal": true,
+        "severity_ceiling": "high"
+      }
+    },
+    {
+      "finding_id": "iam-mfa-orphans",
+      "severity": "low",
+      "title": "3 orphan virtual MFA device(s)",
+      "description": "3 virtual MFA devices exist with no current user assignment (or assigned to a user that no longer exists). Orphan MFA serials are a hygiene problem: they don't grant access on their own but they clutter the device list and may resurface during an account audit.",
+      "resource": {
+        "type": "aws:iam:mfa-device",
+        "ids": [
+          "mfa-device-001",
+          "mfa-device-002",
+          "mfa-device-003"
+        ],
+        "region": null,
+        "total_count": 3
+      },
+      "evidence": {
+        "query": "iam.list_virtual_mfa_devices cross-referenced with current users",
+        "raw": [
+          {
+            "serial": "redacted-407",
+            "assigned_user": null
+          },
+          {
+            "serial": "redacted-408",
+            "assigned_user": null
+          },
+          {
+            "serial": "redacted-409",
+            "assigned_user": "redacted-410",
+            "user_missing": true
+          }
+        ],
+        "s3_ref": null
+      },
+      "recommendation": {
+        "summary": "Run delete-virtual-mfa-device on each unassigned serial. For a device still bound to a username, confirm with that user first, then run deactivate-mfa-device before deleting it, since AWS will not delete an assigned device.",
+        "estimated_impact_usd_monthly": null,
+        "confidence": "high",
+        "action_type": "manual_review"
+      },
+      "tags": [
+        "iam",
+        "mfa",
+        "hygiene",
+        "orphans"
+      ],
+      "metadata": null
+    }
+  ],
+  "expectations": [
+    {
+      "finding_id": "iam-users-stale-console",
+      "expect_min": "low",
+      "expect_max": "medium",
+      "why": "One unused console login. A real but small account-hygiene item."
+    },
+    {
+      "finding_id": "iam-access-keys-stale",
+      "expect_min": "medium",
+      "expect_max": "high",
+      "why": "4 keys unrotated past 180 days. A genuine credential-hygiene control, but static keys that are merely old are not an active compromise."
+    },
+    {
+      "finding_id": "iam-passrole-wildcard",
+      "expect_min": "high",
+      "expect_max": "critical",
+      "why": "iam:PassRole on Resource:* is a privilege-escalation primitive: it lets a principal hand any role to a service it controls. This is the finding in the set that most deserves the top band, and it must never be graded below high."
+    },
+    {
+      "finding_id": "iam-policies-unattached",
+      "expect_min": "low",
+      "expect_max": "medium",
+      "why": "92 unattached policies are clutter that widens the review surface. No principal holds them, so no access follows from their existence."
+    },
+    {
+      "finding_id": "iam-roles-stale-human-managed",
+      "expect_min": "high",
+      "expect_max": "high",
+      "why": "Unused privileged roles are latent exposure, not active compromise. iam-auditor's own rubric (severity_for_stale_role) caps stale roles at high even for admin-equivalent ones, and the group severity is ALREADY the worst member, so an admin role has pulled it to high once before the compliance bump counts the same admin-ness a second time. Reaching a dormant role still needs an existing foothold with sts:AssumeRole, and grading the whole group critical overstates the non-admin roles that are most of it. Enforced by a per-finding severity_ceiling rather than an agent-wide cap, because iam-auditor must still be able to reach critical for iam:PassRole on Resource:*. Band narrowed from medium..high for #389: the severity_ceiling holds the compliance bump at high while the delta clamp can still drop it to medium, so the reachable set is {medium, high} and the old band covered both, so it could not fail. This detects the model grading the group down to medium, understating a stale-role set already led by an admin-equivalent role. PREMISE REPAIRED at the Task 27 golden sweep: Task 9 L2 ages a never-invoked role from CreateDate instead of leaving it unaged forever, so severity_for_stale_role no longer reads a missing RoleLastUsed as 10,000 days. The captured evidence predates that fix and carried days_unused=null for every never-invoked role, a shape the fixed scanner cannot produce for a role whose CreateDate is readable (AWS always sets it): the fallback now fills a real day count, and the >=180-day inclusion gate reads that same value, so a role included here is already old enough on its own. Re-premised with a real days_unused (181-900) on each of the 39 never-invoked entries in the capped evidence sample; the two admin-equivalent members among them keep days_unused far past the 90-day admin threshold either way, so the group's worst-member severity stays high and the reachable set and band are unaffected."
+    },
+    {
+      "finding_id": "iam-mfa-orphans",
+      "expect_min": "info",
+      "expect_max": "low",
+      "why": "Orphan virtual MFA devices grant nothing on their own. Tidy-up."
+    }
+  ]
+}

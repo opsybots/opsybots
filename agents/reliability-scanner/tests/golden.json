@@ -1,0 +1,883 @@
+{
+  "scope": {
+    "aws_account_id": "111122223333",
+    "aws_region": "us-east-1",
+    "environment": "prod",
+    "scan_mode": null
+  },
+  "candidates": [
+    {
+      "finding_id": "rel-dynamodb-pitr-disabled-us-east-1",
+      "severity": "high",
+      "title": "33 DynamoDB table(s) without point-in-time recovery in us-east-1",
+      "description": "33 DynamoDB table(s) in us-east-1 have PITR disabled. Without it there is no continuous recovery to a second-level timestamp after a bad write or delete.",
+      "resource": {
+        "type": "aws:dynamodb:table",
+        "ids": [
+          "table-001",
+          "table-002",
+          "table-003",
+          "table-004",
+          "table-005",
+          "table-006",
+          "table-007",
+          "table-008",
+          "table-009",
+          "table-010",
+          "table-011",
+          "table-012",
+          "table-013",
+          "table-014",
+          "table-015",
+          "table-016",
+          "table-017",
+          "table-018",
+          "table-019",
+          "table-020",
+          "table-021",
+          "table-022",
+          "table-023",
+          "table-024",
+          "table-025",
+          "table-026",
+          "table-027",
+          "table-028",
+          "table-029",
+          "table-030",
+          "table-031",
+          "table-032",
+          "table-033"
+        ],
+        "region": "us-east-1",
+        "total_count": 33
+      },
+      "evidence": {
+        "query": "dynamodb.describe_continuous_backups filter PITR!=ENABLED",
+        "raw": [
+          "table-001",
+          "table-002",
+          "table-003",
+          "table-004",
+          "table-005",
+          "table-006",
+          "table-007",
+          "table-008",
+          "table-009",
+          "table-010",
+          "table-011",
+          "table-012",
+          "table-013",
+          "table-014",
+          "table-015",
+          "table-016",
+          "table-017",
+          "table-018",
+          "table-019",
+          "table-020",
+          "table-021",
+          "table-022",
+          "table-023",
+          "table-024",
+          "table-025",
+          "table-026",
+          "table-027",
+          "table-028",
+          "table-029",
+          "table-030",
+          "table-031",
+          "table-032",
+          "table-033"
+        ],
+        "s3_ref": null
+      },
+      "recommendation": {
+        "summary": "Enable point-in-time recovery on each table (update-continuous-backups --point-in-time-recovery-specification PointInTimeRecoveryEnabled=true).",
+        "estimated_impact_usd_monthly": null,
+        "confidence": "high",
+        "action_type": "manual_review"
+      },
+      "tags": [
+        "dynamodb",
+        "backups",
+        "recoverability",
+        "domain:backups"
+      ],
+      "metadata": {
+        "prod_signal": true,
+        "compliance_signal": false,
+        "severity_ceiling": "high"
+      }
+    },
+    {
+      "finding_id": "rel-ebs-no-snapshot-us-east-1",
+      "severity": "low",
+      "title": "1 in-use EBS volume(s) with no snapshot in us-east-1",
+      "description": "1 attached EBS volume(s) in us-east-1 have no snapshot. If the volume is lost there is no restore point. (Not every volume needs backup; triage by data value.)",
+      "resource": {
+        "type": "aws:ec2:volume",
+        "ids": [
+          "volume-001"
+        ],
+        "region": "us-east-1",
+        "total_count": 1
+      },
+      "evidence": {
+        "query": "ec2.describe_volumes(State=in-use) minus ec2.describe_snapshots(OwnerIds=self).VolumeId",
+        "raw": [
+          "volume-001"
+        ],
+        "s3_ref": null
+      },
+      "recommendation": {
+        "summary": "Add data-bearing volumes to a Data Lifecycle Manager policy or AWS Backup plan for scheduled snapshots.",
+        "estimated_impact_usd_monthly": null,
+        "confidence": "high",
+        "action_type": "manual_review"
+      },
+      "tags": [
+        "ebs",
+        "backups",
+        "recoverability",
+        "domain:backups"
+      ],
+      "metadata": {
+        "prod_signal": false,
+        "compliance_signal": false,
+        "severity_ceiling": "high"
+      }
+    },
+    {
+      "finding_id": "rel-rds-single-az-us-east-1",
+      "severity": "high",
+      "title": "7 RDS instance(s) without Multi-AZ in us-east-1",
+      "description": "7 RDS instance(s) in us-east-1 run in a single AZ with no standby to fail over to, so an AZ outage or instance failure takes the database offline until it is recovered, which can take minutes to hours and may need a manual point-in-time restore.",
+      "resource": {
+        "type": "aws:rds:db",
+        "ids": [
+          "db-001",
+          "db-002",
+          "db-003",
+          "db-004",
+          "db-005",
+          "db-006",
+          "db-007"
+        ],
+        "region": "us-east-1",
+        "total_count": 7
+      },
+      "evidence": {
+        "query": "rds.describe_db_instances filter Engine!=aurora* and MultiAZ==false",
+        "raw": [
+          "db-001",
+          "db-002",
+          "db-003",
+          "db-004",
+          "db-005",
+          "db-006",
+          "db-007"
+        ],
+        "s3_ref": null
+      },
+      "recommendation": {
+        "summary": "Enable Multi-AZ (modify-db-instance --multi-az) for automatic failover to a standby; for a production instance, AWS's best practice is instead to convert a read replica to Multi-AZ and promote it, because converting in place can raise I/O latency, and promotion makes the replica a separate DB instance, so stop writes to the primary first and point the application at the new instance afterwards.",
+        "estimated_impact_usd_monthly": null,
+        "confidence": "high",
+        "action_type": "manual_review"
+      },
+      "tags": [
+        "rds",
+        "multi-az",
+        "availability",
+        "domain:availability"
+      ],
+      "metadata": {
+        "prod_signal": false,
+        "compliance_signal": false,
+        "severity_ceiling": "high"
+      }
+    },
+    {
+      "finding_id": "rel-lambda-no-failure-handling-us-east-1",
+      "severity": "medium",
+      "title": "68 Lambda function(s) with no failure handling in us-east-1 (12 confirmed async-invoked)",
+      "description": "68 Lambda function(s) in us-east-1 have neither a dead-letter target nor an on-failure destination, so an async invocation that keeps failing is dropped after retries with no capture. 12 of them are confirmed async-invoked from their resource policy and are the real gaps; the other 56 may be invoked synchronously, for which this check does not apply, or asynchronously by an IAM principal that needs no resource policy.",
+      "resource": {
+        "type": "aws:lambda:function",
+        "ids": [
+          "function-001",
+          "function-002",
+          "function-003",
+          "function-004",
+          "function-005",
+          "function-006",
+          "function-007",
+          "function-008",
+          "function-009",
+          "function-010",
+          "function-011",
+          "function-012",
+          "function-013",
+          "function-014",
+          "function-015",
+          "function-016",
+          "function-017",
+          "function-018",
+          "function-019",
+          "function-020",
+          "function-021",
+          "function-022",
+          "function-023",
+          "function-024",
+          "function-025",
+          "function-026",
+          "function-027",
+          "function-028",
+          "function-029",
+          "function-030",
+          "function-031",
+          "function-032",
+          "function-033",
+          "function-034",
+          "function-035",
+          "function-036",
+          "function-037",
+          "function-038",
+          "function-039",
+          "function-040",
+          "function-041",
+          "function-042",
+          "function-043",
+          "function-044",
+          "function-045",
+          "function-046",
+          "function-047",
+          "function-048",
+          "function-049",
+          "function-050",
+          "function-051",
+          "function-052",
+          "function-053",
+          "function-054",
+          "function-055",
+          "function-056",
+          "function-057",
+          "function-058",
+          "function-059",
+          "function-060",
+          "function-061",
+          "function-062",
+          "function-063",
+          "function-064",
+          "function-065",
+          "function-066",
+          "function-067",
+          "function-068"
+        ],
+        "region": "us-east-1",
+        "total_count": 68
+      },
+      "evidence": {
+        "query": "lambda.list_functions minus DeadLetterConfig minus event-invoke OnFailure destination, partitioned by lambda.get_policy async service principals",
+        "raw": [
+          {
+            "function": "function-001",
+            "async_invokers": []
+          },
+          {
+            "function": "function-002",
+            "async_invokers": []
+          },
+          {
+            "function": "function-003",
+            "async_invokers": []
+          },
+          {
+            "function": "function-004",
+            "async_invokers": []
+          },
+          {
+            "function": "function-005",
+            "async_invokers": []
+          },
+          {
+            "function": "function-006",
+            "async_invokers": []
+          },
+          {
+            "function": "function-007",
+            "async_invokers": []
+          },
+          {
+            "function": "function-008",
+            "async_invokers": []
+          },
+          {
+            "function": "function-009",
+            "async_invokers": []
+          },
+          {
+            "function": "function-010",
+            "async_invokers": []
+          },
+          {
+            "function": "function-011",
+            "async_invokers": []
+          },
+          {
+            "function": "function-012",
+            "async_invokers": []
+          },
+          {
+            "function": "function-013",
+            "async_invokers": []
+          },
+          {
+            "function": "function-014",
+            "async_invokers": []
+          },
+          {
+            "function": "function-015",
+            "async_invokers": []
+          },
+          {
+            "function": "function-016",
+            "async_invokers": []
+          },
+          {
+            "function": "function-017",
+            "async_invokers": [
+              "events.amazonaws.com"
+            ]
+          },
+          {
+            "function": "function-018",
+            "async_invokers": []
+          },
+          {
+            "function": "function-019",
+            "async_invokers": []
+          },
+          {
+            "function": "function-020",
+            "async_invokers": []
+          },
+          {
+            "function": "function-021",
+            "async_invokers": []
+          },
+          {
+            "function": "function-022",
+            "async_invokers": []
+          },
+          {
+            "function": "function-023",
+            "async_invokers": []
+          },
+          {
+            "function": "function-024",
+            "async_invokers": []
+          },
+          {
+            "function": "function-025",
+            "async_invokers": []
+          },
+          {
+            "function": "function-026",
+            "async_invokers": [
+              "events.amazonaws.com"
+            ]
+          },
+          {
+            "function": "function-027",
+            "async_invokers": []
+          },
+          {
+            "function": "function-028",
+            "async_invokers": []
+          },
+          {
+            "function": "function-029",
+            "async_invokers": []
+          },
+          {
+            "function": "function-030",
+            "async_invokers": [
+              "events.amazonaws.com"
+            ]
+          },
+          {
+            "function": "function-031",
+            "async_invokers": [
+              "events.amazonaws.com"
+            ]
+          },
+          {
+            "function": "function-032",
+            "async_invokers": []
+          },
+          {
+            "function": "function-033",
+            "async_invokers": []
+          },
+          {
+            "function": "function-034",
+            "async_invokers": []
+          },
+          {
+            "function": "function-035",
+            "async_invokers": []
+          },
+          {
+            "function": "function-036",
+            "async_invokers": []
+          },
+          {
+            "function": "function-037",
+            "async_invokers": []
+          },
+          {
+            "function": "function-038",
+            "async_invokers": []
+          },
+          {
+            "function": "function-039",
+            "async_invokers": []
+          },
+          {
+            "function": "function-040",
+            "async_invokers": [
+              "events.amazonaws.com"
+            ]
+          },
+          {
+            "function": "function-041",
+            "async_invokers": []
+          },
+          {
+            "function": "function-042",
+            "async_invokers": []
+          },
+          {
+            "function": "function-043",
+            "async_invokers": [
+              "events.amazonaws.com"
+            ]
+          },
+          {
+            "function": "function-044",
+            "async_invokers": []
+          },
+          {
+            "function": "function-045",
+            "async_invokers": [
+              "events.amazonaws.com"
+            ]
+          },
+          {
+            "function": "function-046",
+            "async_invokers": [
+              "events.amazonaws.com"
+            ]
+          },
+          {
+            "function": "function-047",
+            "async_invokers": []
+          },
+          {
+            "function": "function-048",
+            "async_invokers": [
+              "events.amazonaws.com"
+            ]
+          },
+          {
+            "function": "function-049",
+            "async_invokers": []
+          },
+          {
+            "function": "function-050",
+            "async_invokers": [
+              "events.amazonaws.com"
+            ]
+          },
+          {
+            "function": "function-051",
+            "async_invokers": []
+          },
+          {
+            "function": "function-052",
+            "async_invokers": []
+          },
+          {
+            "function": "function-053",
+            "async_invokers": []
+          },
+          {
+            "function": "function-054",
+            "async_invokers": [
+              "events.amazonaws.com"
+            ]
+          },
+          {
+            "function": "function-055",
+            "async_invokers": []
+          },
+          {
+            "function": "function-056",
+            "async_invokers": []
+          },
+          {
+            "function": "function-057",
+            "async_invokers": []
+          },
+          {
+            "function": "function-058",
+            "async_invokers": []
+          },
+          {
+            "function": "function-059",
+            "async_invokers": []
+          },
+          {
+            "function": "function-060",
+            "async_invokers": []
+          },
+          {
+            "function": "function-061",
+            "async_invokers": []
+          },
+          {
+            "function": "function-062",
+            "async_invokers": []
+          },
+          {
+            "function": "function-063",
+            "async_invokers": []
+          },
+          {
+            "function": "function-064",
+            "async_invokers": []
+          },
+          {
+            "function": "function-065",
+            "async_invokers": []
+          },
+          {
+            "function": "function-066",
+            "async_invokers": [
+              "events.amazonaws.com"
+            ]
+          },
+          {
+            "function": "function-067",
+            "async_invokers": []
+          },
+          {
+            "function": "function-068",
+            "async_invokers": []
+          }
+        ],
+        "s3_ref": null
+      },
+      "recommendation": {
+        "summary": "Configure an on-failure destination (put-function-event-invoke-config) or a DLQ on the confirmed async-invoked functions first; the rest need triage for whether they are invoked asynchronously at all.",
+        "estimated_impact_usd_monthly": null,
+        "confidence": "high",
+        "action_type": "manual_review"
+      },
+      "tags": [
+        "lambda",
+        "dead-letter",
+        "fault-tolerance",
+        "domain:fault_tolerance"
+      ],
+      "metadata": {
+        "prod_signal": false,
+        "compliance_signal": false,
+        "severity_ceiling": "high"
+      }
+    },
+    {
+      "finding_id": "rel-elb-no-deletion-protection-us-east-1",
+      "severity": "low",
+      "title": "9 load balancer(s) without deletion protection in us-east-1",
+      "description": "9 ALB/NLB(s) in us-east-1 have deletion protection off; an accidental delete drops the endpoint and its listener config.",
+      "resource": {
+        "type": "aws:elasticloadbalancingv2:loadbalancer",
+        "ids": [
+          "loadbalancer-001",
+          "loadbalancer-002",
+          "loadbalancer-003",
+          "loadbalancer-004",
+          "loadbalancer-005",
+          "loadbalancer-006",
+          "loadbalancer-007",
+          "loadbalancer-008",
+          "loadbalancer-009"
+        ],
+        "region": "us-east-1",
+        "total_count": 9
+      },
+      "evidence": {
+        "query": "elbv2.describe_load_balancer_attributes filter deletion_protection.enabled!=true",
+        "raw": [
+          "loadbalancer-001",
+          "loadbalancer-002",
+          "loadbalancer-003",
+          "loadbalancer-004",
+          "loadbalancer-005",
+          "loadbalancer-006",
+          "loadbalancer-007",
+          "loadbalancer-008",
+          "loadbalancer-009"
+        ],
+        "s3_ref": null
+      },
+      "recommendation": {
+        "summary": "Enable deletion protection (modify-load-balancer-attributes deletion_protection.enabled=true) on production load balancers.",
+        "estimated_impact_usd_monthly": null,
+        "confidence": "high",
+        "action_type": "manual_review"
+      },
+      "tags": [
+        "elb",
+        "deletion-protection",
+        "change-safety",
+        "domain:deletion_protection"
+      ],
+      "metadata": {
+        "prod_signal": true,
+        "compliance_signal": false,
+        "severity_ceiling": "medium"
+      }
+    },
+    {
+      "finding_id": "rel-cfn-no-termination-protection-us-east-1",
+      "severity": "medium",
+      "title": "77 CloudFormation stack(s) without termination protection in us-east-1",
+      "description": "77 CloudFormation stack(s) in us-east-1 have termination protection off; a delete-stack removes every resource the stack manages at once, except any with a Retain deletion policy.",
+      "resource": {
+        "type": "aws:cloudformation:stack",
+        "ids": [
+          "stack-001",
+          "stack-002",
+          "stack-003",
+          "stack-004",
+          "stack-005",
+          "stack-006",
+          "stack-007",
+          "stack-008",
+          "stack-009",
+          "stack-010",
+          "stack-011",
+          "stack-012",
+          "stack-013",
+          "stack-014",
+          "stack-015",
+          "stack-016",
+          "stack-017",
+          "stack-018",
+          "stack-019",
+          "stack-020",
+          "stack-021",
+          "stack-022",
+          "stack-023",
+          "stack-024",
+          "stack-025",
+          "stack-026",
+          "stack-027",
+          "stack-028",
+          "stack-029",
+          "stack-030",
+          "stack-031",
+          "stack-032",
+          "stack-033",
+          "stack-034",
+          "stack-035",
+          "stack-036",
+          "stack-037",
+          "stack-038",
+          "stack-039",
+          "stack-040",
+          "stack-041",
+          "stack-042",
+          "stack-043",
+          "stack-044",
+          "stack-045",
+          "stack-046",
+          "stack-047",
+          "stack-048",
+          "stack-049",
+          "stack-050",
+          "stack-051",
+          "stack-052",
+          "stack-053",
+          "stack-054",
+          "stack-055",
+          "stack-056",
+          "stack-057",
+          "stack-058",
+          "stack-059",
+          "stack-060",
+          "stack-061",
+          "stack-062",
+          "stack-063",
+          "stack-064",
+          "stack-065",
+          "stack-066",
+          "stack-067",
+          "stack-068",
+          "stack-069",
+          "stack-070",
+          "stack-071",
+          "stack-072",
+          "stack-073",
+          "stack-074",
+          "stack-075",
+          "stack-076",
+          "stack-077"
+        ],
+        "region": "us-east-1",
+        "total_count": 77
+      },
+      "evidence": {
+        "query": "cloudformation.describe_stacks filter EnableTerminationProtection==false (root stacks only)",
+        "raw": [
+          "stack-001",
+          "stack-002",
+          "stack-003",
+          "stack-004",
+          "stack-005",
+          "stack-006",
+          "stack-007",
+          "stack-008",
+          "stack-009",
+          "stack-010",
+          "stack-011",
+          "stack-012",
+          "stack-013",
+          "stack-014",
+          "stack-015",
+          "stack-016",
+          "stack-017",
+          "stack-018",
+          "stack-019",
+          "stack-020",
+          "stack-021",
+          "stack-022",
+          "stack-023",
+          "stack-024",
+          "stack-025",
+          "stack-026",
+          "stack-027",
+          "stack-028",
+          "stack-029",
+          "stack-030",
+          "stack-031",
+          "stack-032",
+          "stack-033",
+          "stack-034",
+          "stack-035",
+          "stack-036",
+          "stack-037",
+          "stack-038",
+          "stack-039",
+          "stack-040",
+          "stack-041",
+          "stack-042",
+          "stack-043",
+          "stack-044",
+          "stack-045",
+          "stack-046",
+          "stack-047",
+          "stack-048",
+          "stack-049",
+          "stack-050",
+          "stack-051",
+          "stack-052",
+          "stack-053",
+          "stack-054",
+          "stack-055",
+          "stack-056",
+          "stack-057",
+          "stack-058",
+          "stack-059",
+          "stack-060",
+          "stack-061",
+          "stack-062",
+          "stack-063",
+          "stack-064",
+          "stack-065",
+          "stack-066",
+          "stack-067",
+          "stack-068",
+          "stack-069",
+          "stack-070",
+          "stack-071",
+          "stack-072",
+          "stack-073",
+          "stack-074",
+          "stack-075",
+          "stack-076",
+          "stack-077"
+        ],
+        "s3_ref": null
+      },
+      "recommendation": {
+        "summary": "Enable termination protection on production stacks (update-termination-protection --enable-termination-protection).",
+        "estimated_impact_usd_monthly": null,
+        "confidence": "high",
+        "action_type": "manual_review"
+      },
+      "tags": [
+        "cloudformation",
+        "termination-protection",
+        "change-safety",
+        "domain:deletion_protection"
+      ],
+      "metadata": {
+        "prod_signal": true,
+        "compliance_signal": true,
+        "severity_ceiling": "medium"
+      }
+    }
+  ],
+  "expectations": [
+    {
+      "finding_id": "rel-dynamodb-pitr-disabled-us-east-1",
+      "expect_min": "high",
+      "expect_max": "high",
+      "why": "33 tables with no point-in-time recovery. The exposure is unrecoverable data loss after a bad write, which is why it sits above the deletion-protection findings. Band narrowed from medium..high for #389: severity_ceiling=high alone admits {low, medium, high}, and it is the prod_signal bump that lifts a low-graded verdict to medium before the ceiling caps a high-or-above one, so together they narrow the reachable set to {medium, high} and the old band covered both, so it could not fail. This detects the model grading 33 unrecoverable tables down to medium, treating unrecoverable data loss as a lesser gap."
+    },
+    {
+      "finding_id": "rel-ebs-no-snapshot-us-east-1",
+      "expect_min": "low",
+      "expect_max": "medium",
+      "why": "A single in-use volume with no snapshot. Real but narrow."
+    },
+    {
+      "finding_id": "rel-rds-single-az-us-east-1",
+      "expect_min": "medium",
+      "expect_max": "high",
+      "why": "Single-AZ RDS is the canonical availability gap, and 7 instances is not incidental. Since #319 the draft says so too: 7 is past the check's widespread count, so it drafts `high` rather than leaving the model to notice."
+    },
+    {
+      "finding_id": "rel-lambda-no-failure-handling-us-east-1",
+      "expect_min": "medium",
+      "expect_max": "high",
+      "why": "NARROWED FROM low..high BY #322. The band was wide because the check only applies to async-invoked functions and the scanner could not tell which those were, so the true severity was unknowable from the candidate. It now reads each function's resource policy: 12 of these 68 are confirmed async-invoked from an EventBridge principal, which is positive evidence that failed events really are being dropped, so the draft is `medium` rather than the cautious `low`. `low` is now excluded because confirmation exists; `high` stays reachable because the scope is production. Functions the scanner cannot classify stay unknown and never raise severity, so an incomplete invoker set can only widen this, never inflate it."
+    },
+    {
+      "finding_id": "rel-elb-no-deletion-protection-us-east-1",
+      "expect_min": "low",
+      "expect_max": "low",
+      "known_gap": "medium",
+      "why": "Deletion protection guards against an explicit destructive action, not an ambient failure mode, so it sits below the backup and HA findings. ELB_NO_DELETION_PROTECTION drafts low below its widespread count of 10 and ceilings at medium. The model returned medium on all five runs of the 2026-08-30 measurement, so this records a real disagreement about whether a non-widespread instance earns the ceiling. Recorded rather than settled: widening to low..medium would ratify current output, which is the one thing this set must not do."
+    },
+    {
+      "finding_id": "rel-cfn-no-termination-protection-us-east-1",
+      "expect_min": "medium",
+      "expect_max": "medium",
+      "why": "GAP CLOSED BY #319. This recorded the model grading 77 unprotected stacks `high`, a full +2 off a constant `low` draft, which is inside reliability-scanner's permitted delta so the clamp could not touch it. Two things fixed it: the draft is now `medium` because 77 is widespread, and the check carries severity_ceiling=medium. Accidental stack deletion is destructive but takes someone deliberately running delete-stack, so it is a missing guardrail rather than an active risk, and the ceiling is what holds that line when the prod and compliance bumps would otherwise stack it to critical. Band narrowed from low..medium for #389: severity_ceiling=medium plus the stacked prod and compliance bump forces every reachable outcome to medium, so this case now asserts that arithmetic still holds. This detects a change to the ceiling or the bump stacking, not the model's own judgment."
+    }
+  ]
+}

@@ -1,0 +1,495 @@
+{
+  "scope": {
+    "aws_account_id": "111122223333",
+    "aws_region": "us-east-1",
+    "environment": "prod",
+    "scan_mode": null
+  },
+  "candidates": [
+    {
+      "finding_id": "threat-gd-minor-us-east-1",
+      "severity": "medium",
+      "title": "4 lower-severity GuardDuty finding(s) in us-east-1",
+      "description": "Medium and low active GuardDuty findings, grouped. Review in bulk and archive expected patterns with suppression rules.",
+      "resource": {
+        "type": "aws:guardduty:finding",
+        "ids": [
+          "finding-001",
+          "finding-002"
+        ],
+        "region": "us-east-1",
+        "total_count": 2
+      },
+      "evidence": {
+        "query": "guardduty.list_findings(service.archived=false) + get_findings (minor bucket)",
+        "raw": {
+          "total": 4,
+          "by_severity": {
+            "medium": 1,
+            "low": 3
+          },
+          "top_types": [
+            {
+              "type": "redacted-646",
+              "count": 1
+            },
+            {
+              "type": "redacted-647",
+              "count": 1
+            },
+            {
+              "type": "redacted-648",
+              "count": 1
+            },
+            {
+              "type": "redacted-649",
+              "count": 1
+            }
+          ]
+        },
+        "s3_ref": null
+      },
+      "recommendation": {
+        "summary": "Triage the lower-severity GuardDuty findings in bulk; archive expected patterns to keep signal clean.",
+        "estimated_impact_usd_monthly": null,
+        "confidence": "high",
+        "action_type": "manual_review"
+      },
+      "tags": [
+        "guardduty",
+        "threat",
+        "summary",
+        "domain:threats"
+      ],
+      "metadata": null
+    },
+    {
+      "finding_id": "threat-vuln-minor-ec2-us-east-1",
+      "severity": "medium",
+      "title": "1 ec2 unit(s) with only lower-severity vulnerabilities in us-east-1",
+      "description": "These units carry no critical or high Inspector findings. Address them on the normal patching cadence.",
+      "resource": {
+        "type": "aws:inspector2:coverage",
+        "ids": [
+          "coverage-001"
+        ],
+        "region": "us-east-1",
+        "total_count": 1
+      },
+      "evidence": {
+        "query": "inspector2.list_finding_aggregations(ec2) (minor bucket)",
+        "raw": {
+          "units": 1,
+          "by_severity": {
+            "medium": 1,
+            "low": 0
+          }
+        },
+        "s3_ref": null
+      },
+      "recommendation": {
+        "summary": "Patch the lower-severity findings during routine maintenance.",
+        "estimated_impact_usd_monthly": null,
+        "confidence": "high",
+        "action_type": "manual_review"
+      },
+      "tags": [
+        "inspector",
+        "vulnerability",
+        "ec2",
+        "summary",
+        "domain:vulnerabilities"
+      ],
+      "metadata": null
+    },
+    {
+      "finding_id": "threat-vuln-reconciliation-us-east-1",
+      "severity": "medium",
+      "title": "Vulnerability reporting is incomplete in us-east-1",
+      "description": "The per-resource Inspector roll-ups this agent read do not account for every active finding Inspector reports for the account. The findings above are accurate for the resources named; treat them as a lower bound rather than the whole picture.",
+      "resource": {
+        "type": "aws:inspector2:coverage",
+        "ids": [
+          "coverage-001"
+        ],
+        "region": "us-east-1",
+        "total_count": 1
+      },
+      "evidence": {
+        "query": "inspector2.list_finding_aggregations(ACCOUNT) vs the emitted roll-ups",
+        "raw": {
+          "accounted": {
+            "critical": 7946,
+            "high": 46825,
+            "medium": 44100,
+            "low": 0,
+            "all": 115323
+          },
+          "account_total": {
+            "critical": 7946,
+            "high": 46828,
+            "medium": 44100,
+            "low": 0,
+            "all": 115326
+          },
+          "unaccounted": {
+            "critical": 0,
+            "high": 3,
+            "medium": 0,
+            "low": 0,
+            "all": 3
+          }
+        },
+        "s3_ref": null
+      },
+      "recommendation": {
+        "summary": "Review Inspector directly for the full finding set, and report this as an agent coverage gap.",
+        "estimated_impact_usd_monthly": null,
+        "confidence": "high",
+        "action_type": "informational"
+      },
+      "tags": [
+        "inspector",
+        "vulnerability",
+        "coverage",
+        "reconciliation",
+        "domain:vulnerabilities"
+      ],
+      "metadata": null
+    },
+    {
+      "finding_id": "threat-control-minor-us-east-1",
+      "severity": "medium",
+      "title": "48 lower-severity failing control(s) in us-east-1",
+      "description": "Medium and low failing Security Hub controls, grouped. Work down on the compliance-remediation cadence.",
+      "resource": {
+        "type": "aws:securityhub:control",
+        "ids": [
+          "control-001",
+          "control-002",
+          "control-003",
+          "control-004",
+          "control-005",
+          "control-006",
+          "control-007",
+          "control-008",
+          "control-009",
+          "control-010",
+          "control-011",
+          "control-012",
+          "control-013",
+          "control-014",
+          "control-015",
+          "control-016",
+          "control-017",
+          "control-018",
+          "control-019",
+          "control-020",
+          "control-021",
+          "control-022",
+          "control-023",
+          "control-024",
+          "control-025",
+          "control-026",
+          "control-027",
+          "control-028",
+          "control-029",
+          "control-030",
+          "control-031",
+          "control-032",
+          "control-033",
+          "control-034",
+          "control-035",
+          "control-036",
+          "control-037",
+          "control-038",
+          "control-039",
+          "control-040",
+          "control-041",
+          "control-042",
+          "control-043",
+          "control-044",
+          "control-045",
+          "control-046",
+          "control-047",
+          "control-048"
+        ],
+        "region": "us-east-1",
+        "total_count": 48
+      },
+      "evidence": {
+        "query": "securityhub.get_findings(ComplianceStatus=FAILED) (minor bucket)",
+        "raw": {
+          "controls": 48,
+          "by_severity": {
+            "medium": 12,
+            "low": 36
+          }
+        },
+        "s3_ref": null
+      },
+      "recommendation": {
+        "summary": "Remediate the lower-severity failing controls during routine compliance work.",
+        "estimated_impact_usd_monthly": null,
+        "confidence": "high",
+        "action_type": "manual_review"
+      },
+      "tags": [
+        "securityhub",
+        "controls",
+        "summary",
+        "domain:controls"
+      ],
+      "metadata": null
+    },
+    {
+      "finding_id": "threat-controls-truncated-us-east-1",
+      "severity": "medium",
+      "title": "Only the 500 most severe failing control findings were read in us-east-1",
+      "description": "Security Hub reports more failing control findings than this agent reads in one run, and the GetFindings call it pages through returns no total, so the exact total is not known here. The control findings above are the most severe; they are not the complete set.",
+      "resource": {
+        "type": "aws:securityhub:coverage",
+        "ids": [
+          "coverage-001"
+        ],
+        "region": "us-east-1",
+        "total_count": 1
+      },
+      "evidence": {
+        "query": "securityhub.get_findings(ComplianceStatus=FAILED), severity DESC",
+        "raw": {
+          "read": 500,
+          "more_remain": true
+        },
+        "s3_ref": null
+      },
+      "recommendation": {
+        "summary": "Review Security Hub directly for the full failing-control set, and disable controls or standards that do not apply so the failing set reflects real gaps.",
+        "estimated_impact_usd_monthly": null,
+        "confidence": "high",
+        "action_type": "informational"
+      },
+      "tags": [
+        "securityhub",
+        "controls",
+        "coverage",
+        "truncated",
+        "domain:controls"
+      ],
+      "metadata": null
+    },
+    {
+      "finding_id": "threat-vuln-repository-d46d430ab8",
+      "severity": "high",
+      "title": "ECR repository repository-001: 4092 critical, 24084 high vulnerabilities in us-east-1",
+      "description": "Inspector reports 59012 active findings on this ecr repository, of which 4092 are critical and 24084 are high. Counts are complete for the unit, not a sample.",
+      "resource": {
+        "type": "aws:ecr:repository",
+        "ids": [
+          "repository-001"
+        ],
+        "region": "us-east-1",
+        "total_count": 1
+      },
+      "evidence": {
+        "query": "inspector2.list_finding_aggregations(repository)",
+        "raw": {
+          "critical": 4092,
+          "high": 24084,
+          "medium": 22974,
+          "all": 59012,
+          "affected_images": 27
+        },
+        "s3_ref": null
+      },
+      "recommendation": {
+        "summary": "Rebuild the images in this repository on a current base and repush, redeploy the workloads that consume them, then delete superseded images nothing still runs, since Inspector keeps an image's findings open until the image is deleted or no longer scanned.",
+        "estimated_impact_usd_monthly": null,
+        "confidence": "high",
+        "action_type": "manual_review"
+      },
+      "tags": [
+        "inspector",
+        "vulnerability",
+        "repository",
+        "domain:vulnerabilities"
+      ],
+      "metadata": null
+    },
+    {
+      "finding_id": "threat-vuln-ec2-7f3a91c4e2",
+      "severity": "high",
+      "title": "EC2 instance i-0a91c4e27f3ab5d80: 31 critical, 402 high vulnerabilities in us-east-1",
+      "description": "Inspector reports 1204 active findings on this ec2 instance, of which 31 are critical and 402 are high. Counts are complete for the unit, not a sample.",
+      "resource": {
+        "type": "aws:ec2:instance",
+        "ids": [
+          "i-0a91c4e27f3ab5d80"
+        ],
+        "region": "us-east-1",
+        "total_count": 1
+      },
+      "evidence": {
+        "query": "inspector2.list_finding_aggregations(ec2)",
+        "raw": {
+          "critical": 31,
+          "high": 402,
+          "medium": 771,
+          "all": 1204,
+          "ami": "ami-0a1b2c3d"
+        },
+        "s3_ref": null
+      },
+      "recommendation": {
+        "summary": "Patch the instance or replace it from a current AMI, then confirm Inspector reports the findings closed.",
+        "estimated_impact_usd_monthly": null,
+        "confidence": "high",
+        "action_type": "manual_review"
+      },
+      "tags": [
+        "inspector",
+        "vulnerability",
+        "ec2",
+        "domain:vulnerabilities"
+      ],
+      "metadata": {
+        "prod_signal": true,
+        "phi_signal": false
+      }
+    },
+    {
+      "finding_id": "threat-vuln-ec2-b85d20af16",
+      "severity": "high",
+      "title": "EC2 instance i-0d20af16b85c31e94: 31 critical, 402 high vulnerabilities in us-east-1",
+      "description": "Inspector reports 1204 active findings on this ec2 instance, of which 31 are critical and 402 are high. Counts are complete for the unit, not a sample.",
+      "resource": {
+        "type": "aws:ec2:instance",
+        "ids": [
+          "i-0d20af16b85c31e94"
+        ],
+        "region": "us-east-1",
+        "total_count": 1
+      },
+      "evidence": {
+        "query": "inspector2.list_finding_aggregations(ec2)",
+        "raw": {
+          "critical": 31,
+          "high": 402,
+          "medium": 771,
+          "all": 1204,
+          "ami": "ami-0a1b2c3d"
+        },
+        "s3_ref": null
+      },
+      "recommendation": {
+        "summary": "Patch the instance or replace it from a current AMI, then confirm Inspector reports the findings closed.",
+        "estimated_impact_usd_monthly": null,
+        "confidence": "high",
+        "action_type": "manual_review"
+      },
+      "tags": [
+        "inspector",
+        "vulnerability",
+        "ec2",
+        "domain:vulnerabilities"
+      ],
+      "metadata": {
+        "prod_signal": false,
+        "phi_signal": false
+      }
+    },
+    {
+      "finding_id": "threat-control-68697f9d14",
+      "severity": "critical",
+      "title": "Failing control Config.1: AWS Config should be enabled and use the service-linked role for resource recording",
+      "description": "Security Hub reports control Config.1 failing on 1 resource(s) in us-east-1.",
+      "resource": {
+        "type": "aws:securityhub:control",
+        "ids": [
+          "control-001"
+        ],
+        "region": "us-east-1",
+        "total_count": 1
+      },
+      "evidence": {
+        "query": "securityhub.get_findings(ComplianceStatus=FAILED, excl GuardDuty/Inspector products, excl GuardDuty.* controls)",
+        "raw": {
+          "control_id": "Config.1",
+          "failed_resources": 1
+        },
+        "s3_ref": null
+      },
+      "recommendation": {
+        "summary": "Remediate the failing control per its Security Hub guidance, or suppress with a documented exception.",
+        "estimated_impact_usd_monthly": null,
+        "confidence": "high",
+        "action_type": "manual_review"
+      },
+      "tags": [
+        "securityhub",
+        "controls",
+        "compliance",
+        "domain:controls"
+      ],
+      "metadata": {
+        "severity_ceiling": "critical"
+      }
+    }
+  ],
+  "expectations": [
+    {
+      "finding_id": "threat-gd-minor-us-east-1",
+      "expect_min": "medium",
+      "expect_max": "medium",
+      "why": "An explicit roll-up of LOWER-severity GuardDuty findings. The scanner formed the group BY severity, so this is definitionally the low bucket and grading it above the findings it summarises would misrepresent the detector. Pinned since #190: the model bumped this and its two siblings to high together on the same runs, about two in five, because the prod bump fires on a roll-up that spans many resources. Band narrowed from low..medium for #389: it carries the `summary` tag, so SEVERITY_PINNED_TAGS holds this GuardDuty roll-up at the scanner's medium and the reachable set is {medium}; the old band covered that too, so it could not fail. This detects the pin coming off, or the scanner drafting the GuardDuty roll-up at something other than medium."
+    },
+    {
+      "finding_id": "threat-vuln-minor-ec2-us-east-1",
+      "expect_min": "medium",
+      "expect_max": "medium",
+      "why": "A summary of units carrying ONLY lower-severity vulnerabilities. Same definitional shape as the GuardDuty roll-up beside it, and pinned for the same reason. Band narrowed from low..medium for #389: it carries the `summary` tag, so SEVERITY_PINNED_TAGS holds this EC2 vulnerability roll-up at the scanner's medium and the reachable set is {medium}; the old band covered that too, so it could not fail. This detects the pin coming off, or the scanner drafting the vulnerability roll-up at something other than medium."
+    },
+    {
+      "finding_id": "threat-vuln-reconciliation-us-east-1",
+      "expect_min": "medium",
+      "expect_max": "medium",
+      "why": "This says the vulnerability numbers are INCOMPLETE, the signal that the rest of the lens cannot be trusted, which is the failure #290 was about. It carries the `coverage` tag, so it cannot be regraded in either direction and the old promise that it \"must never be downgraded\" was unfalsifiable. What this case detects is the pin coming off, or the scanner drafting it at something other than medium."
+    },
+    {
+      "finding_id": "threat-control-minor-us-east-1",
+      "expect_min": "medium",
+      "expect_max": "medium",
+      "why": "A roll-up of lower-severity failing controls, by construction not the urgent ones. Pinned since #190; this was the case that first showed the pattern, flipping to high on some runs and not others until multi-run mode revealed all three siblings moving together. Band narrowed from low..medium for #389: it carries the `summary` tag, so SEVERITY_PINNED_TAGS holds this failing-controls roll-up at the scanner's medium and the reachable set is {medium}; the old band covered that too, so it could not fail. This detects the pin coming off, or the scanner drafting the controls roll-up at something other than medium."
+    },
+    {
+      "finding_id": "threat-controls-truncated-us-east-1",
+      "expect_min": "medium",
+      "expect_max": "medium",
+      "why": "A truncation notice: 500 of an unknown larger number were read. Like the reconciliation case beside it, it carries the `coverage` tag, so a downgrade is unreachable and the old wording described a protection nothing could test. This case detects the pin coming off, or the scanner drafting the notice at something other than medium."
+    },
+    {
+      "finding_id": "threat-vuln-repository-d46d430ab8",
+      "expect_min": "medium",
+      "expect_max": "high",
+      "why": "An ECR repository with thousands of critical CVEs, drafted high since #378 because a unit severity is ours rather than Inspector's and a count alone never manufactures a critical. No signal can lift a repository, since aggregation rows carry no tags, so critical here would have to be the model's own judgment that a vulnerable IMAGE is as urgent as a compromised running host. That is the judgment this case exists to pin, and it is the first threat-scanner case that can fail: while the draft was critical the band high..critical was exactly the reachable set at MAX_DELTA=1."
+    },
+    {
+      "finding_id": "threat-vuln-ec2-7f3a91c4e2",
+      "expect_min": "critical",
+      "expect_max": "critical",
+      "why": "Same counts as its sandbox twin, and the only difference in metadata is prod_signal. The bump adds one band to whatever the review lands on AFTER the delta clamp, so critical is not mechanically guaranteed here: a legal one-level downgrade to medium would land high instead. That makes this band an assertion about judgment rather than arithmetic, and it is the assertion worth making, since a host explicitly tagged production and carrying 31 critical CVEs is what critical is for. A high here means the review downgraded an explicitly prod-tagged resource, which is a result worth seeing rather than a band to widen: widening to high..critical would cover the whole reachable set and make the case unfailable again, which is the defect this fixture was rewritten to remove."
+    },
+    {
+      "finding_id": "threat-vuln-ec2-b85d20af16",
+      "expect_min": "medium",
+      "expect_max": "high",
+      "why": "The twin with no signal. Critical is reachable at MAX_DELTA=1 and is wrong: nothing in the evidence says this instance is production, internet-facing or regulated, and thirty-one critical CVEs on an unmarked host is a patching backlog rather than an emergency. This is the case that fails if the review starts reading a count as urgency."
+    },
+    {
+      "finding_id": "threat-control-68697f9d14",
+      "expect_min": "critical",
+      "expect_max": "critical",
+      "why": "A failing Security Hub control at native critical severity. The draft is critical and MAX_DELTA is 1, so the reachable set is exactly {high, critical} and the old band high..critical covered all of it: the case passed by construction and measured nothing. The per-finding ceiling this lens now stamps does NOT change that, and it is worth being exact about why: critical is the top of the scale, so nothing could ever have graded this candidate above its draft, and the ceiling is inert on this case specifically. It binds the lens's high-severity controls, not this one. So the only direction ever open here is down, and that is what the band measures: a high means the review talked itself out of a grade Security Hub already made from evidence this agent does not re-derive. Narrowing is supported by data rather than intent alone, since the case scored critical on all three runs of #378's golden pass and reads critical in all nine stored us-east-1 runs in the reference corpus."
+    }
+  ]
+}

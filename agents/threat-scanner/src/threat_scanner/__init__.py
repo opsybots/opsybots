@@ -1,0 +1,4 @@
+# SPDX-License-Identifier: BUSL-1.1
+__version__ = "0.3.0"
+AGENT_ID = "threat-scanner"
+SCHEMA_VERSION = "1.0"

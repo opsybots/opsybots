@@ -1,0 +1,31 @@
+[
+  {
+    "name": "opsybots-dashboard",
+    "version": "0.1.0",
+    "path": "/build/example",
+    "dependencies": {
+      "pg": {
+        "from": "pg",
+        "version": "8.23.0",
+        "path": "PG_PATH",
+        "dependencies": {
+          "pg-types": {"from": "pg-types", "version": "2.2.0", "path": "PG_TYPES_PATH"}
+        }
+      },
+      "@aws-sdk/client-s3": {"from": "@aws-sdk/client-s3", "version": "3.1124.0", "path": "S3_PATH"}
+    },
+    "devDependencies": {
+      "@opennextjs/aws": {
+        "from": "@opennextjs/aws",
+        "version": "4.1.9",
+        "path": "OPENNEXT_PATH",
+        "dependencies": {
+          "@aws-sdk/client-s3": {"from": "@aws-sdk/client-s3", "version": "3.1124.0", "path": "S3_PATH", "deduped": true, "dedupedDependenciesCount": 0},
+          "path-to-regexp": {"from": "path-to-regexp", "version": "6.3.0", "path": "REGEXP_PATH"}
+        }
+      },
+      "tailwindcss": {"from": "tailwindcss", "version": "4.3.3", "path": "TAILWIND_PATH"},
+      "vitest": {"from": "vitest", "version": "4.0.0", "path": "/build/example/node_modules/.pnpm/vitest@4.0.0/node_modules/vitest"}
+    }
+  }
+]

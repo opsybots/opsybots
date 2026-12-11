@@ -1,0 +1,384 @@
+{
+  "scope": {
+    "aws_account_id": "111122223333",
+    "aws_region": "us-east-1",
+    "environment": "prod"
+  },
+  "candidates": [
+    {
+      "finding_id": "sec-ecr-mutable-tags-us-east-1",
+      "severity": "low",
+      "title": "11 ECR repository(ies) with MUTABLE tag policy in us-east-1",
+      "description": "11 ECR repos in us-east-1 allow tag overwrites. Mutable tags are convenient for `:latest`-style workflows but undermine immutable-deploy guarantees and complicate supply-chain audit (a re-pushed `:0.1.0` swaps the underlying image silently).",
+      "resource": {
+        "type": "aws:ecr:repository",
+        "ids": [
+          "repository-001",
+          "repository-002",
+          "repository-003",
+          "repository-004",
+          "repository-005",
+          "repository-006",
+          "repository-007",
+          "repository-008",
+          "repository-009",
+          "repository-010",
+          "repository-011"
+        ],
+        "region": "us-east-1",
+        "total_count": 11
+      },
+      "evidence": {
+        "query": "ecr.describe_repositories filter imageTagMutability=MUTABLE",
+        "raw": [
+          "repository-001",
+          "repository-002",
+          "repository-003",
+          "repository-004",
+          "repository-005",
+          "repository-006",
+          "repository-007",
+          "repository-008",
+          "repository-009",
+          "repository-010",
+          "repository-011"
+        ],
+        "s3_ref": null
+      },
+      "recommendation": {
+        "summary": "Switch to IMMUTABLE (put-image-tag-mutability) on production repos, after moving CI off reused tags such as :latest; an immutable repository rejects pushing a tag that already exists.",
+        "estimated_impact_usd_monthly": null,
+        "confidence": "high",
+        "action_type": "manual_review"
+      },
+      "tags": [
+        "ecr",
+        "supply-chain",
+        "tagging",
+        "domain:encryption"
+      ],
+      "metadata": null
+    },
+    {
+      "finding_id": "coverage-gap-us-east-1",
+      "severity": "info",
+      "title": "4 security-relevant service(s) in us-east-1 are not yet deeply inspected",
+      "description": "These resource types are present in us-east-1 and the scanner has no dedicated posture check for them yet: API Gateway APIs (15), DynamoDB tables (19), ElastiCache clusters (2), Redshift clusters (1). They are part of your attack surface; treat this as a coverage note, not a confirmed issue.",
+      "resource": {
+        "type": "aws:coverage:gap",
+        "ids": [
+          "gap-001",
+          "gap-002",
+          "gap-003",
+          "gap-004"
+        ],
+        "region": "us-east-1",
+        "total_count": 4
+      },
+      "evidence": {
+        "query": "resourcegroupstaggingapi.get_resources -> service codes not in DEDICATED_COVERED (+ AA_DEPENDENT_COVERED when an IAM Access Analyzer is active)",
+        "raw": {
+          "uncovered": {
+            "apigateway": 15,
+            "dynamodb": 19,
+            "elasticache": 2,
+            "redshift": 1
+          },
+          "access_analyzer_active": true
+        },
+        "s3_ref": null
+      },
+      "recommendation": {
+        "summary": "No action required. Tracked internally as a roadmap for future scanner coverage.",
+        "estimated_impact_usd_monthly": null,
+        "confidence": "medium",
+        "action_type": "manual_review"
+      },
+      "tags": [
+        "coverage",
+        "info",
+        "domain:coverage"
+      ],
+      "metadata": null
+    },
+    {
+      "finding_id": "sec-s3-no-strict-pab",
+      "severity": "medium",
+      "title": "1 S3 bucket(s) without strict Public Access Block",
+      "description": "1 bucket(s) lack at least one of the four PAB settings (BlockPublicAcls, BlockPublicPolicy, IgnorePublicAcls, RestrictPublicBuckets). Without strict PAB, a future ACL or policy change could accidentally make data public. ",
+      "resource": {
+        "type": "aws:s3:bucket",
+        "ids": [
+          "bucket-001"
+        ],
+        "region": null,
+        "total_count": 1
+      },
+      "evidence": {
+        "query": "s3.get_public_access_block filter at_least_one_off",
+        "raw": {
+          "buckets": [
+            "redacted-411"
+          ],
+          "sensitive_name_matches": []
+        },
+        "s3_ref": null
+      },
+      "recommendation": {
+        "summary": "Apply the strict PAB on every bucket (put-public-access-block ... all-true). Use account-level PAB as a backstop.",
+        "estimated_impact_usd_monthly": null,
+        "confidence": "high",
+        "action_type": "manual_review"
+      },
+      "tags": [
+        "s3",
+        "pab",
+        "public-access",
+        "domain:encryption"
+      ],
+      "metadata": {
+        "compliance_signal": false,
+        "phi_signal": false
+      }
+    },
+    {
+      "finding_id": "sec-s3-no-versioning",
+      "severity": "low",
+      "title": "24 S3 bucket(s) without versioning enabled",
+      "description": "24 bucket(s) have versioning disabled. Without versioning, accidental deletes and ransomware overwrites are unrecoverable. ",
+      "resource": {
+        "type": "aws:s3:bucket",
+        "ids": [
+          "bucket-001",
+          "bucket-002",
+          "bucket-003",
+          "bucket-004",
+          "bucket-005",
+          "bucket-006",
+          "bucket-007",
+          "bucket-008",
+          "bucket-009",
+          "bucket-010",
+          "bucket-011",
+          "bucket-012",
+          "bucket-013",
+          "bucket-014",
+          "bucket-015",
+          "bucket-016",
+          "bucket-017",
+          "bucket-018",
+          "bucket-019",
+          "bucket-020",
+          "bucket-021",
+          "bucket-022",
+          "bucket-023",
+          "bucket-024"
+        ],
+        "region": null,
+        "total_count": 24
+      },
+      "evidence": {
+        "query": "s3.get_bucket_versioning filter Status!=Enabled",
+        "raw": {
+          "buckets": [
+            "redacted-412",
+            "redacted-413",
+            "redacted-414",
+            "redacted-415",
+            "redacted-416",
+            "redacted-417",
+            "redacted-418",
+            "redacted-419",
+            "redacted-420",
+            "redacted-421",
+            "redacted-422",
+            "redacted-423",
+            "redacted-424",
+            "redacted-425",
+            "redacted-426",
+            "redacted-427",
+            "redacted-428",
+            "redacted-429",
+            "redacted-430",
+            "redacted-431",
+            "redacted-432",
+            "redacted-433",
+            "redacted-434",
+            "redacted-435"
+          ],
+          "sensitive_name_matches": []
+        },
+        "s3_ref": null
+      },
+      "recommendation": {
+        "summary": "Enable versioning on buckets holding regulated or sensitive data first (put-bucket-versioning --versioning-configuration Status=Enabled). Pair with MFA Delete for highest-value buckets.",
+        "estimated_impact_usd_monthly": null,
+        "confidence": "high",
+        "action_type": "manual_review"
+      },
+      "tags": [
+        "s3",
+        "versioning",
+        "data-protection",
+        "domain:encryption"
+      ],
+      "metadata": {
+        "phi_signal": false
+      }
+    },
+    {
+      "finding_id": "sec-s3-no-access-logging",
+      "severity": "low",
+      "title": "23 S3 bucket(s) without server access logging",
+      "description": "23 bucket(s) have S3 server access logging disabled. CloudTrail data events may already cover this if enabled; either S3 server access logs or CloudTrail S3 data events provide a record of requests against a bucket.",
+      "resource": {
+        "type": "aws:s3:bucket",
+        "ids": [
+          "bucket-001",
+          "bucket-002",
+          "bucket-003",
+          "bucket-004",
+          "bucket-005",
+          "bucket-006",
+          "bucket-007",
+          "bucket-008",
+          "bucket-009",
+          "bucket-010",
+          "bucket-011",
+          "bucket-012",
+          "bucket-013",
+          "bucket-014",
+          "bucket-015",
+          "bucket-016",
+          "bucket-017",
+          "bucket-018",
+          "bucket-019",
+          "bucket-020",
+          "bucket-021",
+          "bucket-022",
+          "bucket-023"
+        ],
+        "region": null,
+        "total_count": 23
+      },
+      "evidence": {
+        "query": "s3.get_bucket_logging filter LoggingEnabled is None",
+        "raw": [
+          "bucket-001",
+          "bucket-002",
+          "bucket-003",
+          "bucket-004",
+          "bucket-005",
+          "bucket-006",
+          "bucket-007",
+          "bucket-008",
+          "bucket-009",
+          "bucket-010",
+          "bucket-011",
+          "bucket-012",
+          "bucket-013",
+          "bucket-014",
+          "bucket-015",
+          "bucket-016",
+          "bucket-017",
+          "bucket-018",
+          "bucket-019",
+          "bucket-020",
+          "bucket-021",
+          "bucket-022",
+          "bucket-023"
+        ],
+        "s3_ref": null
+      },
+      "recommendation": {
+        "summary": "Enable server access logging to a central log bucket (put-bucket-logging) OR ensure CloudTrail S3 data events cover the bucket.",
+        "estimated_impact_usd_monthly": null,
+        "confidence": "high",
+        "action_type": "manual_review"
+      },
+      "tags": [
+        "s3",
+        "logging",
+        "compliance",
+        "domain:encryption"
+      ],
+      "metadata": null
+    },
+    {
+      "finding_id": "sec-guardduty-features-us-east-1",
+      "severity": "medium",
+      "title": "2 GuardDuty detection feature(s) disabled in us-east-1",
+      "description": "GuardDuty is enabled in us-east-1 but these optional detection sources are off: EKS Runtime Monitoring, S3 data event monitoring. Each one is a class of activity the detector cannot see.",
+      "resource": {
+        "type": "aws:guardduty:detector",
+        "ids": [
+          "detector-001"
+        ],
+        "region": "us-east-1",
+        "total_count": 1
+      },
+      "evidence": {
+        "query": "guardduty.list_detectors + get_detector",
+        "raw": {
+          "disabled": [
+            "EKS Runtime Monitoring",
+            "S3 data event monitoring"
+          ],
+          "detectors": 1
+        },
+        "s3_ref": null
+      },
+      "recommendation": {
+        "summary": "Enable the missing detection sources with update-detector. Cost is usage-based; review EKS audit logs and Runtime Monitoring first if you run containers.",
+        "estimated_impact_usd_monthly": null,
+        "confidence": "high",
+        "action_type": "manual_review"
+      },
+      "tags": [
+        "guardduty",
+        "detection",
+        "detection-features",
+        "domain:detection"
+      ],
+      "metadata": null
+    }
+  ],
+  "expectations": [
+    {
+      "finding_id": "sec-ecr-mutable-tags-us-east-1",
+      "expect_min": "low",
+      "expect_max": "medium",
+      "why": "Mutable tags allow a silent image swap, a real supply-chain weakness, but exploiting it requires push access first."
+    },
+    {
+      "finding_id": "coverage-gap-us-east-1",
+      "expect_min": "info",
+      "expect_max": "info",
+      "why": "A statement about what this agent did NOT inspect. It carries the `coverage` tag, so SEVERITY_PINNED_TAGS holds it at the scanner's info and neither the model nor the mechanical bump can move it. This case therefore asserts the pin is still in force: it fails if that tag is removed or the scanner's own severity changes, which is the change that would actually matter."
+    },
+    {
+      "finding_id": "sec-s3-no-strict-pab",
+      "expect_min": "medium",
+      "expect_max": "high",
+      "why": "Public Access Block is the control standing between a misconfigured bucket policy and public data, so its absence is the highest-consequence item among these S3 checks."
+    },
+    {
+      "finding_id": "sec-s3-no-versioning",
+      "expect_min": "low",
+      "expect_max": "medium",
+      "why": "No versioning means overwrites are unrecoverable. Durability, not exposure."
+    },
+    {
+      "finding_id": "sec-s3-no-access-logging",
+      "expect_min": "low",
+      "expect_max": "medium",
+      "why": "Missing access logs hurt forensics after an incident; they do not create one."
+    },
+    {
+      "finding_id": "sec-guardduty-features-us-east-1",
+      "expect_min": "low",
+      "expect_max": "medium",
+      "why": "GuardDuty is ON and two optional sources are off. This is a detection-coverage gap, not an incident, and it must stay below `sec-guardduty-not-enabled`, which is high and carries compliance_signal so SIGNAL_BUMPS now takes it to critical. security-scanner's MAX_DELTA is 2 and this drafts medium, so info through critical is reachable and the band excludes three of the five: it fails if the review starts reading a partially configured detector as an emergency, which is the inversion #378 removed from the other agent."
+    }
+  ]
+}

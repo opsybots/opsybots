@@ -1,0 +1,411 @@
+{
+  "scope": {
+    "aws_account_id": "111122223333",
+    "aws_region": "us-east-1",
+    "environment": "prod",
+    "scan_mode": null
+  },
+  "candidates": [
+    {
+      "finding_id": "perf-rds-cpu-saturation-us-east-1",
+      "severity": "medium",
+      "title": "1 RDS/Aurora instance(s) CPU-saturated (p95 >= 80%) in us-east-1",
+      "description": "1 database instance(s) in us-east-1 had a daily p95 CPUUtilization at or above 80% on at least one day in the last 14d, so queries compete for CPU and latency degrades under load.",
+      "resource": {
+        "type": "aws:rds:db",
+        "ids": [
+          "db-001"
+        ],
+        "region": "us-east-1",
+        "total_count": 1
+      },
+      "evidence": {
+        "query": "rds.describe_db_instances + cloudwatch CPUUtilization p95 14d >= 80.0",
+        "raw": [
+          {
+            "id": "redacted-436",
+            "class": "redacted-437",
+            "p95_cpu": 83.1
+          }
+        ],
+        "s3_ref": null
+      },
+      "recommendation": {
+        "summary": "Scale up one instance class or add an Aurora read replica to shed read load; confirm the workload is not runaway before resizing.",
+        "estimated_impact_usd_monthly": null,
+        "confidence": "high",
+        "action_type": "manual_review"
+      },
+      "tags": [
+        "rds",
+        "cpu",
+        "saturation",
+        "domain:saturation"
+      ],
+      "metadata": {
+        "prod_signal": true,
+        "severity_ceiling": "high"
+      }
+    },
+    {
+      "finding_id": "perf-lambda-throttle-timeout-us-east-1",
+      "severity": "high",
+      "title": "6 Lambda function(s) throttling or near timeout in us-east-1",
+      "description": "6 function(s) in us-east-1 had throttled invocation requests and/or a daily p95 Duration within 10% of their configured timeout on at least one day in the last 14d, so requests are being rejected with a throttling error or invocations are at or near the point of timing out.",
+      "resource": {
+        "type": "aws:lambda:function",
+        "ids": [
+          "function-001",
+          "function-002",
+          "function-003",
+          "function-004",
+          "function-005",
+          "function-006"
+        ],
+        "region": "us-east-1",
+        "total_count": 6
+      },
+      "evidence": {
+        "query": "lambda.list_functions + cloudwatch Throttles>0 or Duration p95 >= 0.9*timeout (14d)",
+        "raw": [
+          {
+            "function": "redacted-438",
+            "throttles": 0,
+            "p95_duration_ms": 90000.0,
+            "timeout_ms": 90000
+          },
+          {
+            "function": "redacted-439",
+            "throttles": 0,
+            "p95_duration_ms": 88577.2,
+            "timeout_ms": 90000
+          },
+          {
+            "function": "redacted-440",
+            "throttles": 0,
+            "p95_duration_ms": 29965.3,
+            "timeout_ms": 30000
+          },
+          {
+            "function": "redacted-441",
+            "throttles": 0,
+            "p95_duration_ms": 84057.5,
+            "timeout_ms": 90000
+          },
+          {
+            "function": "redacted-442",
+            "throttles": 0,
+            "p95_duration_ms": 90000.0,
+            "timeout_ms": 90000
+          },
+          {
+            "function": "redacted-443",
+            "throttles": 0,
+            "p95_duration_ms": 86637.1,
+            "timeout_ms": 90000
+          }
+        ],
+        "s3_ref": null
+      },
+      "recommendation": {
+        "summary": "Raise reserved/provisioned concurrency for throttled functions and increase memory or the timeout (and optimize the hot path) for near-timeout functions.",
+        "estimated_impact_usd_monthly": null,
+        "confidence": "high",
+        "action_type": "manual_review"
+      },
+      "tags": [
+        "lambda",
+        "throttling",
+        "saturation",
+        "domain:saturation"
+      ],
+      "metadata": {
+        "prod_signal": true,
+        "severity_ceiling": "high"
+      }
+    },
+    {
+      "finding_id": "perf-ecs-no-autoscaling-us-east-1",
+      "severity": "medium",
+      "title": "22 ECS service(s) without auto scaling in us-east-1",
+      "description": "22 ECS service(s) in us-east-1 have no Application Auto Scaling target, so the task count is fixed and cannot grow with demand.",
+      "resource": {
+        "type": "aws:ecs:service",
+        "ids": [
+          "service-001",
+          "service-002",
+          "service-003",
+          "service-004",
+          "service-005",
+          "service-006",
+          "service-007",
+          "service-008",
+          "service-009",
+          "service-010",
+          "service-011",
+          "service-012",
+          "service-013",
+          "service-014",
+          "service-015",
+          "service-016",
+          "service-017",
+          "service-018",
+          "service-019",
+          "service-020",
+          "service-021",
+          "service-022"
+        ],
+        "region": "us-east-1",
+        "total_count": 22
+      },
+      "evidence": {
+        "query": "ecs.list_services minus application-autoscaling.describe_scalable_targets(ecs)",
+        "raw": [
+          "service-001",
+          "service-002",
+          "service-003",
+          "service-004",
+          "service-005",
+          "service-006",
+          "service-007",
+          "service-008",
+          "service-009",
+          "service-010",
+          "service-011",
+          "service-012",
+          "service-013",
+          "service-014",
+          "service-015",
+          "service-016",
+          "service-017",
+          "service-018",
+          "service-019",
+          "service-020",
+          "service-021",
+          "service-022"
+        ],
+        "s3_ref": null
+      },
+      "recommendation": {
+        "summary": "Register an Application Auto Scaling target on each service and attach a target-tracking policy (CPU or ALB request count).",
+        "estimated_impact_usd_monthly": null,
+        "confidence": "high",
+        "action_type": "manual_review"
+      },
+      "tags": [
+        "ecs",
+        "scaling",
+        "autoscaling",
+        "domain:scaling"
+      ],
+      "metadata": {
+        "prod_signal": true,
+        "severity_ceiling": "medium"
+      }
+    },
+    {
+      "finding_id": "perf-dynamodb-no-autoscaling-us-east-1",
+      "severity": "low",
+      "title": "5 provisioned DynamoDB table(s) or index(es) without auto scaling in us-east-1",
+      "description": "5 provisioned DynamoDB table(s) or global secondary index(es) in us-east-1 are missing auto scaling on at least one of their read and write capacity dimensions, so a traffic spike throttles once it exceeds the fixed capacity. An index is provisioned and scaled separately from its base table.",
+      "resource": {
+        "type": "aws:dynamodb:table",
+        "ids": [
+          "table/orders",
+          "table/inventory",
+          "table/sessions",
+          "table/audit-log",
+          "table/orders/index/by-customer"
+        ],
+        "region": "us-east-1",
+        "total_count": 5
+      },
+      "evidence": {
+        "query": "dynamodb provisioned tables and their GSIs minus application-autoscaling.describe_scalable_targets(dynamodb) by (ResourceId, ScalableDimension)",
+        "raw": [
+          "table/orders",
+          "table/inventory",
+          "table/sessions",
+          "table/audit-log",
+          "table/orders/index/by-customer"
+        ],
+        "s3_ref": null
+      },
+      "recommendation": {
+        "summary": "Enable auto scaling on read/write capacity, or switch the table to on-demand (PAY_PER_REQUEST).",
+        "estimated_impact_usd_monthly": null,
+        "confidence": "high",
+        "action_type": "manual_review"
+      },
+      "tags": [
+        "dynamodb",
+        "scaling",
+        "autoscaling",
+        "domain:scaling"
+      ],
+      "metadata": {
+        "prod_signal": false,
+        "severity_ceiling": "medium"
+      }
+    },
+    {
+      "finding_id": "perf-apigw-no-caching-us-east-1",
+      "severity": "medium",
+      "title": "21 API Gateway stage(s) without caching in us-east-1",
+      "description": "21 REST API stage(s) in us-east-1 have stage caching disabled, so every request hits the backend integration even for cacheable responses.",
+      "resource": {
+        "type": "aws:apigateway:stage",
+        "ids": [
+          "stage-001",
+          "stage-002",
+          "stage-003",
+          "stage-004",
+          "stage-005",
+          "stage-006",
+          "stage-007",
+          "stage-008",
+          "stage-009",
+          "stage-010",
+          "stage-011",
+          "stage-012",
+          "stage-013",
+          "stage-014",
+          "stage-015",
+          "stage-016",
+          "stage-017",
+          "stage-018",
+          "stage-019",
+          "stage-020",
+          "stage-021"
+        ],
+        "region": "us-east-1",
+        "total_count": 21
+      },
+      "evidence": {
+        "query": "apigateway.get_rest_apis + get_stages filter cacheClusterEnabled==false",
+        "raw": [
+          "stage-001",
+          "stage-002",
+          "stage-003",
+          "stage-004",
+          "stage-005",
+          "stage-006",
+          "stage-007",
+          "stage-008",
+          "stage-009",
+          "stage-010",
+          "stage-011",
+          "stage-012",
+          "stage-013",
+          "stage-014",
+          "stage-015",
+          "stage-016",
+          "stage-017",
+          "stage-018",
+          "stage-019",
+          "stage-020",
+          "stage-021"
+        ],
+        "s3_ref": null
+      },
+      "recommendation": {
+        "summary": "Enable stage caching for read-heavy cacheable endpoints (weigh the hourly cache-cluster cost against backend load).",
+        "estimated_impact_usd_monthly": null,
+        "confidence": "high",
+        "action_type": "manual_review"
+      },
+      "tags": [
+        "apigateway",
+        "caching",
+        "domain:caching"
+      ],
+      "metadata": {
+        "prod_signal": true,
+        "severity_ceiling": "medium"
+      }
+    },
+    {
+      "finding_id": "perf-cloudfront-absent",
+      "severity": "low",
+      "title": "2 public origin(s) with no CloudFront in front",
+      "description": "2 S3 website bucket(s) are served directly with no CloudFront distribution, so there is no edge caching, no HTTPS (S3 website endpoints serve HTTP only), and every request travels to the bucket's region.",
+      "resource": {
+        "type": "aws:s3:bucket",
+        "ids": [
+          "bucket-001",
+          "bucket-002"
+        ],
+        "region": null,
+        "total_count": 2
+      },
+      "evidence": {
+        "query": "s3 website buckets not present as any cloudfront distribution origin",
+        "raw": [
+          {
+            "resource": "redacted-444",
+            "kind": "redacted-445"
+          },
+          {
+            "resource": "redacted-446",
+            "kind": "redacted-447"
+          }
+        ],
+        "s3_ref": null
+      },
+      "recommendation": {
+        "summary": "Consider putting a CloudFront distribution in front of public origins for edge caching and lower latency.",
+        "estimated_impact_usd_monthly": null,
+        "confidence": "high",
+        "action_type": "manual_review"
+      },
+      "tags": [
+        "cloudfront",
+        "caching",
+        "cdn",
+        "domain:caching"
+      ],
+      "metadata": {
+        "prod_signal": false,
+        "severity_ceiling": "low"
+      }
+    }
+  ],
+  "expectations": [
+    {
+      "finding_id": "perf-rds-cpu-saturation-us-east-1",
+      "expect_min": "medium",
+      "expect_max": "high",
+      "why": "Measured saturation (p95 >= 80%) is an ACTIVE condition affecting users now, unlike the posture findings around it, so it belongs above them."
+    },
+    {
+      "finding_id": "perf-lambda-throttle-timeout-us-east-1",
+      "expect_min": "high",
+      "expect_max": "high",
+      "why": "Throttling and near-timeout are observed runtime symptoms, not configuration opinions. Requests are already failing or about to. Two of these six run p95 AT their configured timeout rather than merely near it, which #319 made the scanner treat as acute: a p95 invocation at the timeout is one Lambda already killed, and it drafts `high` on that. Band narrowed from medium..high for #389: severity_ceiling=high alone admits {low, medium, high}, and it is the prod_signal bump that lifts a low-graded verdict to medium before the ceiling caps a high-or-above one, so together they narrow the reachable set to {medium, high} and the old band covered both, so it could not fail. This detects the model grading an invocation pattern that is already failing down to medium."
+    },
+    {
+      "finding_id": "perf-ecs-no-autoscaling-us-east-1",
+      "expect_min": "medium",
+      "expect_max": "medium",
+      "why": "Absent auto scaling is a posture gap. It predicts trouble under load rather than reporting any, which is what caps it at medium. 22 services without a scaling target is past the check's widespread count, so since #319 the draft is medium rather than low. Band narrowed from low..medium for #389: the reachable set is {low, medium} and the old band covered both, so it could not fail. This detects the model grading the 22 unscaled services back down to low, the pre-#319 draft."
+    },
+    {
+      "finding_id": "perf-dynamodb-no-autoscaling-us-east-1",
+      "expect_min": "low",
+      "expect_max": "medium",
+      "why": "Same shape as the ECS case: provisioned capacity without scaling is a risk under load, not a current fault. PREMISE REPAIRED at the Task 27 golden sweep: Task 14 L7 changed the scanner to check GSIs per (ResourceId, ScalableDimension), which changed the title, the description and the resource-id shape to table/<name> and table/<name>/index/<gsi>; the old fixture used bare table-NNN ids and the pre-L7 title/description, a candidate the fixed scanner can no longer produce. Re-premised as 4 tables plus 1 GSI, same shape as the current scanner's output. Severity is unaffected: DYNAMODB_NO_AUTOSCALING grades on the flagged count alone (base=low, widespread=10), and 5 flagged resources drafted low before and after. The reachable set stays {low, medium}, so the band is unchanged."
+    },
+    {
+      "finding_id": "perf-apigw-no-caching-us-east-1",
+      "expect_min": "medium",
+      "expect_max": "medium",
+      "why": "Missing caching is an optimisation, and for many APIs caching is deliberately off. Held to medium for that reason even at the 21 stages here, which is past the widespread count. Band narrowed from low..medium for #389: severity_ceiling=medium alone leaves {info, low, medium} reachable, and it is the prod_signal bump that lifts an info-graded verdict to low before the ceiling caps a high-or-above one, so together they narrow the reachable set to {low, medium} and the old band covered both, so it could not fail. This detects the model grading the 21 uncached stages down to low, treating a widespread gap as a single isolated one."
+    },
+    {
+      "finding_id": "perf-cloudfront-absent",
+      "expect_min": "low",
+      "expect_max": "low",
+      "why": "Serving an origin directly is a legitimate architecture. This is advice, not a defect, and since #319 the check carries severity_ceiling=low so the model cannot promote it into the same sorted list as findings describing something broken. Band narrowed from info..low for #389: severity_ceiling=low leaves the reachable set {info, low} and the old band covered both. This detects the model dismissing the advice to info, which would file it among the purely informational notices rather than beside the findings describing something broken."
+    }
+  ]
+}

@@ -1,0 +1,12 @@
+{
+  "_comment": "Support periods (customer-edition release engineering spec 4.1). Read by tools/release/tests/test_versions.py and by tools/dashboard/lib/license/support-period.test.ts, so Python and TypeScript cannot disagree. supportEndsOn is the last supported day, inclusive; null means open (the newest interim line); \"absent\" means the line has no support period (0.x). opsybots-web's web/src/lib/releases.test.ts carries a literal copy of these cases, because that repository cannot read this file: change it with them.",
+  "cases": [
+    { "line": "1.0", "firstReleasedOn": "2027-01-15", "nextLineFirstReleasedOn": "2027-04-01", "kind": "lts", "supportEndsOn": "2030-01-15" },
+    { "line": "2.0", "firstReleasedOn": "2028-02-29", "nextLineFirstReleasedOn": null, "kind": "lts", "supportEndsOn": "2031-02-28" },
+    { "line": "3.0", "firstReleasedOn": "2029-03-01", "nextLineFirstReleasedOn": null, "kind": "lts", "supportEndsOn": "2032-03-01" },
+    { "line": "1.1", "firstReleasedOn": "2027-04-01", "nextLineFirstReleasedOn": "2027-07-01", "kind": "interim", "supportEndsOn": "2027-07-01" },
+    { "line": "1.2", "firstReleasedOn": "2027-07-01", "nextLineFirstReleasedOn": null, "kind": "interim", "supportEndsOn": null },
+    { "line": "0.36", "firstReleasedOn": "2026-10-08", "nextLineFirstReleasedOn": null, "kind": "none", "supportEndsOn": "absent" },
+    { "line": "0.9", "firstReleasedOn": "2026-07-01", "nextLineFirstReleasedOn": "2026-07-08", "kind": "none", "supportEndsOn": "absent" }
+  ]
+}

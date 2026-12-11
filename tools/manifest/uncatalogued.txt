@@ -1,0 +1,68 @@
+# Scanner checks deliberately absent from practices.json, one per line:
+#
+#   <agent>:<check><whitespace><why it is not a best practice>
+#
+# The key and the reason are split on the first run of whitespace (one space, two spaces, or a
+# tab all work), so the key itself must not contain any whitespace: it has to be exactly
+# "<agent>:<check>", nothing more.
+#
+# check_agents.py Check 19 fails when a check appears in neither this file nor the catalog, so a
+# new scanner check cannot silently vanish from the checklist. It also reports an entry here that
+# suppresses nothing, so a deleted or renamed check does not leave a stale line behind.
+
+# cost-watchdog
+cost-watchdog:alarms_stale  Reports alarms stuck in INSUFFICIENT_DATA and prices them as waste. An account with no alarms at all passes it, so a green tick would say nothing about whether anything is monitored.
+cost-watchdog:amplify_stale_apps  Reports Amplify apps with no recent branch activity. An app nobody has deployed to lately is worth a look, not a standard being broken.
+cost-watchdog:compute_optimizer_rightsizing  Over-provisioned Compute Optimizer recommendations, priced as recoverable spend. The reconcile step drops the finding when another finding already names the same resources, so a pass can mean the savings were counted elsewhere rather than that nothing is oversized. It also fails simply because Compute Optimizer is not enrolled.
+cost-watchdog:cross_region_drift  Reports regions with spend that this deployment's own scan scope does not cover. That is a fact about how Opsybots is configured, not a state the AWS account either is or is not in.
+cost-watchdog:dms_idle  Idle DMS replication instances are recoverable spend. Keeping one warm between migration cutovers is a cost decision.
+cost-watchdog:ds_inventory  Lists the Directory Service directories in the region and what they cost. Inventory: it names no state the account should be in.
+cost-watchdog:ebs_gp2  A gp2 to gp3 migration is a price and performance upgrade offer. gp2 is fully supported, so staying on it breaks nothing.
+cost-watchdog:ebs_old_snapshots  Snapshots older than a year are a retention judgement only the owner can make; the scanner cannot tell a forgotten snapshot from a deliberate archive.
+cost-watchdog:ebs_unattached  Unattached volumes are recoverable spend. Waste, not a standard.
+cost-watchdog:ecs_empty_clusters  An empty ECS cluster is clutter with a small bill attached, not a standard being missed.
+cost-watchdog:ecs_idle_services  Services sitting at zero tasks for a month are a cleanup candidate, and scaling a service to zero is also a legitimate way to keep it.
+cost-watchdog:eip_unassociated  An unassociated Elastic IP is billed but breaks no standard; some are deliberately held for an address that must not change.
+cost-watchdog:elb_idle  A load balancer with no healthy targets is usually waste, but it is also what a maintenance window or an idle blue stack looks like.
+cost-watchdog:ga_no_endpoints  A Global Accelerator with no endpoints is spend with nothing behind it. Waste, not a standard.
+cost-watchdog:logs_long_retention  Retention beyond a year is frequently deliberate for audit logs, which the finding itself says. A fail is a prompt to review the number, not a violated standard.
+cost-watchdog:natgw_idle  A NAT gateway with no outbound traffic is recoverable spend, and the same gateway may be waiting for a workload that has not run yet.
+cost-watchdog:pca_unused  An inventory of the ACM Private CAs that are billing, with their usage mode and list price. AWS exposes no synchronous read-only way to list what a CA has issued, so the check reports what exists and what it costs rather than judging whether it is used, and a pass means only that no CA is billing.
+cost-watchdog:quicksight_stale_dashboards  Reports dashboards nobody has opened lately. A tidiness and licensing question rather than a standard.
+cost-watchdog:quicksight_stale_datasets  Reports datasets nobody has refreshed lately. Same tidiness question as the dashboards check.
+cost-watchdog:quicksight_users  Lists QuickSight users by edition so the seat bill can be checked. Inventory.
+cost-watchdog:rds_idle_cpu  Low CPU across a lookback window is a rightsizing signal, and a database can be correctly sized for a load that did not fall inside the window.
+cost-watchdog:rds_multiaz_nonprod  Recommends REMOVING Multi-AZ from instances tagged non-prod to save money, which is the opposite of the Multi-AZ practice this catalog states under availability. Whether a non-prod database should be single-AZ is a spend decision.
+cost-watchdog:rds_old_snapshots  Manual snapshots older than 90 days are a retention judgement, the same one the EBS snapshot check cannot make either.
+cost-watchdog:rds_oversized_storage  More than half the allocated storage free is a rightsizing signal, and RDS storage cannot be shrunk in place, so this is something to plan rather than a state to hold.
+cost-watchdog:top_spenders  A snapshot of the top services by spend, recorded at info as context for the review step and the dashboard. It is a breakdown of the bill, not a standard the account either meets or misses.
+cost-watchdog:transfer_idle  A Transfer Family server with no ingress is billed by the hour whether or not anyone uploads, and one kept ready for a partner who has not sent yet is legitimate.
+cost-watchdog:waf_unassoc_cloudfront  A Web ACL attached to nothing is billed and protects nothing, which is waste. The practice worth stating is that the resources needing a WAF have one, and this check cannot see that.
+cost-watchdog:waf_unassoc_regional  Same as the CloudFront-scope check: an unattached Web ACL is billed waste, and nothing here says whether the resources that need a WAF have one.
+
+# iam-auditor
+iam-auditor:groups_inventory  Lists IAM groups, their members and which of them are admin equivalent, at info, with the recommendation "no action required". It is the membership reference for the next access review and names no state the account should be in, so a green tick would promise nothing.
+iam-auditor:identity_providers  Lists the OIDC and SAML providers registered in the account so each can be confirmed as still in use. Inventory: which federated providers an account should have is not something a scanner can decide, so there is no state here to hold or lose.
+iam-auditor:mfa_orphans  Virtual MFA serials left behind by a deleted user grant nothing on their own. The check calls it device-list hygiene, and that is what it is.
+iam-auditor:organization  Reports whether the account belongs to an AWS Organization and how many SCPs exist, judging neither. A single account outside an Organization is a topology choice, and an SCP count says nothing about what the policies allow.
+iam-auditor:policies_unattached  Customer-managed policies attached to nobody grant no access. They are clutter in the policy list, and some are staged for a rollout that has not happened yet.
+iam-auditor:service_users_with_passwords  Identifies service accounts from their names, or from a console password that was never used. A pass or a fail describes the account's naming convention as much as its credentials.
+
+# security-scanner
+security-scanner:coverage_gap  Reports which security-relevant services in the region this scanner does not deeply inspect. It measures Opsybots' own coverage, not the customer's account.
+
+# performance-scanner
+performance-scanner:apigw_stage_no_caching  Stage caching means paying for a cache cluster, and whether it pays off depends on the traffic shape, which is why the recommendation says to weigh the cost. Not every stage should have it.
+performance-scanner:compute_optimizer_underprovisioned  Returns nothing at all when Compute Optimizer is not enrolled, so a pass cannot be told apart from nobody looking.
+
+# commitment-scanner
+commitment-scanner:rds_ri_expiry  Same window as the Savings Plans expiry check: it reports a renewal date approaching, which is a diary entry rather than a state the account holds or loses.
+commitment-scanner:savings_plans_expiry  Fires when a plan ends within 45 days. Passing only means nothing expires inside that window, so the row flips on the calendar rather than on anything the account did.
+
+# sunset-scanner
+sunset-scanner:ec2_prev_generation  Previous-generation instance families are still fully supported and carry no end date. The finding is a modernization prompt, not a standard being missed.
+
+# threat-scanner
+threat-scanner:guardduty_threats  Reports the GuardDuty findings open right now, which is an incident queue rather than a standard. It also stays silent when GuardDuty is off, so a pass could be a false all-clear.
+threat-scanner:inspector_vulnerabilities  Couples an enablement standard with a live CVE backlog: it fails when Inspector is off and also when any critical or high vulnerability is open. New CVEs are published against unchanged workloads, so no account could hold this green.
+threat-scanner:securityhub_controls  Reports another benchmark's failing controls. Which controls even run depends on the standards the customer switched on, and a fail does not distinguish Security Hub being off from Security Hub being strict.

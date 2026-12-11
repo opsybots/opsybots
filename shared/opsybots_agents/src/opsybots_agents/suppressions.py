@@ -1,0 +1,258 @@
+# SPDX-License-Identifier: BUSL-1.1
+"""Suppressions: ack/drop/partial, parameterized by agent_id."""
+
+from __future__ import annotations
+
+import logging
+from datetime import date, datetime, timedelta, timezone
+from typing import Literal
+
+import boto3
+from botocore.exceptions import ClientError
+from pydantic import BaseModel, ConfigDict, Field
+
+from .schema import Evidence, Finding, Recommendation, Resource
+
+log = logging.getLogger(__name__)
+
+
+def s3_key_for(agent_id: str) -> str:
+    return f"_config/{agent_id}/suppressions.json"
+
+
+def suppression_notice_finding_id(agent_id: str) -> str:
+    return f"{agent_id}-suppressions-active"
+
+
+class Suppression(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    finding_id: str
+    mode: Literal["ack", "drop"] = "ack"
+    resource_ids: list[str] | None = None
+    reason: str
+    added_by: str
+    added_at: str
+    expires_at: str | None = None
+
+
+class SuppressionFile(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    version: int = 1
+    updated_at: str | None = None
+    suppressions: list[Suppression] = Field(default_factory=list)
+
+
+def _today() -> date:
+    return datetime.now(timezone.utc).date()
+
+
+def _is_active(s: Suppression, today: date) -> bool:
+    if s.expires_at is None:
+        return True
+    try:
+        return date.fromisoformat(s.expires_at) >= today
+    except ValueError:
+        return True
+
+
+def load(bucket: str, agent_id: str, s3=None) -> SuppressionFile:
+    s3 = s3 or boto3.client("s3")
+    key = s3_key_for(agent_id)
+    try:
+        obj = s3.get_object(Bucket=bucket, Key=key)
+    except ClientError as e:
+        code = e.response.get("Error", {}).get("Code")
+        # A genuinely absent suppressions file is the normal case and means "nothing
+        # suppressed". AccessDenied is NOT that: it used to be swallowed here, which made a
+        # real permissions problem indistinguishable from an absent file (#200). Every agent
+        # role now holds s3:ListBucket, so S3 answers 404 rather than 403 for a missing key,
+        # and a 403 that still reaches us is a genuine problem worth surfacing. The runners
+        # wrap this call, so it degrades to a named "suppressions" error and a partial run
+        # with findings still written unsuppressed.
+        if code in {"NoSuchKey", "404"}:
+            return SuppressionFile()
+        raise
+    body = obj["Body"].read()
+    try:
+        return SuppressionFile.model_validate_json(body)
+    except Exception as e:
+        log.warning("suppressions file at s3://%s/%s is malformed (%s); ignoring", bucket, key, e)
+        return SuppressionFile()
+
+
+def save(bucket: str, agent_id: str, doc: SuppressionFile, s3=None) -> None:
+    s3 = s3 or boto3.client("s3")
+    doc.updated_at = datetime.now(timezone.utc).isoformat()
+    s3.put_object(
+        Bucket=bucket,
+        Key=s3_key_for(agent_id),
+        Body=doc.model_dump_json(indent=2).encode("utf-8"),
+        ContentType="application/json",
+    )
+
+
+def apply(
+    findings: list[Finding],
+    doc: SuppressionFile,
+    *,
+    rescale_impact: bool = False,
+) -> tuple[list[Finding], list[Suppression], list[Suppression], list[dict]]:
+    """Apply suppressions to a finding list.
+
+    Returns: (final_findings, active_applied, expired, partial_summaries)
+
+    rescale_impact: when True (Cost Watchdog), partial suppressions linearly rescale
+    estimated_impact_usd_monthly by remaining/original resource count. Default False
+    (IAM Auditor / Guardrail Auditor: findings have no $/mo).
+    """
+    today = _today()
+    expired: list[Suppression] = []
+    by_id: dict[str, list[Suppression]] = {}
+    for s in doc.suppressions:
+        if not _is_active(s, today):
+            expired.append(s)
+            continue
+        by_id.setdefault(s.finding_id, []).append(s)
+
+    final: list[Finding] = []
+    applied: list[Suppression] = []
+    partial_summaries: list[dict] = []
+
+    for f in findings:
+        matches = by_id.get(f.finding_id, [])
+        if not matches:
+            final.append(f)
+            continue
+
+        partial_match = next((m for m in matches if m.resource_ids), None)
+        whole_match = next((m for m in matches if not m.resource_ids), None)
+
+        if partial_match and not whole_match:
+            suppressed_ids = set(partial_match.resource_ids or [])
+            original_ids = list(f.resource.ids)
+            remaining = [i for i in original_ids if i not in suppressed_ids]
+            removed = [i for i in original_ids if i in suppressed_ids]
+            if not remaining:
+                whole_match = partial_match  # all resources filtered → degrade to whole-finding
+            else:
+                meta = dict(f.metadata or {})
+                meta["partially_suppressed"] = True
+                meta["suppression"] = {
+                    "removed_resource_ids": removed,
+                    "reason": partial_match.reason,
+                    "added_by": partial_match.added_by,
+                    "expires_at": partial_match.expires_at,
+                    "original_resource_count": len(original_ids),
+                }
+                rec_update: dict = {"confidence": "low"}
+                if rescale_impact:
+                    impact = f.recommendation.estimated_impact_usd_monthly
+                    if impact is not None:
+                        new_impact = impact * (len(remaining) / len(original_ids))
+                        rec_update["estimated_impact_usd_monthly"] = round(new_impact, 2)
+                        meta["suppression"]["original_impact_usd_monthly"] = impact
+                        meta["suppression"]["impact_rescaling"] = "linear"
+                final.append(
+                    f.model_copy(
+                        update={
+                            "resource": f.resource.model_copy(update={"ids": remaining}),
+                            "recommendation": f.recommendation.model_copy(update=rec_update),
+                            "metadata": meta,
+                        }
+                    )
+                )
+                applied.append(partial_match)
+                partial_summaries.append(
+                    {
+                        "finding_id": f.finding_id,
+                        "removed_count": len(removed),
+                        "remaining_count": len(remaining),
+                    }
+                )
+                continue
+
+        if whole_match:
+            applied.append(whole_match)
+            if whole_match.mode == "drop":
+                continue
+            meta = dict(f.metadata or {})
+            meta["suppressed"] = True
+            meta["suppression"] = {
+                "mode": "ack",
+                "reason": whole_match.reason,
+                "added_by": whole_match.added_by,
+                "added_at": whole_match.added_at,
+                "expires_at": whole_match.expires_at,
+                "original_severity": f.severity,
+            }
+            final.append(f.model_copy(update={"severity": "info", "metadata": meta}))
+
+    return final, applied, expired, partial_summaries
+
+
+def build_notice_finding(
+    agent_id: str,
+    bucket: str,
+    applied: list[Suppression],
+    expired: list[Suppression],
+    partial_summaries: list[dict],
+) -> Finding | None:
+    if not applied and not expired:
+        return None
+
+    today = _today()
+    expiring_soon = [
+        s
+        for s in applied
+        if s.expires_at and (date.fromisoformat(s.expires_at) - today) <= timedelta(days=14)
+    ]
+
+    parts: list[str] = []
+    if applied:
+        parts.append(f"{len(applied)} active suppression(s) applied this run")
+    if expiring_soon:
+        parts.append(f"{len(expiring_soon)} expire within 14 days")
+    if expired:
+        parts.append(
+            f"{len(expired)} already-expired entries (no longer filtering — remove from suppressions.json)"
+        )
+    title = "Suppressions: " + "; ".join(parts)
+
+    rec_summary = (
+        "Review expiring suppressions before they auto-resurface in the report. "
+        f"Remove fully-expired entries from `_config/{agent_id}/suppressions.json`."
+    )
+    return Finding(
+        finding_id=suppression_notice_finding_id(agent_id),
+        severity="info",
+        title=title,
+        description=(
+            f"This run filtered {len(applied)} finding(s) per the suppressions file at "
+            f"`s3://{bucket}/_config/{agent_id}/suppressions.json`. "
+            "ack-mode suppressions remain in the JSON record (downgraded to info) but are excluded from "
+            "the Slack top-5 and from headline counts. drop-mode suppressions are omitted entirely."
+        ),
+        resource=Resource(
+            type="aws:meta:suppression",
+            ids=[s.finding_id for s in applied] or ["(none)"],
+            region=None,
+        ),
+        evidence=Evidence(
+            query="suppressions.apply(...)",
+            raw={
+                "applied": [s.model_dump() for s in applied],
+                "expired": [s.model_dump() for s in expired],
+                "partial_details": partial_summaries,
+            },
+        ),
+        recommendation=Recommendation(
+            summary=rec_summary,
+            estimated_impact_usd_monthly=None,
+            confidence="high",
+            action_type="informational",
+        ),
+        tags=["info", "suppressions", "config"],
+        metadata=None,
+    )

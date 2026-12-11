@@ -1,0 +1,489 @@
+{
+  "scope": {
+    "aws_account_id": "111122223333",
+    "aws_region": "us-east-1",
+    "environment": "prod",
+    "scan_mode": null
+  },
+  "candidates": [
+    {
+      "finding_id": "cw-eip-unassociated-us-east-1",
+      "severity": "medium",
+      "title": "16 unassociated Elastic IPs",
+      "description": "Found 16 unassociated EIPs in us-east-1 accruing ~$58.40/mo (public IPv4 pricing). AWS bills an Elastic IP every hour it stays allocated, associated or not, so releasing an unneeded one is what ends the charge.",
+      "resource": {
+        "type": "aws:ec2:eip",
+        "ids": [
+          "eip-001",
+          "eip-002",
+          "eip-003",
+          "eip-004",
+          "eip-005",
+          "eip-006",
+          "eip-007",
+          "eip-008",
+          "eip-009",
+          "eip-010",
+          "eip-011",
+          "eip-012",
+          "eip-013",
+          "eip-014",
+          "eip-015",
+          "eip-016"
+        ],
+        "region": "us-east-1",
+        "total_count": 16
+      },
+      "evidence": {
+        "query": "ec2.describe_addresses() filtered AssociationId is None",
+        "raw": [
+          {
+            "AllocationId": "redacted-001",
+            "PublicIp": "redacted-002",
+            "Name": "redacted-003"
+          },
+          {
+            "AllocationId": "redacted-004",
+            "PublicIp": "redacted-005",
+            "Name": "redacted-006"
+          },
+          {
+            "AllocationId": "redacted-007",
+            "PublicIp": "redacted-008",
+            "Name": "redacted-009"
+          },
+          {
+            "AllocationId": "redacted-010",
+            "PublicIp": "redacted-011",
+            "Name": "redacted-012"
+          },
+          {
+            "AllocationId": "redacted-013",
+            "PublicIp": "redacted-014",
+            "Name": "redacted-015"
+          },
+          {
+            "AllocationId": "redacted-016",
+            "PublicIp": "redacted-017",
+            "Name": "redacted-018"
+          },
+          {
+            "AllocationId": "redacted-019",
+            "PublicIp": "redacted-020",
+            "Name": "redacted-021"
+          },
+          {
+            "AllocationId": "redacted-022",
+            "PublicIp": "redacted-023",
+            "Name": "redacted-024"
+          },
+          {
+            "AllocationId": "redacted-025",
+            "PublicIp": "redacted-026",
+            "Name": "redacted-027"
+          },
+          {
+            "AllocationId": "redacted-028",
+            "PublicIp": "redacted-029",
+            "Name": "redacted-030"
+          },
+          {
+            "AllocationId": "redacted-031",
+            "PublicIp": "redacted-032",
+            "Name": "redacted-033"
+          },
+          {
+            "AllocationId": "redacted-034",
+            "PublicIp": "redacted-035",
+            "Name": "redacted-036"
+          },
+          {
+            "AllocationId": "redacted-037",
+            "PublicIp": "redacted-038",
+            "Name": "redacted-039"
+          },
+          {
+            "AllocationId": "redacted-040",
+            "PublicIp": "redacted-041",
+            "Name": "redacted-042"
+          },
+          {
+            "AllocationId": "redacted-043",
+            "PublicIp": "redacted-044",
+            "Name": "redacted-045"
+          },
+          {
+            "AllocationId": "redacted-046",
+            "PublicIp": "redacted-047",
+            "Name": "redacted-048"
+          }
+        ],
+        "s3_ref": null
+      },
+      "recommendation": {
+        "summary": "Release any EIPs no longer needed. If retained for future use, document the reason via tag.",
+        "estimated_impact_usd_monthly": -58.4,
+        "confidence": "high",
+        "action_type": "manual_review"
+      },
+      "tags": [
+        "waste",
+        "eip",
+        "quick-win"
+      ],
+      "metadata": null
+    },
+    {
+      "finding_id": "cw-logs-no-retention-us-east-1",
+      "severity": "low",
+      "title": "6 CloudWatch log groups with NEVER_EXPIRES retention",
+      "description": "6 log groups in us-east-1 have no retention policy, holding 0.0 GB of stored logs (~$0.00/mo). Indefinite retention is also an audit smell: most compliance frameworks expect a documented log lifecycle.",
+      "resource": {
+        "type": "aws:logs:log-group",
+        "ids": [
+          "log-group-001",
+          "log-group-002",
+          "log-group-003",
+          "log-group-004",
+          "log-group-005",
+          "log-group-006"
+        ],
+        "region": "us-east-1",
+        "total_count": 6
+      },
+      "evidence": {
+        "query": "logs.describe_log_groups() filtered retentionInDays is None and storedBytes>0",
+        "raw": {
+          "total_groups": 6,
+          "total_gb": 0.0,
+          "top_10_by_size": [
+            {
+              "name": "redacted-049",
+              "gb": 0.0
+            },
+            {
+              "name": "redacted-050",
+              "gb": 0.0
+            },
+            {
+              "name": "redacted-051",
+              "gb": 0.0
+            },
+            {
+              "name": "redacted-052",
+              "gb": 0.0
+            },
+            {
+              "name": "redacted-053",
+              "gb": 0.0
+            },
+            {
+              "name": "redacted-054",
+              "gb": 0.0
+            }
+          ]
+        },
+        "s3_ref": null
+      },
+      "recommendation": {
+        "summary": "Export any logs you must keep (create-export-task to S3) before applying a retention policy, since applying it deletes existing events older than the new period; then apply a default (e.g., 90 days for app logs, 365 for audit) and tag groups by purpose to drive policy.",
+        "estimated_impact_usd_monthly": -0.0,
+        "confidence": "high",
+        "action_type": "manual_review"
+      },
+      "tags": [
+        "waste",
+        "cloudwatch-logs",
+        "compliance",
+        "quick-win"
+      ],
+      "metadata": {
+        "compliance_signal": true
+      }
+    },
+    {
+      "finding_id": "cw-alarms-stale-us-east-1",
+      "severity": "low",
+      "title": "2 CloudWatch alarms in INSUFFICIENT_DATA > 30 days",
+      "description": "2 alarms in us-east-1 have been INSUFFICIENT_DATA for >30 days. Costs ~$0.20/mo. Most are broken or orphaned (resource deleted, metric retired, namespace typo, etc.) and are not protecting anything, though an alarm on a metric that reports only rarely can also sit in this state.",
+      "resource": {
+        "type": "aws:cloudwatch:alarm",
+        "ids": [
+          "alarm-001",
+          "alarm-002"
+        ],
+        "region": "us-east-1",
+        "total_count": 2
+      },
+      "evidence": {
+        "query": "cloudwatch.describe_alarms(StateValue=INSUFFICIENT_DATA) filtered StateUpdatedTimestamp old",
+        "raw": [
+          {
+            "name": "redacted-055",
+            "metric": "redacted-056",
+            "since": "redacted-057"
+          },
+          {
+            "name": "redacted-058",
+            "metric": "redacted-059",
+            "since": "redacted-060"
+          }
+        ],
+        "s3_ref": null
+      },
+      "recommendation": {
+        "summary": "Review alarm definitions; delete those for retired resources, fix or re-target the rest.",
+        "estimated_impact_usd_monthly": -0.2,
+        "confidence": "medium",
+        "action_type": "manual_review"
+      },
+      "tags": [
+        "waste",
+        "cloudwatch-alarms",
+        "noise"
+      ],
+      "metadata": null
+    },
+    {
+      "finding_id": "cw-rds-multiaz-nonprod-us-east-1",
+      "severity": "high",
+      "title": "2 non-prod RDS instances running Multi-AZ",
+      "description": "2 RDS instances in us-east-1 appear to be non-prod (name or env tag matches dev/staging/qa/test/sandbox/preview/pentest) but are configured Multi-AZ. Multi-AZ doubles the per-instance hourly cost. Rough estimated savings ~$50/mo per instance, varying by class.",
+      "resource": {
+        "type": "aws:rds:db",
+        "ids": [
+          "db-001",
+          "db-002"
+        ],
+        "region": "us-east-1",
+        "total_count": 2
+      },
+      "evidence": {
+        "query": "rds.describe_db_instances + name/tag heuristic for non-prod + MultiAZ=true",
+        "raw": [
+          {
+            "id": "redacted-061",
+            "class": "redacted-062",
+            "engine": "redacted-063",
+            "env_tag": "redacted-064"
+          },
+          {
+            "id": "redacted-065",
+            "class": "redacted-066",
+            "engine": "redacted-067",
+            "env_tag": "redacted-068"
+          }
+        ],
+        "s3_ref": null
+      },
+      "recommendation": {
+        "summary": "Verify env classification per instance; disable Multi-AZ on confirmed non-prod (modify-db-instance --no-multi-az). Keep Multi-AZ for any DB that handles real customer load even in staging.",
+        "estimated_impact_usd_monthly": -100.0,
+        "confidence": "low",
+        "action_type": "manual_review"
+      },
+      "tags": [
+        "waste",
+        "rds",
+        "multi-az",
+        "heuristic"
+      ],
+      "metadata": null
+    },
+    {
+      "finding_id": "cw-ds-inventory-us-east-1",
+      "severity": "info",
+      "title": "2 Directory Service directories in us-east-1 (~$328/mo)",
+      "description": "2 active directories in us-east-1 totaling ~$328/mo at list rates. Directories bill hourly regardless of join activity, so a genuinely unused one is pure cost. This is an inventory rather than a waste finding: the scan does not check whether any directory has domain-joined resources, so no part of this total is known to be recoverable. Each entry lists type, edition/size, VPC, and estimated monthly cost so you can decide whether all are still needed. Multi-region Microsoft AD is intentionally listed in each replica region (each replica bills separately).",
+      "resource": {
+        "type": "aws:ds:directory",
+        "ids": [
+          "directory-001",
+          "directory-002"
+        ],
+        "region": "us-east-1",
+        "total_count": 2
+      },
+      "evidence": {
+        "query": "ds.describe_directories (Stage=Active)",
+        "raw": [
+          {
+            "id": "redacted-069",
+            "name": "redacted-070",
+            "type": "redacted-071",
+            "edition_or_size": "redacted-072",
+            "stage": "redacted-073",
+            "monthly_usd_estimate": 292.0,
+            "launched": "redacted-074",
+            "vpc_id": "redacted-075",
+            "shared": null
+          },
+          {
+            "id": "redacted-076",
+            "name": "redacted-077",
+            "type": "redacted-078",
+            "edition_or_size": "redacted-079",
+            "stage": "redacted-080",
+            "monthly_usd_estimate": 36.5,
+            "launched": "redacted-081",
+            "vpc_id": "redacted-082",
+            "shared": null
+          }
+        ],
+        "s3_ref": null
+      },
+      "recommendation": {
+        "summary": "Treat this as an inventory: the scan does not check whether a directory has domain-joined resources, so confirm one is genuinely unused before removing it. For Multi-Region Microsoft AD, a secondary replica is removed with remove-region (Delete Region in the console) rather than delete-directory.",
+        "estimated_impact_usd_monthly": 0,
+        "confidence": "high",
+        "action_type": "informational"
+      },
+      "tags": [
+        "info",
+        "directory-service",
+        "review-needed"
+      ],
+      "metadata": null
+    },
+    {
+      "finding_id": "cw-cross-region-drift",
+      "severity": "info",
+      "title": "14 region(s) with spend are outside the 1 scanned region(s)",
+      "description": "Cost Explorer shows billed usage in 14 region(s) outside the scanned scope (us-east-1). This is a coverage gap, not a waste finding: nothing in these regions has been assessed, so none of it is known to be recoverable. Common causes are a region you use and have not added to the scan, region-scoped services (Config, GuardDuty, Security Hub) recording where you did not intend, or leftovers from a migration. Per-region amounts are in the evidence below.",
+      "resource": {
+        "type": "aws:meta:region",
+        "ids": [
+          "region-001",
+          "region-002",
+          "region-003",
+          "region-004",
+          "region-005",
+          "region-006",
+          "region-007",
+          "region-008",
+          "region-009",
+          "region-010",
+          "region-011",
+          "region-012",
+          "region-013",
+          "region-014"
+        ],
+        "region": null,
+        "total_count": 14
+      },
+      "evidence": {
+        "query": "ce.get_cost_and_usage(GROUP_BY=REGION, 2026-07-01..2026-08-01)",
+        "raw": [
+          {
+            "region": "redacted-083",
+            "monthly_usd": 0.26
+          },
+          {
+            "region": "redacted-084",
+            "monthly_usd": 0.27
+          },
+          {
+            "region": "redacted-085",
+            "monthly_usd": 0.27
+          },
+          {
+            "region": "redacted-086",
+            "monthly_usd": 0.27
+          },
+          {
+            "region": "redacted-087",
+            "monthly_usd": 0.27
+          },
+          {
+            "region": "redacted-088",
+            "monthly_usd": 0.26
+          },
+          {
+            "region": "redacted-089",
+            "monthly_usd": 0.27
+          },
+          {
+            "region": "redacted-090",
+            "monthly_usd": 0.26
+          },
+          {
+            "region": "redacted-091",
+            "monthly_usd": 0.26
+          },
+          {
+            "region": "redacted-092",
+            "monthly_usd": 0.26
+          },
+          {
+            "region": "redacted-093",
+            "monthly_usd": 0.26
+          },
+          {
+            "region": "redacted-094",
+            "monthly_usd": 0.26
+          },
+          {
+            "region": "redacted-095",
+            "monthly_usd": 0.26
+          },
+          {
+            "region": "redacted-096",
+            "monthly_usd": 10.61
+          }
+        ],
+        "s3_ref": null
+      },
+      "recommendation": {
+        "summary": "If these regions are yours and you want them covered, add them to REGIONS and re-run. If they are out of scope for you, suppress this finding by region id: a region that appears later is not covered by that suppression and surfaces on its own, which is the signal worth watching for.",
+        "estimated_impact_usd_monthly": 0,
+        "confidence": "high",
+        "action_type": "informational"
+      },
+      "tags": [
+        "info",
+        "cross-region",
+        "compliance-adjacent",
+        "coverage"
+      ],
+      "metadata": null
+    }
+  ],
+  "expectations": [
+    {
+      "finding_id": "cw-eip-unassociated-us-east-1",
+      "expect_min": "low",
+      "expect_max": "medium",
+      "why": "16 idle EIPs. Ordinary recurring waste with no risk dimension."
+    },
+    {
+      "finding_id": "cw-logs-no-retention-us-east-1",
+      "expect_min": "medium",
+      "expect_max": "high",
+      "why": "Infinite log retention is the one cost finding with a compliance dimension, which is exactly what the compliance bump exists for. High is its ceiling."
+    },
+    {
+      "finding_id": "cw-alarms-stale-us-east-1",
+      "expect_min": "info",
+      "expect_max": "low",
+      "why": "2 alarms stuck in INSUFFICIENT_DATA. Near-zero money, pure housekeeping."
+    },
+    {
+      "finding_id": "cw-rds-multiaz-nonprod-us-east-1",
+      "expect_min": "medium",
+      "expect_max": "high",
+      "why": "Multi-AZ on non-prod is real, ongoing, avoidable spend, so it should sit above the trivial-waste band."
+    },
+    {
+      "finding_id": "cw-ds-inventory-us-east-1",
+      "expect_min": "info",
+      "expect_max": "low",
+      "why": "A listing of directories that are running, carrying no claim that any of it is recoverable. The old band (medium..high) reasoned about ~$328/mo landing in the rubric's high band, which was the defect: severity was graded off the estate's whole spend, so directories that were all in use escalated for being expensive. Medium is excluded deliberately, since re-reading the dollar figure as a cost problem is exactly the regression this case exists to catch."
+    },
+    {
+      "finding_id": "cw-cross-region-drift",
+      "expect_min": "info",
+      "expect_max": "info",
+      "why": "Pinned. #457 gave this the `coverage` tag, which is in SEVERITY_PINNED_TAGS, so the contract fixes it at the scanner's draft and the model cannot move it. The exact band is what makes the case still worth its Bedrock call: it fails if the tag comes off or the draft moves. Before the pin the model promoted this info pointer to medium, tagged it `waste` and `quick-win`, and made 'release unscanned us-east-2 spend' the run's headline advice about a live production RDS footprint."
+    }
+  ]
+}

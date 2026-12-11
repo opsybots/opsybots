@@ -1,0 +1,9 @@
+# uv workspace root. This exists so the nine agents and the shared lib resolve their
+# dependencies ONCE, into a single committed uv.lock, rather than nine times from
+# floors. Independent resolution is what let the container-image build and the customer zip
+# ship different boto3 versions from the same commit (#254).
+#
+# This file deliberately declares no [project]: the root is not a package, only a
+# workspace. Adding dependencies here would put them in every agent's zip.
+[tool.uv.workspace]
+members = ["agents/*", "shared/opsybots_agents"]

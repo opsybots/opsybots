@@ -1,0 +1,594 @@
+# SPDX-License-Identifier: BUSL-1.1
+import pytest
+from botocore.exceptions import ClientError
+
+
+class _FakePaginator:
+    def __init__(self, pages):
+        self._pages = pages
+
+    def paginate(self, **kwargs):
+        return iter(self._pages)
+
+
+class _FakeS3:
+    """Minimal S3 fake for scan_s3_posture: every bucket has clean posture except
+
+    that get_bucket_policy_status reports IsPublic for whatever names are listed
+    in public_policy_buckets, so a single check (public bucket policy) carries the
+    page-two content assertion without the other four checks adding noise.
+    """
+
+    def __init__(self, pages, public_policy_buckets=()):
+        self.paginator = _FakePaginator(pages)
+        self._public_policy_buckets = set(public_policy_buckets)
+
+    def get_paginator(self, name):
+        assert name == "list_buckets"
+        return self.paginator
+
+    def get_public_access_block(self, Bucket):
+        return {
+            "PublicAccessBlockConfiguration": {
+                "BlockPublicAcls": True,
+                "BlockPublicPolicy": True,
+                "IgnorePublicAcls": True,
+                "RestrictPublicBuckets": True,
+            }
+        }
+
+    def get_bucket_encryption(self, Bucket):
+        return {}
+
+    def get_bucket_versioning(self, Bucket):
+        return {"Status": "Enabled"}
+
+    def get_bucket_logging(self, Bucket):
+        return {"LoggingEnabled": {"TargetBucket": "log-bucket"}}
+
+    def get_bucket_policy_status(self, Bucket):
+        return {"PolicyStatus": {"IsPublic": Bucket in self._public_policy_buckets}}
+
+
+def test_bucket_on_second_page_with_public_policy_is_flagged():
+    from security_scanner.scanners import scan_s3_posture
+
+    # safe-bucket is on page one with clean posture; leaky-bucket, the one with a
+    # public bucket policy, is on page two. It is only found if every page is read.
+    s3 = _FakeS3(
+        pages=[
+            {"Buckets": [{"Name": "safe-bucket"}]},
+            {"Buckets": [{"Name": "leaky-bucket"}]},
+        ],
+        public_policy_buckets=["leaky-bucket"],
+    )
+    findings = scan_s3_posture(s3)
+    by_id = {f.finding_id: f for f in findings}
+    assert "sec-s3-public-policy" in by_id
+    assert by_id["sec-s3-public-policy"].resource.ids == ["leaky-bucket"]
+
+
+def test_no_findings_when_all_buckets_have_clean_posture():
+    from security_scanner.scanners import scan_s3_posture
+
+    s3 = _FakeS3(pages=[{"Buckets": [{"Name": "safe-bucket"}]}])
+    assert scan_s3_posture(s3) == []
+
+
+# --- scan_rds_security_posture: the four lenses and the PHI bump (#298) ------------------------
+#
+# This scanner runs in production and had no logic test. Each lens decides a severity that
+# reaches a customer, and the PHI bump is the one piece of severity arithmetic in the module.
+
+
+class _FakeRDS:
+    def __init__(self, instance_pages):
+        self._pages = instance_pages
+
+    def get_paginator(self, name):
+        assert name == "describe_db_instances"
+        return _FakePaginator([{"DBInstances": p} for p in self._pages])
+
+
+def _db(
+    identifier,
+    *,
+    deletion_protection=True,
+    backup_days=14,
+    public=False,
+    encrypted=True,
+    tags=None,
+):
+    return {
+        "DBInstanceIdentifier": identifier,
+        "Engine": "postgres",
+        "DeletionProtection": deletion_protection,
+        "BackupRetentionPeriod": backup_days,
+        "PubliclyAccessible": public,
+        "StorageEncrypted": encrypted,
+        "TagList": tags or [],
+    }
+
+
+def _by_id(findings):
+    return {f.finding_id: f for f in findings}
+
+
+def test_rds_clean_instance_produces_nothing():
+    """The all-good path has to be silent, or every other assertion here is meaningless."""
+    from security_scanner.scanners import scan_rds_security_posture
+
+    assert scan_rds_security_posture("us-east-1", _FakeRDS([[_db("clean")]])) == []
+
+
+def test_rds_each_lens_fires_independently():
+    from security_scanner.scanners import scan_rds_security_posture
+
+    rds = _FakeRDS(
+        [
+            [
+                _db("no-del", deletion_protection=False),
+                _db("no-backup", backup_days=1),
+                _db("public", public=True),
+                _db("plaintext", encrypted=False),
+            ]
+        ]
+    )
+
+    by_id = _by_id(scan_rds_security_posture("us-east-1", rds))
+
+    assert set(by_id) == {
+        "sec-rds-no-deletion-protection-us-east-1",
+        "sec-rds-no-backup-us-east-1",
+        "sec-rds-public-us-east-1",
+        "sec-rds-unencrypted-us-east-1",
+    }
+    assert by_id["sec-rds-no-deletion-protection-us-east-1"].resource.ids == ["no-del"]
+    assert by_id["sec-rds-public-us-east-1"].severity == "high"
+    assert by_id["sec-rds-unencrypted-us-east-1"].severity == "high"
+
+
+def test_rds_backup_boundary_is_seven_days():
+    """`< 7` is the predicate. Exactly 7 is compliant and must not be flagged."""
+    from security_scanner.scanners import scan_rds_security_posture
+
+    assert scan_rds_security_posture("us-east-1", _FakeRDS([[_db("ok", backup_days=7)]])) == []
+
+    by_id = _by_id(scan_rds_security_posture("us-east-1", _FakeRDS([[_db("bad", backup_days=6)]])))
+    assert "sec-rds-no-backup-us-east-1" in by_id
+
+
+def test_rds_missing_backup_retention_counts_as_zero():
+    """`(db.get(...) or 0) < 7` means an absent field is the worst case, not a skip."""
+    from security_scanner.scanners import scan_rds_security_posture
+
+    db = _db("odd")
+    del db["BackupRetentionPeriod"]
+
+    by_id = _by_id(scan_rds_security_posture("us-east-1", _FakeRDS([[db]])))
+
+    assert "sec-rds-no-backup-us-east-1" in by_id
+
+
+def test_rds_phi_adjacent_name_bumps_severity():
+    """PHI is what turns a medium into a critical here, so the bump is load-bearing."""
+    from security_scanner.scanners import scan_rds_security_posture
+
+    plain = _by_id(
+        scan_rds_security_posture("us-east-1", _FakeRDS([[_db("app", deletion_protection=False)]]))
+    )
+    phi = _by_id(
+        scan_rds_security_posture(
+            "us-east-1", _FakeRDS([[_db("phi-records", deletion_protection=False)]])
+        )
+    )
+
+    assert plain["sec-rds-no-deletion-protection-us-east-1"].severity == "medium"
+    assert phi["sec-rds-no-deletion-protection-us-east-1"].severity == "critical"
+    assert phi["sec-rds-no-deletion-protection-us-east-1"].metadata["phi_signal"] is True
+
+
+def test_rds_phi_signal_is_read_from_tags_not_only_the_name():
+    """The agent guide calls this out explicitly: the PHI check reads tag VALUES too."""
+    from security_scanner.scanners import scan_rds_security_posture
+
+    rds = _FakeRDS(
+        [
+            [
+                _db(
+                    "anonymous",
+                    deletion_protection=False,
+                    tags=[{"Key": "Compliance", "Value": "HIPAA"}],
+                )
+            ]
+        ]
+    )
+
+    by_id = _by_id(scan_rds_security_posture("us-east-1", rds))
+
+    assert by_id["sec-rds-no-deletion-protection-us-east-1"].severity == "critical"
+
+
+def test_rds_reads_instances_across_pages():
+    from security_scanner.scanners import scan_rds_security_posture
+
+    rds = _FakeRDS([[_db("clean")], [_db("public", public=True)]])
+
+    by_id = _by_id(scan_rds_security_posture("us-east-1", rds))
+
+    assert by_id["sec-rds-public-us-east-1"].resource.ids == ["public"]
+
+
+def _aurora_db(identifier, **kwargs):
+    db = _db(identifier, **kwargs)
+    db["Engine"] = "aurora-postgresql"
+    return db
+
+
+def test_rds_aurora_instance_is_skipped_for_the_three_cluster_level_lenses():
+    """DeletionProtection, BackupRetentionPeriod and StorageEncrypted are all cluster-level on
+    Aurora, so modify-db-instance is a no-op for what each finding claims to fix and the
+    finding never cleared no matter what the customer did. reliability-scanner already skips
+    Aurora for the first two for exactly this reason."""
+    from security_scanner.scanners import scan_rds_security_posture
+
+    rds = _FakeRDS([[_aurora_db("aur", deletion_protection=False, backup_days=1, encrypted=False)]])
+    assert scan_rds_security_posture("us-east-1", rds) == []
+
+
+def test_rds_aurora_instance_is_still_checked_for_public_accessibility():
+    """PubliclyAccessible IS a per-instance property on Aurora, so this lens keeps working.
+    Skipping the whole instance would trade one false positive for a real coverage gap on the
+    highest-severity check in the scanner."""
+    from security_scanner.scanners import scan_rds_security_posture
+
+    rds = _FakeRDS([[_aurora_db("aur", public=True)]])
+    by_id = _by_id(scan_rds_security_posture("us-east-1", rds))
+    assert set(by_id) == {"sec-rds-public-us-east-1"}
+    assert by_id["sec-rds-public-us-east-1"].resource.ids == ["aur"]
+
+
+def test_a_non_aurora_instance_is_still_checked_on_all_four_lenses():
+    """The negative control: the minimal fix must not widen past Aurora."""
+    from security_scanner.scanners import scan_rds_security_posture
+
+    rds = _FakeRDS([[_db("plain", deletion_protection=False, backup_days=1, encrypted=False)]])
+    by_id = _by_id(scan_rds_security_posture("us-east-1", rds))
+    assert set(by_id) == {
+        "sec-rds-no-deletion-protection-us-east-1",
+        "sec-rds-no-backup-us-east-1",
+        "sec-rds-unencrypted-us-east-1",
+    }
+
+
+# --- scan_kms_no_rotation ---------------------------------------------------------------------
+
+
+class _FakeKMS:
+    def __init__(self, key_pages, meta, rotation, alias_pages=None, errors=None):
+        self._key_pages = key_pages
+        self._alias_pages = alias_pages or [[]]
+        self._meta = meta
+        self._rotation = rotation
+        self._errors = errors or {}
+
+    def get_paginator(self, name):
+        if name == "list_keys":
+            return _FakePaginator([{"Keys": [{"KeyId": k} for k in p]} for p in self._key_pages])
+        assert name == "list_aliases"
+        return _FakePaginator([{"Aliases": p} for p in self._alias_pages])
+
+    def describe_key(self, KeyId):
+        err = self._errors.get(("describe", KeyId))
+        if err:
+            raise err
+        return {"KeyMetadata": self._meta[KeyId]}
+
+    def get_key_rotation_status(self, KeyId):
+        err = self._errors.get(("rotation", KeyId))
+        if err:
+            raise err
+        return {"KeyRotationEnabled": self._rotation[KeyId]}
+
+
+def _meta(manager="CUSTOMER", state="Enabled", **extra):
+    return {"KeyManager": manager, "KeyState": state, **extra}
+
+
+def _err(code):
+    return ClientError({"Error": {"Code": code, "Message": "x"}}, "DescribeKey")
+
+
+def test_kms_customer_key_without_rotation_is_flagged():
+    from security_scanner.scanners import scan_kms_no_rotation
+
+    kms = _FakeKMS([["k1"]], {"k1": _meta()}, {"k1": False})
+
+    findings = scan_kms_no_rotation("us-east-1", kms)
+
+    assert len(findings) == 1
+    assert findings[0].severity == "medium"
+    assert findings[0].resource.ids == ["k1"]
+
+
+def test_kms_rotating_key_is_not_flagged():
+    from security_scanner.scanners import scan_kms_no_rotation
+
+    kms = _FakeKMS([["k1"]], {"k1": _meta()}, {"k1": True})
+
+    assert scan_kms_no_rotation("us-east-1", kms) == []
+
+
+def test_kms_ignores_aws_managed_and_disabled_keys():
+    """AWS-managed keys rotate on AWS's schedule and cannot be configured; a disabled key
+    encrypts nothing. Flagging either is pure noise."""
+    from security_scanner.scanners import scan_kms_no_rotation
+
+    kms = _FakeKMS(
+        [["aws-key", "disabled-key"]],
+        {"aws-key": _meta(manager="AWS"), "disabled-key": _meta(state="Disabled")},
+        {"aws-key": False, "disabled-key": False},
+    )
+
+    assert scan_kms_no_rotation("us-east-1", kms) == []
+
+
+def test_kms_attaches_the_alias_to_the_evidence():
+    from security_scanner.scanners import scan_kms_no_rotation
+
+    kms = _FakeKMS(
+        [["k1"]],
+        {"k1": _meta()},
+        {"k1": False},
+        alias_pages=[[{"TargetKeyId": "k1", "AliasName": "alias/findings"}]],
+    )
+
+    findings = scan_kms_no_rotation("us-east-1", kms)
+
+    assert findings[0].evidence.raw[0]["alias"] == "alias/findings"
+
+
+def test_kms_denied_key_is_skipped_and_the_rest_still_scanned():
+    from security_scanner.scanners import scan_kms_no_rotation
+
+    kms = _FakeKMS(
+        [["denied", "k2"]],
+        {"k2": _meta()},
+        {"k2": False},
+        errors={("describe", "denied"): _err("AccessDeniedException")},
+    )
+
+    findings = scan_kms_no_rotation("us-east-1", kms)
+
+    assert findings[0].resource.ids == ["k2"]
+
+
+def test_kms_throttled_describe_is_re_raised_not_swallowed():
+    """A throttled key used to be dropped silently, so the agent reported every remaining key
+    as the whole account and a customer read a clean rotation posture for a partial scan."""
+    from security_scanner.scanners import scan_kms_no_rotation
+
+    kms = _FakeKMS([["k1"]], {}, {}, errors={("describe", "k1"): _err("Throttling")})
+
+    with pytest.raises(ClientError):
+        scan_kms_no_rotation("us-east-1", kms)
+
+
+def test_kms_throttled_rotation_status_is_re_raised_not_swallowed():
+    from security_scanner.scanners import scan_kms_no_rotation
+
+    kms = _FakeKMS(
+        [["k1"]], {"k1": _meta()}, {}, errors={("rotation", "k1"): _err("ThrottlingException")}
+    )
+
+    with pytest.raises(ClientError):
+        scan_kms_no_rotation("us-east-1", kms)
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        {"KeySpec": "RSA_2048"},
+        {"KeySpec": "HMAC_256"},
+        {"Origin": "EXTERNAL"},
+        {"CustomKeyStoreId": "cks-1234567890abcdef0"},
+        {"MultiRegionConfiguration": {"MultiRegionKeyType": "REPLICA"}},
+    ],
+    ids=["asymmetric", "hmac", "imported-material", "custom-key-store", "multi-region-replica"],
+)
+def test_kms_skips_a_key_that_cannot_auto_rotate(extra):
+    """Automatic rotation exists only for symmetric keys whose material KMS generated, outside a
+    custom key store, and a multi-Region replica's rotation is set on its primary. Flagging any of
+    these recommends a fix that cannot be applied."""
+    from security_scanner.scanners import scan_kms_no_rotation
+
+    kms = _FakeKMS([["k1"]], {"k1": _meta(**extra)}, {"k1": False})
+
+    assert scan_kms_no_rotation("us-east-1", kms) == []
+
+
+def test_kms_still_flags_a_multi_region_primary():
+    from security_scanner.scanners import scan_kms_no_rotation
+
+    meta = _meta(MultiRegionConfiguration={"MultiRegionKeyType": "PRIMARY"})
+    kms = _FakeKMS([["k1"]], {"k1": meta}, {"k1": False})
+
+    assert scan_kms_no_rotation("us-east-1", kms)[0].resource.ids == ["k1"]
+
+
+def test_kms_still_flags_an_explicit_symmetric_key():
+    from security_scanner.scanners import scan_kms_no_rotation
+
+    meta = _meta(KeySpec="SYMMETRIC_DEFAULT", Origin="AWS_KMS")
+    kms = _FakeKMS([["k1"]], {"k1": meta}, {"k1": False})
+
+    assert scan_kms_no_rotation("us-east-1", kms)[0].resource.ids == ["k1"]
+
+
+def test_kms_unsupported_operation_skips_that_key_and_keeps_scanning():
+    """A key type the filter did not anticipate must cost one key, never the whole check."""
+    from security_scanner.scanners import scan_kms_no_rotation
+
+    kms = _FakeKMS(
+        [["odd", "k2"]],
+        {"odd": _meta(), "k2": _meta()},
+        {"k2": False},
+        errors={("rotation", "odd"): _err("UnsupportedOperationException")},
+    )
+
+    findings = scan_kms_no_rotation("us-east-1", kms)
+
+    assert findings[0].resource.ids == ["k2"]
+
+
+# --- scan_ecr_posture: MUTABLE_WITH_EXCLUSION (LD6) -------------------------------------------
+
+
+class _FakeECR:
+    def __init__(self, repos):
+        self._repos = repos
+
+    def get_paginator(self, name):
+        assert name == "describe_repositories"
+        return _FakePaginator([{"repositories": self._repos}])
+
+    def get_registry_scanning_configuration(self):
+        """No registry-level rules by default, matching an account with none configured.
+        _FakeECRWithRegistry overrides this to serve rules or raise."""
+        return {"scanningConfiguration": {"rules": []}}
+
+
+def _repo(name, mutability="IMMUTABLE", scan_on_push=True):
+    return {
+        "repositoryName": name,
+        "imageTagMutability": mutability,
+        "imageScanningConfiguration": {"scanOnPush": scan_on_push},
+    }
+
+
+def test_ecr_mutable_with_exclusion_is_flagged():
+    """A repository at MUTABLE_WITH_EXCLUSION is mutable by default for every tag that does not
+    match an exclusion filter, which is the partial-mutability state this check exists to
+    catch, and an exact match on the literal "MUTABLE" never saw it."""
+    from security_scanner.scanners import scan_ecr_posture
+
+    findings = _by_id(
+        scan_ecr_posture("us-east-1", _FakeECR([_repo("app", "MUTABLE_WITH_EXCLUSION")]))
+    )
+    assert "sec-ecr-mutable-tags-us-east-1" in findings
+    assert findings["sec-ecr-mutable-tags-us-east-1"].resource.ids == ["app"]
+
+
+def test_ecr_plain_mutable_is_still_flagged():
+    from security_scanner.scanners import scan_ecr_posture
+
+    findings = _by_id(scan_ecr_posture("us-east-1", _FakeECR([_repo("app", "MUTABLE")])))
+    assert "sec-ecr-mutable-tags-us-east-1" in findings
+
+
+def test_ecr_immutable_with_exclusion_is_not_flagged():
+    """The negative control, and the reason the match is a membership test rather than a
+    substring one: IMMUTABLE_WITH_EXCLUSION contains the word MUTABLE."""
+    from security_scanner.scanners import scan_ecr_posture
+
+    findings = _by_id(
+        scan_ecr_posture("us-east-1", _FakeECR([_repo("app", "IMMUTABLE_WITH_EXCLUSION")]))
+    )
+    assert "sec-ecr-mutable-tags-us-east-1" not in findings
+
+
+# --- scan_ecr_posture: registry-level scanning configuration (LD5) ----------------------------
+
+
+class _FakeECRWithRegistry(_FakeECR):
+    def __init__(self, repos, rules=None, registry_error=None):
+        super().__init__(repos)
+        self._rules = rules or []
+        self._registry_error = registry_error
+
+    def get_registry_scanning_configuration(self):
+        if self._registry_error is not None:
+            raise self._registry_error
+        return {"scanningConfiguration": {"rules": self._rules}}
+
+
+def _rule(filter_value, frequency="SCAN_ON_PUSH"):
+    return {
+        "scanFrequency": frequency,
+        "repositoryFilters": [{"filter": filter_value, "filterType": "WILDCARD"}],
+    }
+
+
+def test_a_repo_covered_by_a_registry_rule_is_not_flagged():
+    """Registry-level scanning is the mechanism AWS now prefers, and a repository covered by a
+    rule is scanned whatever its own legacy flag says. Reading only the per-repo flag reported
+    a gap that did not exist, and the v0.34.0 text pass papered over it by telling customers to
+    keep the redundant setting on purely to satisfy this check."""
+    from security_scanner.scanners import scan_ecr_posture
+
+    ecr = _FakeECRWithRegistry([_repo("app", scan_on_push=False)], rules=[_rule("*")])
+    findings = _by_id(scan_ecr_posture("us-east-1", ecr))
+    assert "sec-ecr-no-scan-on-push-us-east-1" not in findings
+
+
+def test_a_prefix_filter_covers_only_matching_repositories():
+    from security_scanner.scanners import scan_ecr_posture
+
+    ecr = _FakeECRWithRegistry(
+        [_repo("prod-api", scan_on_push=False), _repo("sandbox-api", scan_on_push=False)],
+        rules=[_rule("prod-")],
+    )
+    findings = _by_id(scan_ecr_posture("us-east-1", ecr))
+    assert findings["sec-ecr-no-scan-on-push-us-east-1"].resource.ids == ["sandbox-api"]
+
+
+def test_continuous_scan_also_counts_as_covered():
+    from security_scanner.scanners import scan_ecr_posture
+
+    ecr = _FakeECRWithRegistry(
+        [_repo("app", scan_on_push=False)], rules=[_rule("*", frequency="CONTINUOUS_SCAN")]
+    )
+    assert "sec-ecr-no-scan-on-push-us-east-1" not in _by_id(scan_ecr_posture("us-east-1", ecr))
+
+
+def test_a_manual_frequency_rule_does_not_count_as_covered():
+    """MANUAL means nobody is scanning on push, which is the gap this check is about."""
+    from security_scanner.scanners import scan_ecr_posture
+
+    ecr = _FakeECRWithRegistry(
+        [_repo("app", scan_on_push=False)], rules=[_rule("*", frequency="MANUAL")]
+    )
+    assert "sec-ecr-no-scan-on-push-us-east-1" in _by_id(scan_ecr_posture("us-east-1", ecr))
+
+
+def test_no_registry_rules_still_flags_the_legacy_gap():
+    """The negative control: with no registry-level coverage the per-repo flag is the whole
+    answer and the finding must survive."""
+    from security_scanner.scanners import scan_ecr_posture
+
+    ecr = _FakeECRWithRegistry([_repo("app", scan_on_push=False)], rules=[])
+    assert "sec-ecr-no-scan-on-push-us-east-1" in _by_id(scan_ecr_posture("us-east-1", ecr))
+
+
+def test_a_denied_registry_read_keeps_the_pre_fix_behaviour():
+    """FAIL SOFT, and this is the case that matters: an account that has not yet upgraded its
+    stack has no ecr:GetRegistryScanningConfiguration grant, and it must keep getting the
+    pre-fix answer rather than losing the ECR check entirely."""
+    from security_scanner.scanners import scan_ecr_posture
+
+    error = ClientError(
+        {"Error": {"Code": "AccessDeniedException", "Message": "x"}},
+        "GetRegistryScanningConfiguration",
+    )
+    ecr = _FakeECRWithRegistry([_repo("app", scan_on_push=False)], registry_error=error)
+    assert "sec-ecr-no-scan-on-push-us-east-1" in _by_id(scan_ecr_posture("us-east-1", ecr))
+
+
+def test_the_mutability_lens_is_unaffected_by_a_denied_registry_read():
+    from security_scanner.scanners import scan_ecr_posture
+
+    error = ClientError(
+        {"Error": {"Code": "AccessDeniedException"}}, "GetRegistryScanningConfiguration"
+    )
+    ecr = _FakeECRWithRegistry([_repo("app", mutability="MUTABLE")], registry_error=error)
+    assert "sec-ecr-mutable-tags-us-east-1" in _by_id(scan_ecr_posture("us-east-1", ecr))

@@ -1,0 +1,1543 @@
+# SPDX-License-Identifier: BUSL-1.1
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >-
+  Opsybots dashboard: the web app, its database, sign-in and background jobs, in this account. When
+  it is running, connect the AWS accounts you want scanned from the dashboard.
+
+Metadata:
+  AWS::CloudFormation::Interface:
+    ParameterGroups:
+      - Label: { default: Your organization }
+        Parameters: [OrganizationName, AdminEmail, LicenseKey]
+      - Label: { default: Address }
+        Parameters: [DomainName, CertificateArn, HostedZoneId, DisableExecuteApiEndpoint]
+      - Label: { default: "Email, alarms and sign-in protection" }
+        Parameters: [ReportSenderEmail, AlarmEmail, EnableWaf]
+      - Label: { default: Scan this account }
+        Parameters: [ScanThisAccount, ScanRegions, DeployCostWatchdog, DeployIamAuditor, DeploySecurityScanner, DeployDriftWatcher, DeployReliabilityScanner, DeployPerformanceScanner, DeployCommitmentScanner, DeploySunsetScanner, DeployThreatScanner, OrgContext]
+      - Label: { default: Advanced }
+        Parameters: [ResourcePrefix, ArtifactBucket, PermissionsBoundaryArn, AdditionalSigningProfileArns, AgentsResourcePrefix, AgentsExternalId, AgentsTemplateUrl, AgentsArtifactVersion]
+
+Parameters:
+  OrganizationName:
+    Type: String
+    MinLength: 1
+    MaxLength: 100
+    Description: Your organization's name, as the dashboard shows it. Rename it later in Settings.
+  AdminEmail:
+    Type: String
+    AllowedPattern: "^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$"
+    ConstraintDescription: must be an email address.
+    Description: >-
+      The first admin's email address. Cognito emails it a temporary password when the stack
+      finishes. Updating the stack with another address makes that person an admin too.
+  LicenseKey:
+    Type: String
+    Default: ""
+    MaxLength: 4096
+    Description: >-
+      Optional. Your Opsybots license, pasted whole or on one line. Leave it empty to paste it after
+      signing in. To update to a version your installed licenses do not cover, paste your newest
+      license here.
+  DomainName:
+    Type: String
+    Default: ""
+    AllowedPattern: "^$|^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z][a-z0-9-]{0,61}[a-z0-9]$"
+    Description: >-
+      Optional. A domain for the dashboard, such as opsybots.example.com. The dashboard is served at
+      https://<domain>/app.
+  CertificateArn:
+    Type: String
+    Default: ""
+    AllowedPattern: "^$|^arn:aws[a-z-]*:acm:[a-z0-9-]+:[0-9]{12}:certificate/[A-Za-z0-9-]+$"
+    Description: >-
+      Optional, with DomainName. An ACM certificate for it in this region. Empty requests one,
+      validated by DNS. With HostedZoneId empty too, creating the stack waits, possibly for hours,
+      until you add the DNS validation record that CloudFormation shows in the stack's events.
+  HostedZoneId:
+    Type: String
+    Default: ""
+    AllowedPattern: "^$|^Z[A-Z0-9]{1,31}$"
+    Description: >-
+      Optional, with DomainName. Its Route 53 hosted zone, so the stack writes the certificate's
+      validation record and the domain's alias record itself.
+  DisableExecuteApiEndpoint:
+    Type: String
+    Default: "no"
+    AllowedValues: ["no", "yes"]
+    Description: yes turns off the default execute-api address. Needs DomainName and HostedZoneId.
+  ReportSenderEmail:
+    Type: String
+    Default: ""
+    AllowedPattern: "^$|^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$"
+    Description: >-
+      Optional. An address Amazon SES has verified in this region, to email weekly reports from.
+      Empty sends reports to Slack only.
+  AlarmEmail:
+    Type: String
+    Default: ""
+    AllowedPattern: "^$|^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$"
+    Description: Optional. An address for the dashboard's alarms. AWS emails it a confirmation link first.
+  EnableWaf:
+    Type: String
+    Default: "no"
+    AllowedValues: ["no", "yes"]
+    Description: yes adds an AWS WAF web ACL, billed by AWS, that rate-limits sign-in attempts per IP address.
+  # Scan this account: the agents for this stack's own account, created as the nested AgentsStack.
+  # Each Deploy<Agent> and OrgContext is the agents template's own definition, unchanged.
+  ScanThisAccount:
+    Type: String
+    Default: "yes"
+    AllowedValues: ["yes", "no"]
+    Description: >-
+      yes creates this account's agents as part of this stack. Choose no when this account already
+      has Opsybots agents; they stay connected as they are.
+  ScanRegions:
+    Type: String
+    Default: ""
+    AllowedPattern: "^$|^[a-z0-9-]+(\\s*,\\s*[a-z0-9-]+)*$"
+    Description: >-
+      Optional. Comma-separated regions this account's agents scan, such as us-east-1,eu-west-1.
+      Empty scans this stack's region.
+  DeployCostWatchdog:
+    Type: String
+    AllowedValues: ["yes", "no"]
+    Default: "yes"
+  DeployIamAuditor:
+    Type: String
+    AllowedValues: ["yes", "no"]
+    Default: "yes"
+  DeploySecurityScanner:
+    Type: String
+    AllowedValues: ["yes", "no"]
+    Default: "yes"
+  DeployDriftWatcher:
+    Type: String
+    AllowedValues: ["yes", "no"]
+    Default: "yes"
+  DeployReliabilityScanner:
+    Type: String
+    AllowedValues: ["yes", "no"]
+    Default: "no"
+    Description: Deploy the Reliability Scanner agent (resilience posture, backups, Multi-AZ, DLQs, deletion protection).
+  DeployPerformanceScanner:
+    Type: String
+    AllowedValues: ["yes", "no"]
+    Default: "no"
+    Description: Deploy the Performance Scanner agent (performance-efficiency posture, saturation, scaling headroom, caching).
+  DeployCommitmentScanner:
+    Type: String
+    AllowedValues: ["yes", "no"]
+    Default: "no"
+    Description: Deploy the Commitment Scanner agent (Savings Plans + RDS Reserved Instance coverage, utilization, and expiry).
+  DeploySunsetScanner:
+    Type: String
+    AllowedValues: ["yes", "no"]
+    Default: "no"
+    Description: Deploy the Sunset Scanner agent (end-of-support / currency, deprecated runtimes, EOL engines, previous-gen hardware, expiring CA certs, pending forced maintenance).
+  DeployThreatScanner:
+    Type: String
+    AllowedValues: ["yes", "no"]
+    Default: "no"
+    Description: Deploy the Threat Digest agent (reads GuardDuty threats, Inspector CVEs, and Security Hub control failures into a weekly digest).
+  OrgContext:
+    Type: String
+    Default: an organization running on AWS
+    Description: Compliance context woven into each agent's LLM prompt.
+  ResourcePrefix:
+    Type: String
+    Default: opsybots
+    AllowedPattern: "^[a-z][a-z0-9-]{1,30}$"
+    Description: >-
+      Names the stack's functions, roles and other named resources <prefix>-dashboard-*. Keep the
+      default unless one account runs two dashboards. Set it when you create the stack: it cannot
+      change afterwards.
+  ArtifactBucket:
+    Type: String
+    Default: ""
+    AllowedPattern: "^$|^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$"
+    Description: >-
+      Leave empty to load the dashboard from the Opsybots artifact bucket in this region. To redeploy
+      without depending on that bucket, copy one version's objects into a bucket of your own in this
+      region and name it here (the install guide, Mirroring).
+  PermissionsBoundaryArn:
+    Type: String
+    Default: ""
+    AllowedPattern: "^$|^arn:aws[a-z-]*:iam::[0-9]{12}:policy/.+$"
+    Description: Optional. An IAM permissions boundary every role in this stack carries.
+  AdditionalSigningProfileArns:
+    Type: String
+    Default: ""
+    AllowedPattern: "^$|^arn:aws[a-z-]*:signer:[a-z0-9-]+:[0-9]{12}:/signing-profiles/[A-Za-z0-9_]{2,64}/[A-Za-z0-9]{10}(,arn:aws[a-z-]*:signer:[a-z0-9-]+:[0-9]{12}:/signing-profiles/[A-Za-z0-9_]{2,64}/[A-Za-z0-9]{10}){0,18}$"
+    Description: >-
+      Optional. Up to 19 comma-separated AWS Signer profile VERSION ARNs this stack also trusts, beside
+      Opsybots' own release profile: for code you re-sign with your own profile from the published
+      unsigned zips. Leave empty otherwise.
+  AgentsResourcePrefix:
+    Type: String
+    Default: ""
+    AllowedPattern: "^$|^[a-z][a-z0-9-]{1,30}$"
+    Description: >-
+      Leave empty. Needed only to adopt an existing agents stack: its resource prefix. Empty names
+      this account's agents opsybots-<account ID>, as the connect page does.
+  AgentsExternalId:
+    Type: String
+    Default: ""
+    AllowedPattern: "^$|^.{8,}$"
+    ConstraintDescription: must be empty or at least 8 characters.
+    Description: >-
+      Leave empty. Needed only to adopt an existing agents stack: its ExternalId, at least 8
+      characters. Empty derives one from this stack's ID.
+  AgentsTemplateUrl:
+    Type: String
+    Default: ""
+    Description: >-
+      Leave empty. A value here pins this account's agents to it on every later update. Needed only
+      to test a release candidate: the agents template to load instead of this release's own.
+  AgentsArtifactVersion:
+    Type: String
+    Default: ""
+    Description: >-
+      Leave empty. A value here pins this account's agents to it on every later update. Needed only
+      to test a release candidate: the agents' artifact version instead of this release's own.
+
+Rules:
+  SupportedLaunchRegion:
+    Assertions:
+      - Assert:
+          Fn::Contains:
+            - [us-east-1, us-west-2, eu-west-1, eu-central-1, ap-southeast-2, ap-northeast-1]
+            - !Ref "AWS::Region"
+        AssertDescription: >-
+          Launch this stack in a supported home region: us-east-1, us-west-2, eu-west-1,
+          eu-central-1, ap-southeast-2 or ap-northeast-1.
+  CertificateNeedsDomain:
+    RuleCondition: !Not [!Equals [!Ref CertificateArn, ""]]
+    Assertions:
+      - Assert: !Not [!Equals [!Ref DomainName, ""]]
+        AssertDescription: CertificateArn is for a custom domain. Set DomainName too, or leave CertificateArn empty.
+  HostedZoneNeedsDomain:
+    RuleCondition: !Not [!Equals [!Ref HostedZoneId, ""]]
+    Assertions:
+      - Assert: !Not [!Equals [!Ref DomainName, ""]]
+        AssertDescription: HostedZoneId is for a custom domain. Set DomainName too, or leave HostedZoneId empty.
+  DisabledEndpointNeedsDomainAndZone:
+    RuleCondition: !Equals [!Ref DisableExecuteApiEndpoint, "yes"]
+    Assertions:
+      - Assert: !And [!Not [!Equals [!Ref DomainName, ""]], !Not [!Equals [!Ref HostedZoneId, ""]]]
+        AssertDescription: >-
+          With the execute-api address off, the dashboard is reachable only through DomainName, and
+          the stack must write its DNS record. Set DomainName and HostedZoneId.
+
+Mappings:
+  # This template's version. make sync-agents writes it, and the two ApiDeployment ids below, from
+  # agents.manifest.json (customer-edition install package spec 4.4). There is no version parameter:
+  # an upgrade is a stack update with the new version's template.
+  Release:
+    Opsybots:
+      Version: v1.0.0
+  # The release profile version ARN per home region. The repository holds placeholders; the release
+  # pipeline renders the pinned versions into the published copy (release engineering spec 4.5).
+  RegionToSigningProfile:
+    us-east-1:
+      ProfileVersionArn: arn:aws:signer:us-east-1:000000000000:/signing-profiles/placeholder/placeholder
+    us-west-2:
+      ProfileVersionArn: arn:aws:signer:us-west-2:000000000000:/signing-profiles/placeholder/placeholder
+    eu-west-1:
+      ProfileVersionArn: arn:aws:signer:eu-west-1:000000000000:/signing-profiles/placeholder/placeholder
+    eu-central-1:
+      ProfileVersionArn: arn:aws:signer:eu-central-1:000000000000:/signing-profiles/placeholder/placeholder
+    ap-southeast-2:
+      ProfileVersionArn: arn:aws:signer:ap-southeast-2:000000000000:/signing-profiles/placeholder/placeholder
+    ap-northeast-1:
+      ProfileVersionArn: arn:aws:signer:ap-northeast-1:000000000000:/signing-profiles/placeholder/placeholder
+
+Conditions:
+  UseDefaultArtifactBucket: !Equals [!Ref ArtifactBucket, ""]
+  HasPermissionsBoundary: !Not [!Equals [!Ref PermissionsBoundaryArn, ""]]
+  HasAdditionalSigningProfiles: !Not [!Equals [!Ref AdditionalSigningProfileArns, ""]]
+  HasDomain: !Not [!Equals [!Ref DomainName, ""]]
+  HasZone: !Not [!Equals [!Ref HostedZoneId, ""]]
+  HasDomainAndZone: !And [!Condition HasDomain, !Condition HasZone]
+  RequestCertificate: !And [!Condition HasDomain, !Equals [!Ref CertificateArn, ""]]
+  DisableEndpoint: !Equals [!Ref DisableExecuteApiEndpoint, "yes"]
+  KeepEndpoint: !Not [!Condition DisableEndpoint]
+  SmokeThroughDomain: !And [!Condition DisableEndpoint, !Condition HasDomainAndZone]
+  HasReportSender: !Not [!Equals [!Ref ReportSenderEmail, ""]]
+  HasAlarmEmail: !Not [!Equals [!Ref AlarmEmail, ""]]
+  UseWaf: !Equals [!Ref EnableWaf, "yes"]
+  WafAlarm: !And [!Condition UseWaf, !Condition HasAlarmEmail]
+  ScansThisAccount: !Equals [!Ref ScanThisAccount, "yes"]
+  # These five only pick a value. A template test keeps them from deciding what exists or what waits.
+  HasScanRegions: !Not [!Equals [!Ref ScanRegions, ""]]
+  HasAgentsResourcePrefix: !Not [!Equals [!Ref AgentsResourcePrefix, ""]]
+  HasAgentsExternalId: !Not [!Equals [!Ref AgentsExternalId, ""]]
+  HasAgentsTemplateUrl: !Not [!Equals [!Ref AgentsTemplateUrl, ""]]
+  HasAgentsArtifactVersion: !Not [!Equals [!Ref AgentsArtifactVersion, ""]]
+
+Resources:
+  # ---- Code signing (customer-edition install package spec 4.5) ------------
+  CodeSigningConfig:
+    Type: AWS::Lambda::CodeSigningConfig
+    Properties:
+      Description: !Sub "${ResourcePrefix} dashboard: deploy only code signed by a trusted profile"
+      AllowedPublishers:
+        SigningProfileVersionArns: !If
+          - HasAdditionalSigningProfiles
+          - !Split
+            - ","
+            - !Join
+              - ","
+              - - !FindInMap [RegionToSigningProfile, !Ref "AWS::Region", ProfileVersionArn]
+                - !Ref AdditionalSigningProfileArns
+          - - !FindInMap [RegionToSigningProfile, !Ref "AWS::Region", ProfileVersionArn]
+      CodeSigningPolicies:
+        UntrustedArtifactOnDeployment: Enforce
+
+  # ---- Database and key (spec 4.9 and 2.4, J1): kept on uninstall, deleted on a failed create ----
+  ControlPlaneKey:
+    Type: AWS::KMS::Key
+    DeletionPolicy: RetainExceptOnCreate
+    UpdateReplacePolicy: Retain
+    Properties:
+      Description: !Sub "${ResourcePrefix} dashboard: encrypts each connection's ExternalId and Slack webhook"
+      EnableKeyRotation: true
+      KeyPolicy:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: AccountAdministers
+            Effect: Allow
+            Principal: { AWS: !Sub "arn:aws:iam::${AWS::AccountId}:root" }
+            Action: "kms:*"
+            Resource: "*"
+      Tags:
+        - Key: Name
+          Value: !Sub "${ResourcePrefix}-dashboard"
+
+  ControlPlaneKeyAlias:
+    Type: AWS::KMS::Alias
+    Properties:
+      AliasName: !Sub "alias/${ResourcePrefix}-dashboard"
+      TargetKeyId: !Ref ControlPlaneKey
+
+  Database:
+    Type: AWS::DSQL::Cluster
+    DeletionPolicy: RetainExceptOnCreate
+    UpdateReplacePolicy: Retain
+    Properties:
+      DeletionProtectionEnabled: false
+      Tags:
+        - Key: Name
+          Value: !Sub "${ResourcePrefix}-dashboard"
+
+  # ---- Sign-in (spec 4.9) ---------------------------------------------------
+  UserPool:
+    Type: AWS::Cognito::UserPool
+    Properties:
+      UserPoolName: !Sub "${ResourcePrefix}-dashboard"
+      DeletionProtection: INACTIVE
+      UsernameAttributes: [email]
+      AutoVerifiedAttributes: [email]
+      UsernameConfiguration:
+        CaseSensitive: false
+      UserAttributeUpdateSettings:
+        AttributesRequireVerificationBeforeUpdate: [email]
+      Policies:
+        PasswordPolicy:
+          MinimumLength: 12
+          RequireUppercase: true
+          RequireLowercase: true
+          RequireNumbers: true
+          RequireSymbols: false
+          TemporaryPasswordValidityDays: 7
+      MfaConfiguration: OPTIONAL
+      EnabledMfas: [SOFTWARE_TOKEN_MFA]
+      AccountRecoverySetting:
+        RecoveryMechanisms:
+          - Name: verified_email
+            Priority: 1
+      EmailConfiguration:
+        EmailSendingAccount: COGNITO_DEFAULT
+      AdminCreateUserConfig:
+        AllowAdminCreateUserOnly: true
+        InviteMessageTemplate:
+          EmailSubject: Your Opsybots dashboard login
+          EmailMessage: !If
+            - HasDomain
+            - !Sub "You have an Opsybots dashboard login. Sign in at https://${DomainName}/app/login with the username {username} and the temporary password {####}, then choose your own password. The temporary password expires in 7 days."
+            - !Sub "You have an Opsybots dashboard login. Sign in at https://${Api}.execute-api.${AWS::Region}.amazonaws.com/app/login with the username {username} and the temporary password {####}, then choose your own password. The temporary password expires in 7 days."
+      VerificationMessageTemplate:
+        DefaultEmailOption: CONFIRM_WITH_CODE
+        EmailSubject: Your Opsybots verification code
+        EmailMessage: "Your Opsybots verification code is {####}."
+
+  UserPoolClient:
+    Type: AWS::Cognito::UserPoolClient
+    Properties:
+      UserPoolId: !Ref UserPool
+      ClientName: !Sub "${ResourcePrefix}-dashboard"
+      GenerateSecret: true
+      ExplicitAuthFlows: [ALLOW_USER_PASSWORD_AUTH, ALLOW_REFRESH_TOKEN_AUTH]
+      PreventUserExistenceErrors: ENABLED
+      AllowedOAuthFlowsUserPoolClient: false
+      AccessTokenValidity: 1
+      IdTokenValidity: 1
+      RefreshTokenValidity: 30
+      TokenValidityUnits:
+        AccessToken: hours
+        IdToken: hours
+        RefreshToken: days
+
+  # Named by CloudFormation: a deleted secret's name stays reserved for 30 days, which would fail a
+  # reinstall in that window.
+  CognitoClientSecret:
+    Type: AWS::SecretsManager::Secret
+    Properties:
+      Description: !Sub "${ResourcePrefix} dashboard: the Cognito app client's secret, read by the web function"
+      SecretString: !GetAtt UserPoolClient.ClientSecret
+
+  # ---- Static assets (spec 4.7) ---------------------------------------------
+  AssetsBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      OwnershipControls:
+        Rules:
+          - ObjectOwnership: BucketOwnerEnforced
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+
+  AssetsBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref AssetsBucket
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: DenyInsecureTransport
+            Effect: Deny
+            Principal: "*"
+            Action: "s3:*"
+            Resource:
+              - !GetAtt AssetsBucket.Arn
+              - !Sub "${AssetsBucket.Arn}/*"
+            Condition:
+              Bool:
+                aws:SecureTransport: "false"
+
+  # ---- Roles (spec 4.10) ----------------------------------------------------
+  DashboardRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub "${ResourcePrefix}-dashboard"
+      PermissionsBoundary: !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref "AWS::NoValue"]
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: { Service: lambda.amazonaws.com }
+            Action: "sts:AssumeRole"
+      Policies:
+        - PolicyName: dashboard
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: Logs
+                Effect: Allow
+                Action: ["logs:CreateLogStream", "logs:PutLogEvents"]
+                Resource: [!GetAtt WebLogGroup.Arn, !GetAtt JobsLogGroup.Arn]
+              - Sid: Database
+                Effect: Allow
+                Action: "dsql:DbConnect"
+                Resource: !GetAtt Database.ResourceArn
+              - Sid: ControlPlaneKey
+                Effect: Allow
+                Action: ["kms:Encrypt", "kms:Decrypt", "kms:DescribeKey"]
+                Resource: !GetAtt ControlPlaneKey.Arn
+              - Sid: CognitoClientSecret
+                Effect: Allow
+                Action: "secretsmanager:GetSecretValue"
+                Resource: !Ref CognitoClientSecret
+              # The reader and manager roles in each connected account, which trust this role.
+              - Sid: ConnectedAccounts
+                Effect: Allow
+                Action: "sts:AssumeRole"
+                Resource:
+                  - "arn:aws:iam::*:role/*-dashboard-reader"
+                  - "arn:aws:iam::*:role/*-dashboard-manager"
+              - Sid: Logins
+                Effect: Allow
+                Action: ["cognito-idp:AdminCreateUser", "cognito-idp:AdminGetUser", "cognito-idp:AdminDeleteUser", "cognito-idp:ListUsers"]
+                Resource: !GetAtt UserPool.Arn
+              # Regenerate on /reports: built from the name, because naming the function's ARN
+              # would make the function and this role depend on each other.
+              - Sid: RegenerateReport
+                Effect: Allow
+                Action: "lambda:InvokeFunction"
+                Resource: !Sub "arn:aws:lambda:${AWS::Region}:${AWS::AccountId}:function:${ResourcePrefix}-dashboard-jobs"
+              # The Updates page shows the progress and the first failure of an update of this stack
+              # (customer-edition I spec 4.8). Read-only, and on this stack's own ARN only, so it
+              # reaches no other stack in the account.
+              - Sid: OwnStackStatus
+                Effect: Allow
+                Action: ["cloudformation:DescribeStacks", "cloudformation:DescribeStackEvents"]
+                Resource: !Sub "arn:aws:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/${AWS::StackName}/*"
+              # The brief for a tenant with no connected account runs in this region; the fallback
+              # for a connected account whose own credentials Bedrock refused runs in THAT account's
+              # region, so every home geography is granted.
+              - Sid: Bedrock
+                Effect: Allow
+                Action: "bedrock:InvokeModel"
+                Resource:
+                  - !Sub "arn:aws:bedrock:*:${AWS::AccountId}:inference-profile/us.anthropic.claude-sonnet-4-6"
+                  - !Sub "arn:aws:bedrock:*:${AWS::AccountId}:inference-profile/us.anthropic.claude-haiku-4-5-20251001-v1:0"
+                  - !Sub "arn:aws:bedrock:*:${AWS::AccountId}:inference-profile/eu.anthropic.claude-sonnet-4-6"
+                  - !Sub "arn:aws:bedrock:*:${AWS::AccountId}:inference-profile/eu.anthropic.claude-haiku-4-5-20251001-v1:0"
+                  - !Sub "arn:aws:bedrock:*:${AWS::AccountId}:inference-profile/au.anthropic.claude-sonnet-4-6"
+                  - !Sub "arn:aws:bedrock:*:${AWS::AccountId}:inference-profile/au.anthropic.claude-haiku-4-5-20251001-v1:0"
+                  - !Sub "arn:aws:bedrock:*:${AWS::AccountId}:inference-profile/jp.anthropic.claude-sonnet-4-6"
+                  - !Sub "arn:aws:bedrock:*:${AWS::AccountId}:inference-profile/jp.anthropic.claude-haiku-4-5-20251001-v1:0"
+                  - "arn:aws:bedrock:*::foundation-model/anthropic.claude-sonnet-4-6"
+                  - "arn:aws:bedrock:*::foundation-model/anthropic.claude-haiku-4-5-20251001-v1:0"
+              - !If
+                - HasReportSender
+                - Sid: ReportEmail
+                  Effect: Allow
+                  Action: "ses:SendEmail"
+                  Resource: !Sub "arn:aws:ses:${AWS::Region}:${AWS::AccountId}:identity/*"
+                  Condition:
+                    StringEquals:
+                      ses:FromAddress: !Ref ReportSenderEmail
+                - !Ref "AWS::NoValue"
+
+  InstallRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub "${ResourcePrefix}-dashboard-install"
+      PermissionsBoundary: !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref "AWS::NoValue"]
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: { Service: lambda.amazonaws.com }
+            Action: "sts:AssumeRole"
+      Policies:
+        - PolicyName: install
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: Logs
+                Effect: Allow
+                Action: ["logs:CreateLogStream", "logs:PutLogEvents"]
+                Resource: !GetAtt InstallLogGroup.Arn
+              - Sid: DatabaseAdmin
+                Effect: Allow
+                Action: "dsql:DbConnectAdmin"
+                Resource: !GetAtt Database.ResourceArn
+              - Sid: AdminLogin
+                Effect: Allow
+                Action: ["cognito-idp:AdminCreateUser", "cognito-idp:AdminGetUser"]
+                Resource: !GetAtt UserPool.Arn
+              - Sid: AssetsList
+                Effect: Allow
+                Action: "s3:ListBucket"
+                Resource: !GetAtt AssetsBucket.Arn
+              - Sid: AssetsWrite
+                Effect: Allow
+                Action: ["s3:PutObject", "s3:DeleteObject"]
+                Resource: !Sub "${AssetsBucket.Arn}/*"
+              # To tell a rollback from an update (spec 4.6), and for Prepare to find this stack's
+              # AgentsStack, which it cannot reference: AgentsStack depends on it.
+              - Sid: StackStatus
+                Effect: Allow
+                Action: ["cloudformation:DescribeStacks", "cloudformation:DescribeStackResource"]
+                Resource: !Sub "arn:aws:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/${AWS::StackName}/*"
+              # Install registers this account's agents, and their connection's ExternalId is stored
+              # encrypted under this stack's own key, as every connection's is.
+              - Sid: ControlPlaneKeyEncrypt
+                Effect: Allow
+                Action: "kms:Encrypt"
+                Resource: !GetAtt ControlPlaneKey.Arn
+
+  AssetsReadRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub "${ResourcePrefix}-dashboard-assets-read"
+      PermissionsBoundary: !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref "AWS::NoValue"]
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: { Service: apigateway.amazonaws.com }
+            Action: "sts:AssumeRole"
+      Policies:
+        - PolicyName: read-assets
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: ReadServedAssets
+                Effect: Allow
+                Action: "s3:GetObject"
+                Resource:
+                  - !Sub "${AssetsBucket.Arn}/_next/static/*"
+                  - !Sub "${AssetsBucket.Arn}/brand/*"
+              # With ListBucket, S3 answers a missing key with 404 instead of 403. S3's implicit
+              # ListBucket check on a GET may not carry s3:prefix, so this grant is not what
+              # guarantees it: the 4xx to 404 mapping on StaticGet and BrandGet (SelectionPattern
+              # 4\d{2}) is.
+              - Sid: ListServedAssets
+                Effect: Allow
+                Action: "s3:ListBucket"
+                Resource: !GetAtt AssetsBucket.Arn
+                Condition:
+                  StringLike:
+                    s3:prefix: ["_next/static/*", "brand/*"]
+
+  # ---- Logs (spec 4.11) -----------------------------------------------------
+  WebLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub "/aws/lambda/${ResourcePrefix}-dashboard-web"
+      RetentionInDays: 30
+  JobsLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub "/aws/lambda/${ResourcePrefix}-dashboard-jobs"
+      RetentionInDays: 30
+  InstallLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub "/aws/lambda/${ResourcePrefix}-dashboard-install"
+      RetentionInDays: 30
+
+  # ---- The install function and its three resources (spec 4.6) --------------
+  InstallFunction:
+    Type: AWS::Lambda::Function
+    Properties:
+      FunctionName: !Sub "${ResourcePrefix}-dashboard-install"
+      Role: !GetAtt InstallRole.Arn
+      CodeSigningConfigArn: !GetAtt CodeSigningConfig.CodeSigningConfigArn
+      Runtime: nodejs24.x
+      Architectures: [x86_64]
+      Handler: lambda-install.handler
+      MemorySize: 1024
+      Timeout: 900
+      Code:
+        S3Bucket: !If [UseDefaultArtifactBucket, !Sub "opsybots-artifacts-${AWS::Region}", !Ref ArtifactBucket]
+        S3Key: !Sub
+          - "dashboard/${Version}/jobs.zip"
+          - Version: !FindInMap [Release, Opsybots, Version]
+      LoggingConfig:
+        LogGroup: !Ref InstallLogGroup
+      Environment:
+        Variables:
+          DSQL_ENDPOINT: !GetAtt Database.Endpoint
+          COGNITO_REGION: !Ref "AWS::Region"
+          COGNITO_USER_POOL_ID: !Ref UserPool
+          DATABASE_APP_IAM_ROLE_ARN: !GetAtt DashboardRole.Arn
+          CONTROL_PLANE_KMS_KEY_ARN: !GetAtt ControlPlaneKey.Arn
+
+  # CloudFormation invokes the install function asynchronously. No retry: a retried Prepare would
+  # replay a create's asset copy after the rollback emptied the bucket. No start later than 60
+  # seconds: a run then always ends inside CloudFormation's wait (60 + 900 = ServiceTimeout 960).
+  InstallInvokeConfig:
+    Type: AWS::Lambda::EventInvokeConfig
+    Properties:
+      FunctionName: !Ref InstallFunction
+      Qualifier: "$LATEST"
+      MaximumRetryAttempts: 0
+      MaximumEventAgeInSeconds: 60
+
+  # Its properties must never change: a change makes a new key (a template test pins them).
+  ServerActionsKey:
+    Type: Custom::OpsybotsServerActionsKey
+    DependsOn: InstallInvokeConfig
+    Properties:
+      ServiceToken: !GetAtt InstallFunction.Arn
+      ServiceTimeout: 960
+      KeyFormat: aes-256-gcm-base64
+
+  # Before the web and jobs functions take new code: refusals, migrations, LicenseKey, assets.
+  Prepare:
+    Type: Custom::OpsybotsPrepare
+    DependsOn: InstallInvokeConfig
+    Properties:
+      ServiceToken: !GetAtt InstallFunction.Arn
+      ServiceTimeout: 960
+      Version: !FindInMap [Release, Opsybots, Version]
+      LicenseKey: !Ref LicenseKey
+      AssetsBucket: !Ref AssetsBucket
+      # The prefix of this account's agents, so Prepare can check their findings bucket's name
+      # before AgentsStack creates it.
+      ThisAccount: !If
+        - ScansThisAccount
+        - ResourcePrefix: !If [HasAgentsResourcePrefix, !Ref AgentsResourcePrefix, !Sub "opsybots-${AWS::AccountId}"]
+        - !Ref "AWS::NoValue"
+
+  # ---- This account's agents (scan this account) -------------------------------
+  # The release's own agents template, nested, so one update of this stack updates both. After
+  # Prepare, so a refused update fails before the agents change; Install waits for it through
+  # ThisAccount.StackId. Kept when this stack is deleted or ScanThisAccount turns to no, like agents
+  # connected from the connect page. Only a failed operation that created it deletes it, so a failed
+  # first install leaves no findings bucket behind to refuse the retry.
+  AgentsStack:
+    Type: AWS::CloudFormation::Stack
+    Condition: ScansThisAccount
+    DependsOn: Prepare
+    DeletionPolicy: RetainExceptOnCreate
+    UpdateReplacePolicy: Retain
+    Properties:
+      TemplateURL: !If
+        - HasAgentsTemplateUrl
+        - !Ref AgentsTemplateUrl
+        - !Sub
+          - "https://${Bucket}.s3.${AWS::Region}.amazonaws.com/cloudformation/${Version}/opsybots-onboarding.yaml"
+          - Bucket: !If [UseDefaultArtifactBucket, !Sub "opsybots-artifacts-${AWS::Region}", !Ref ArtifactBucket]
+            Version: !FindInMap [Release, Opsybots, Version]
+      Parameters:
+        # The agents' reader and manager roles trust this role, so the dashboard reads them as it
+        # reads any connected account.
+        DashboardPrincipalArn: !GetAtt DashboardRole.Arn
+        # The stack id's last segment, a UUID unique to this install, unless an adopted stack's is given.
+        ExternalId: !If [HasAgentsExternalId, !Ref AgentsExternalId, !Select [2, !Split ["/", !Ref "AWS::StackId"]]]
+        Regions: !If [HasScanRegions, !Ref ScanRegions, !Ref "AWS::Region"]
+        DeployCostWatchdog: !Ref DeployCostWatchdog
+        DeployIamAuditor: !Ref DeployIamAuditor
+        DeploySecurityScanner: !Ref DeploySecurityScanner
+        DeployDriftWatcher: !Ref DeployDriftWatcher
+        DeployReliabilityScanner: !Ref DeployReliabilityScanner
+        DeployPerformanceScanner: !Ref DeployPerformanceScanner
+        DeployCommitmentScanner: !Ref DeployCommitmentScanner
+        DeploySunsetScanner: !Ref DeploySunsetScanner
+        DeployThreatScanner: !Ref DeployThreatScanner
+        ResourcePrefix: !If [HasAgentsResourcePrefix, !Ref AgentsResourcePrefix, !Sub "opsybots-${AWS::AccountId}"]
+        # Empty leaves the agents template's own default, its release's version.
+        ArtifactVersion: !If [HasAgentsArtifactVersion, !Ref AgentsArtifactVersion, !Ref "AWS::NoValue"]
+        OrgContext: !Ref OrgContext
+        ArtifactBucket: !Ref ArtifactBucket
+        PermissionsBoundaryArn: !Ref PermissionsBoundaryArn
+        AdditionalSigningProfileArns: !Ref AdditionalSigningProfileArns
+
+  # ---- The web and jobs functions (spec 4.11) ---------------------------------
+  WebFunction:
+    Type: AWS::Lambda::Function
+    DependsOn: [Prepare]
+    Properties:
+      FunctionName: !Sub "${ResourcePrefix}-dashboard-web"
+      Role: !GetAtt DashboardRole.Arn
+      CodeSigningConfigArn: !GetAtt CodeSigningConfig.CodeSigningConfigArn
+      Runtime: nodejs24.x
+      Architectures: [x86_64]
+      Handler: index.handler
+      MemorySize: 2048
+      Timeout: 60
+      Code:
+        S3Bucket: !If [UseDefaultArtifactBucket, !Sub "opsybots-artifacts-${AWS::Region}", !Ref ArtifactBucket]
+        S3Key: !Sub
+          - "dashboard/${Version}/web.zip"
+          - Version: !FindInMap [Release, Opsybots, Version]
+      LoggingConfig:
+        LogGroup: !Ref WebLogGroup
+      Environment:
+        Variables:
+          DSQL_ENDPOINT: !GetAtt Database.Endpoint
+          CONTROL_PLANE_KMS_KEY_ARN: !GetAtt ControlPlaneKey.Arn
+          APP_BASE_URL: !If
+            - HasDomain
+            - !Sub "https://${DomainName}/app"
+            - !Sub "https://${Api}.execute-api.${AWS::Region}.amazonaws.com/app"
+          COGNITO_REGION: !Ref "AWS::Region"
+          COGNITO_USER_POOL_ID: !Ref UserPool
+          COGNITO_CLIENT_ID: !Ref UserPoolClient
+          COGNITO_CLIENT_SECRET_ARN: !Ref CognitoClientSecret
+          OPSYBOTS_INSTALL_ADMIN_EMAIL: !Ref AdminEmail
+          OPSYBOTS_HUB_PRINCIPAL_ARN: !GetAtt DashboardRole.Arn
+          # The Updates page links to this stack's update and loads the new template from this bucket
+          # (customer-edition I spec 4.8). Unset means the Opsybots bucket in this region. The web
+          # function only: the jobs function never builds an update link.
+          OPSYBOTS_STACK_ID: !Ref "AWS::StackId"
+          OPSYBOTS_ARTIFACT_BUCKET: !If [UseDefaultArtifactBucket, !Ref "AWS::NoValue", !Ref ArtifactBucket]
+          JOBS_FUNCTION_NAME: !Sub "${ResourcePrefix}-dashboard-jobs"
+          NEXT_SERVER_ACTIONS_ENCRYPTION_KEY: !GetAtt ServerActionsKey.Key
+          OPEN_NEXT_FORCE_NON_EMPTY_RESPONSE: "true"
+          DB_POOL_MAX: "3"
+          DB_POOL_IDLE_TIMEOUT_MS: "0"
+
+  JobsFunction:
+    Type: AWS::Lambda::Function
+    DependsOn: [Prepare]
+    Properties:
+      FunctionName: !Sub "${ResourcePrefix}-dashboard-jobs"
+      Role: !GetAtt DashboardRole.Arn
+      CodeSigningConfigArn: !GetAtt CodeSigningConfig.CodeSigningConfigArn
+      Runtime: nodejs24.x
+      Architectures: [x86_64]
+      Handler: lambda-jobs.handler
+      MemorySize: 2048
+      Timeout: 840
+      Code:
+        S3Bucket: !If [UseDefaultArtifactBucket, !Sub "opsybots-artifacts-${AWS::Region}", !Ref ArtifactBucket]
+        S3Key: !Sub
+          - "dashboard/${Version}/jobs.zip"
+          - Version: !FindInMap [Release, Opsybots, Version]
+      LoggingConfig:
+        LogGroup: !Ref JobsLogGroup
+      Environment:
+        Variables:
+          DSQL_ENDPOINT: !GetAtt Database.Endpoint
+          CONTROL_PLANE_KMS_KEY_ARN: !GetAtt ControlPlaneKey.Arn
+          APP_BASE_URL: !If
+            - HasDomain
+            - !Sub "https://${DomainName}/app"
+            - !Sub "https://${Api}.execute-api.${AWS::Region}.amazonaws.com/app"
+          # SES takes its region from here (lib/email/ses.ts).
+          COGNITO_REGION: !Ref "AWS::Region"
+          REPORT_FROM_EMAIL: !If [HasReportSender, !Ref ReportSenderEmail, !Ref "AWS::NoValue"]
+
+  JobsInvokeConfig:
+    Type: AWS::Lambda::EventInvokeConfig
+    Properties:
+      FunctionName: !Ref JobsFunction
+      Qualifier: "$LATEST"
+      MaximumRetryAttempts: 0
+      MaximumEventAgeInSeconds: 600
+
+  JobsSchedule:
+    Type: AWS::Events::Rule
+    Properties:
+      Name: !Sub "${ResourcePrefix}-dashboard-jobs"
+      Description: Runs the dashboard's background jobs every 10 minutes.
+      ScheduleExpression: "cron(2/10 * * * ? *)"
+      State: ENABLED
+      Targets:
+        - Id: jobs
+          Arn: !GetAtt JobsFunction.Arn
+
+  JobsSchedulePermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref JobsFunction
+      Action: lambda:InvokeFunction
+      Principal: events.amazonaws.com
+      SourceArn: !GetAtt JobsSchedule.Arn
+
+  # ---- The front door (spec 4.8) -------------------------
+  Api:
+    Type: AWS::ApiGateway::RestApi
+    Properties:
+      Name: !Sub "${ResourcePrefix}-dashboard"
+      EndpointConfiguration:
+        Types: [REGIONAL]
+      BinaryMediaTypes: ["*/*"]
+      DisableExecuteApiEndpoint: !If [DisableEndpoint, true, false]
+
+  RootAny:
+    Type: AWS::ApiGateway::Method
+    Properties:
+      RestApiId: !Ref Api
+      ResourceId: !GetAtt Api.RootResourceId
+      HttpMethod: ANY
+      AuthorizationType: NONE
+      Integration:
+        Type: AWS_PROXY
+        IntegrationHttpMethod: POST
+        Uri: !Sub "arn:aws:apigateway:${AWS::Region}:lambda:path/2021-11-15/functions/${WebFunction.Arn}/response-streaming-invocations"
+        ResponseTransferMode: STREAM
+        TimeoutInMillis: 60000
+
+  ProxyResource:
+    Type: AWS::ApiGateway::Resource
+    Properties:
+      RestApiId: !Ref Api
+      ParentId: !GetAtt Api.RootResourceId
+      PathPart: "{proxy+}"
+
+  ProxyAny:
+    Type: AWS::ApiGateway::Method
+    Properties:
+      RestApiId: !Ref Api
+      ResourceId: !Ref ProxyResource
+      HttpMethod: ANY
+      AuthorizationType: NONE
+      Integration:
+        Type: AWS_PROXY
+        IntegrationHttpMethod: POST
+        Uri: !Sub "arn:aws:apigateway:${AWS::Region}:lambda:path/2021-11-15/functions/${WebFunction.Arn}/response-streaming-invocations"
+        ResponseTransferMode: STREAM
+        TimeoutInMillis: 60000
+
+  # The only invoke permission the web function has: this API's stage app.
+  WebInvokePermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref WebFunction
+      Action: lambda:InvokeFunction
+      Principal: apigateway.amazonaws.com
+      SourceArn: !Sub "arn:aws:execute-api:${AWS::Region}:${AWS::AccountId}:${Api}/app/*/*"
+
+  NextResource:
+    Type: AWS::ApiGateway::Resource
+    Properties:
+      RestApiId: !Ref Api
+      ParentId: !GetAtt Api.RootResourceId
+      PathPart: _next
+  StaticResource:
+    Type: AWS::ApiGateway::Resource
+    Properties:
+      RestApiId: !Ref Api
+      ParentId: !Ref NextResource
+      PathPart: static
+  StaticProxyResource:
+    Type: AWS::ApiGateway::Resource
+    Properties:
+      RestApiId: !Ref Api
+      ParentId: !Ref StaticResource
+      PathPart: "{proxy+}"
+  StaticGet:
+    Type: AWS::ApiGateway::Method
+    Properties:
+      RestApiId: !Ref Api
+      ResourceId: !Ref StaticProxyResource
+      HttpMethod: GET
+      AuthorizationType: NONE
+      RequestParameters:
+        method.request.path.proxy: true
+      Integration:
+        Type: AWS
+        IntegrationHttpMethod: GET
+        Uri: !Sub "arn:aws:apigateway:${AWS::Region}:s3:path/${AssetsBucket}/_next/static/{object}"
+        Credentials: !GetAtt AssetsReadRole.Arn
+        PassthroughBehavior: WHEN_NO_MATCH
+        RequestParameters:
+          integration.request.path.object: method.request.path.proxy
+        IntegrationResponses:
+          - StatusCode: "200"
+            ResponseParameters:
+              method.response.header.Content-Type: integration.response.header.Content-Type
+              method.response.header.Cache-Control: integration.response.header.Cache-Control
+              method.response.header.ETag: integration.response.header.ETag
+              method.response.header.Last-Modified: integration.response.header.Last-Modified
+              method.response.header.Strict-Transport-Security: "'max-age=63072000'"
+              method.response.header.X-Content-Type-Options: "'nosniff'"
+              method.response.header.X-Frame-Options: "'DENY'"
+              method.response.header.Referrer-Policy: "'strict-origin-when-cross-origin'"
+          - StatusCode: "404"
+            SelectionPattern: "4\\d{2}"
+            ResponseParameters:
+              method.response.header.Strict-Transport-Security: "'max-age=63072000'"
+              method.response.header.X-Content-Type-Options: "'nosniff'"
+              method.response.header.X-Frame-Options: "'DENY'"
+              method.response.header.Referrer-Policy: "'strict-origin-when-cross-origin'"
+          - StatusCode: "500"
+            SelectionPattern: "5\\d{2}"
+            ResponseParameters:
+              method.response.header.Strict-Transport-Security: "'max-age=63072000'"
+              method.response.header.X-Content-Type-Options: "'nosniff'"
+              method.response.header.X-Frame-Options: "'DENY'"
+              method.response.header.Referrer-Policy: "'strict-origin-when-cross-origin'"
+      MethodResponses:
+        - StatusCode: "200"
+          ResponseParameters:
+            method.response.header.Content-Type: true
+            method.response.header.Cache-Control: true
+            method.response.header.ETag: true
+            method.response.header.Last-Modified: true
+            method.response.header.Strict-Transport-Security: true
+            method.response.header.X-Content-Type-Options: true
+            method.response.header.X-Frame-Options: true
+            method.response.header.Referrer-Policy: true
+        - StatusCode: "404"
+          ResponseParameters:
+            method.response.header.Strict-Transport-Security: true
+            method.response.header.X-Content-Type-Options: true
+            method.response.header.X-Frame-Options: true
+            method.response.header.Referrer-Policy: true
+        - StatusCode: "500"
+          ResponseParameters:
+            method.response.header.Strict-Transport-Security: true
+            method.response.header.X-Content-Type-Options: true
+            method.response.header.X-Frame-Options: true
+            method.response.header.Referrer-Policy: true
+
+  BrandResource:
+    Type: AWS::ApiGateway::Resource
+    Properties:
+      RestApiId: !Ref Api
+      ParentId: !GetAtt Api.RootResourceId
+      PathPart: brand
+  BrandProxyResource:
+    Type: AWS::ApiGateway::Resource
+    Properties:
+      RestApiId: !Ref Api
+      ParentId: !Ref BrandResource
+      PathPart: "{proxy+}"
+  BrandGet:
+    Type: AWS::ApiGateway::Method
+    Properties:
+      RestApiId: !Ref Api
+      ResourceId: !Ref BrandProxyResource
+      HttpMethod: GET
+      AuthorizationType: NONE
+      RequestParameters:
+        method.request.path.proxy: true
+      Integration:
+        Type: AWS
+        IntegrationHttpMethod: GET
+        Uri: !Sub "arn:aws:apigateway:${AWS::Region}:s3:path/${AssetsBucket}/brand/{object}"
+        Credentials: !GetAtt AssetsReadRole.Arn
+        PassthroughBehavior: WHEN_NO_MATCH
+        RequestParameters:
+          integration.request.path.object: method.request.path.proxy
+        IntegrationResponses:
+          - StatusCode: "200"
+            ResponseParameters:
+              method.response.header.Content-Type: integration.response.header.Content-Type
+              method.response.header.Cache-Control: integration.response.header.Cache-Control
+              method.response.header.ETag: integration.response.header.ETag
+              method.response.header.Last-Modified: integration.response.header.Last-Modified
+              method.response.header.Strict-Transport-Security: "'max-age=63072000'"
+              method.response.header.X-Content-Type-Options: "'nosniff'"
+              method.response.header.X-Frame-Options: "'DENY'"
+              method.response.header.Referrer-Policy: "'strict-origin-when-cross-origin'"
+          - StatusCode: "404"
+            SelectionPattern: "4\\d{2}"
+            ResponseParameters:
+              method.response.header.Strict-Transport-Security: "'max-age=63072000'"
+              method.response.header.X-Content-Type-Options: "'nosniff'"
+              method.response.header.X-Frame-Options: "'DENY'"
+              method.response.header.Referrer-Policy: "'strict-origin-when-cross-origin'"
+          - StatusCode: "500"
+            SelectionPattern: "5\\d{2}"
+            ResponseParameters:
+              method.response.header.Strict-Transport-Security: "'max-age=63072000'"
+              method.response.header.X-Content-Type-Options: "'nosniff'"
+              method.response.header.X-Frame-Options: "'DENY'"
+              method.response.header.Referrer-Policy: "'strict-origin-when-cross-origin'"
+      MethodResponses:
+        - StatusCode: "200"
+          ResponseParameters:
+            method.response.header.Content-Type: true
+            method.response.header.Cache-Control: true
+            method.response.header.ETag: true
+            method.response.header.Last-Modified: true
+            method.response.header.Strict-Transport-Security: true
+            method.response.header.X-Content-Type-Options: true
+            method.response.header.X-Frame-Options: true
+            method.response.header.Referrer-Policy: true
+        - StatusCode: "404"
+          ResponseParameters:
+            method.response.header.Strict-Transport-Security: true
+            method.response.header.X-Content-Type-Options: true
+            method.response.header.X-Frame-Options: true
+            method.response.header.Referrer-Policy: true
+        - StatusCode: "500"
+          ResponseParameters:
+            method.response.header.Strict-Transport-Security: true
+            method.response.header.X-Content-Type-Options: true
+            method.response.header.X-Frame-Options: true
+            method.response.header.Referrer-Policy: true
+
+  GatewayResponse4xx:
+    Type: AWS::ApiGateway::GatewayResponse
+    Properties:
+      RestApiId: !Ref Api
+      ResponseType: DEFAULT_4XX
+      ResponseParameters:
+        gatewayresponse.header.Strict-Transport-Security: "'max-age=63072000'"
+        gatewayresponse.header.X-Content-Type-Options: "'nosniff'"
+        gatewayresponse.header.X-Frame-Options: "'DENY'"
+        gatewayresponse.header.Referrer-Policy: "'strict-origin-when-cross-origin'"
+
+  GatewayResponse5xx:
+    Type: AWS::ApiGateway::GatewayResponse
+    Properties:
+      RestApiId: !Ref Api
+      ResponseType: DEFAULT_5XX
+      ResponseParameters:
+        gatewayresponse.header.Strict-Transport-Security: "'max-age=63072000'"
+        gatewayresponse.header.X-Content-Type-Options: "'nosniff'"
+        gatewayresponse.header.X-Frame-Options: "'DENY'"
+        gatewayresponse.header.Referrer-Policy: "'strict-origin-when-cross-origin'"
+
+  # One deployment per release AND per DisableExecuteApiEndpoint setting: API Gateway applies that
+  # setting, like every API change, only through a new deployment. make
+  # sync-agents writes both ids and the stage's line from agents.manifest.json.
+  ApiDeploymentV1x0x0:
+    Type: AWS::ApiGateway::Deployment
+    Condition: KeepEndpoint
+    DependsOn: [RootAny, ProxyAny, StaticGet, BrandGet, GatewayResponse4xx, GatewayResponse5xx, WebInvokePermission]
+    Properties:
+      RestApiId: !Ref Api
+      Description: !Sub
+        - "Opsybots ${Version}"
+        - Version: !FindInMap [Release, Opsybots, Version]
+
+  ApiDeploymentV1x0x0Closed:
+    Type: AWS::ApiGateway::Deployment
+    Condition: DisableEndpoint
+    DependsOn: [RootAny, ProxyAny, StaticGet, BrandGet, GatewayResponse4xx, GatewayResponse5xx, WebInvokePermission]
+    Properties:
+      RestApiId: !Ref Api
+      Description: !Sub
+        - "Opsybots ${Version}, the execute-api address off"
+        - Version: !FindInMap [Release, Opsybots, Version]
+
+  # No cache, no method settings, no access or execution logging (spec 4.8's must-nots).
+  ApiStage:
+    Type: AWS::ApiGateway::Stage
+    Properties:
+      RestApiId: !Ref Api
+      StageName: app
+      DeploymentId: !If [DisableEndpoint, !Ref ApiDeploymentV1x0x0Closed, !Ref ApiDeploymentV1x0x0]
+
+  # ---- The custom domain (spec 4.8 item 2) --------------------------------------
+  Certificate:
+    Type: AWS::CertificateManager::Certificate
+    Condition: RequestCertificate
+    Properties:
+      DomainName: !Ref DomainName
+      ValidationMethod: DNS
+      DomainValidationOptions: !If
+        - HasZone
+        - - DomainName: !Ref DomainName
+            HostedZoneId: !Ref HostedZoneId
+        - !Ref "AWS::NoValue"
+
+  ApiDomain:
+    Type: AWS::ApiGateway::DomainName
+    Condition: HasDomain
+    Properties:
+      DomainName: !Ref DomainName
+      RegionalCertificateArn: !If [RequestCertificate, !Ref Certificate, !Ref CertificateArn]
+      EndpointConfiguration:
+        Types: [REGIONAL]
+      SecurityPolicy: TLS_1_2
+
+  ApiMapping:
+    Type: AWS::ApiGateway::BasePathMapping
+    Condition: HasDomain
+    DependsOn: ApiStage
+    Properties:
+      DomainName: !Ref ApiDomain
+      RestApiId: !Ref Api
+      Stage: app
+      BasePath: app
+
+  # ---- The bare domain (#855) ------------------------------------------------------------------
+  # The dashboard is mapped at /app, so without this the domain's root, and every other path outside
+  # /app, answered API Gateway's 403 {"message":"Forbidden"}. A mapping with no base path takes every
+  # request no other mapping matches and sends it to this API, which redirects it to /app: no
+  # function, no role, nothing to sign. MOCK answers 500 without the JSON request template, and
+  # passthrough is off so a body of another type is refused 415 instead of failing 500 (a template
+  # test records both). No WAF: the sign-in path its rule limits is under /app.
+  RedirectApi:
+    Type: AWS::ApiGateway::RestApi
+    Condition: HasDomain
+    Properties:
+      Name: !Sub "${ResourcePrefix}-dashboard-redirect"
+      Description: Sends the dashboard domain's root, and every path outside /app, to /app.
+      EndpointConfiguration:
+        Types: [REGIONAL]
+      # Reachable only through the domain: its own address would redirect to a path that does not exist there.
+      DisableExecuteApiEndpoint: true
+
+  RedirectRootAny:
+    Type: AWS::ApiGateway::Method
+    Condition: HasDomain
+    Properties:
+      RestApiId: !Ref RedirectApi
+      ResourceId: !GetAtt RedirectApi.RootResourceId
+      HttpMethod: ANY
+      AuthorizationType: NONE
+      Integration:
+        Type: MOCK
+        RequestTemplates:
+          application/json: '{"statusCode": 302}'
+        PassthroughBehavior: NEVER
+        IntegrationResponses:
+          - StatusCode: "302"
+            ResponseParameters:
+              method.response.header.Location: "'/app'"
+              method.response.header.Strict-Transport-Security: "'max-age=63072000'"
+              method.response.header.X-Content-Type-Options: "'nosniff'"
+              method.response.header.X-Frame-Options: "'DENY'"
+              method.response.header.Referrer-Policy: "'strict-origin-when-cross-origin'"
+      MethodResponses:
+        - StatusCode: "302"
+          ResponseParameters:
+            method.response.header.Location: true
+            method.response.header.Strict-Transport-Security: true
+            method.response.header.X-Content-Type-Options: true
+            method.response.header.X-Frame-Options: true
+            method.response.header.Referrer-Policy: true
+
+  RedirectProxyResource:
+    Type: AWS::ApiGateway::Resource
+    Condition: HasDomain
+    Properties:
+      RestApiId: !Ref RedirectApi
+      ParentId: !GetAtt RedirectApi.RootResourceId
+      PathPart: "{proxy+}"
+
+  RedirectProxyAny:
+    Type: AWS::ApiGateway::Method
+    Condition: HasDomain
+    Properties:
+      RestApiId: !Ref RedirectApi
+      ResourceId: !Ref RedirectProxyResource
+      HttpMethod: ANY
+      AuthorizationType: NONE
+      Integration:
+        Type: MOCK
+        RequestTemplates:
+          application/json: '{"statusCode": 302}'
+        PassthroughBehavior: NEVER
+        IntegrationResponses:
+          - StatusCode: "302"
+            ResponseParameters:
+              method.response.header.Location: "'/app'"
+              method.response.header.Strict-Transport-Security: "'max-age=63072000'"
+              method.response.header.X-Content-Type-Options: "'nosniff'"
+              method.response.header.X-Frame-Options: "'DENY'"
+              method.response.header.Referrer-Policy: "'strict-origin-when-cross-origin'"
+      MethodResponses:
+        - StatusCode: "302"
+          ResponseParameters:
+            method.response.header.Location: true
+            method.response.header.Strict-Transport-Security: true
+            method.response.header.X-Content-Type-Options: true
+            method.response.header.X-Frame-Options: true
+            method.response.header.Referrer-Policy: true
+
+  RedirectGatewayResponse4xx:
+    Type: AWS::ApiGateway::GatewayResponse
+    Condition: HasDomain
+    Properties:
+      RestApiId: !Ref RedirectApi
+      ResponseType: DEFAULT_4XX
+      ResponseParameters:
+        gatewayresponse.header.Strict-Transport-Security: "'max-age=63072000'"
+        gatewayresponse.header.X-Content-Type-Options: "'nosniff'"
+        gatewayresponse.header.X-Frame-Options: "'DENY'"
+        gatewayresponse.header.Referrer-Policy: "'strict-origin-when-cross-origin'"
+
+  RedirectGatewayResponse5xx:
+    Type: AWS::ApiGateway::GatewayResponse
+    Condition: HasDomain
+    Properties:
+      RestApiId: !Ref RedirectApi
+      ResponseType: DEFAULT_5XX
+      ResponseParameters:
+        gatewayresponse.header.Strict-Transport-Security: "'max-age=63072000'"
+        gatewayresponse.header.X-Content-Type-Options: "'nosniff'"
+        gatewayresponse.header.X-Frame-Options: "'DENY'"
+        gatewayresponse.header.Referrer-Policy: "'strict-origin-when-cross-origin'"
+
+  # The id ends with a digest of RedirectApi and everything on it, which a template test computes. An
+  # edit to any of them fails that test until the id names the new digest, and the new id is what
+  # makes CloudFormation create a deployment that serves the edit.
+  RedirectDeploymente13b13c9:
+    Type: AWS::ApiGateway::Deployment
+    Condition: HasDomain
+    DependsOn: [RedirectRootAny, RedirectProxyAny, RedirectGatewayResponse4xx, RedirectGatewayResponse5xx]
+    Properties:
+      RestApiId: !Ref RedirectApi
+      Description: The redirect to /app
+
+  # No cache, no method settings, no access or execution logging, as for the dashboard's stage.
+  RedirectStage:
+    Type: AWS::ApiGateway::Stage
+    Condition: HasDomain
+    Properties:
+      RestApiId: !Ref RedirectApi
+      StageName: redirect
+      DeploymentId: !Ref RedirectDeploymente13b13c9
+
+  RedirectMapping:
+    Type: AWS::ApiGateway::BasePathMapping
+    Condition: HasDomain
+    Properties:
+      DomainName: !Ref ApiDomain
+      RestApiId: !Ref RedirectApi
+      Stage: !Ref RedirectStage
+
+  DnsRecord:
+    Type: AWS::Route53::RecordSet
+    Condition: HasDomainAndZone
+    DependsOn: ApiMapping
+    Properties:
+      HostedZoneId: !Ref HostedZoneId
+      Name: !Ref DomainName
+      Type: A
+      AliasTarget:
+        DNSName: !GetAtt ApiDomain.RegionalDomainName
+        HostedZoneId: !GetAtt ApiDomain.RegionalHostedZoneId
+
+  # ---- The WAF (spec 4.8 item 7 and 2.4, J2: off by default) ------------------------------
+  WebAcl:
+    Type: AWS::WAFv2::WebACL
+    Condition: UseWaf
+    Properties:
+      Name: !Sub "${ResourcePrefix}-dashboard"
+      Scope: REGIONAL
+      Description: Edge rate limit for direct floods of the login path. Defense in depth. The app enforces the per-IP sign-in limit.
+      DefaultAction:
+        Allow: {}
+      CustomResponseBodies:
+        too_many_requests:
+          ContentType: TEXT_PLAIN
+          Content: Too many requests. Wait a few minutes and try again.
+      Rules:
+        - Name: rate-limit-sign-in
+          Priority: 0
+          Action:
+            Block:
+              CustomResponse:
+                ResponseCode: 429
+                CustomResponseBodyKey: too_many_requests
+                ResponseHeaders:
+                  - { Name: Retry-After, Value: "300" }
+                  - { Name: Strict-Transport-Security, Value: max-age=63072000 }
+                  - { Name: X-Content-Type-Options, Value: nosniff }
+                  - { Name: X-Frame-Options, Value: DENY }
+                  - { Name: Referrer-Policy, Value: strict-origin-when-cross-origin }
+          Statement:
+            RateBasedStatement:
+              Limit: 100
+              EvaluationWindowSec: 300
+              AggregateKeyType: IP
+              ScopeDownStatement:
+                ByteMatchStatement:
+                  SearchString: /app/login
+                  PositionalConstraint: STARTS_WITH
+                  FieldToMatch:
+                    UriPath: {}
+                  TextTransformations:
+                    - { Priority: 0, Type: URL_DECODE }
+                    - { Priority: 1, Type: NORMALIZE_PATH }
+                    - { Priority: 2, Type: LOWERCASE }
+          VisibilityConfig:
+            CloudWatchMetricsEnabled: true
+            MetricName: rate-limit-sign-in
+            SampledRequestsEnabled: true
+      VisibilityConfig:
+        CloudWatchMetricsEnabled: true
+        MetricName: !Sub "${ResourcePrefix}-dashboard"
+        SampledRequestsEnabled: false
+
+  WebAclAssociation:
+    Type: AWS::WAFv2::WebACLAssociation
+    Condition: UseWaf
+    DependsOn: ApiStage
+    Properties:
+      ResourceArn: !Sub "arn:aws:apigateway:${AWS::Region}::/restapis/${Api}/stages/app"
+      WebACLArn: !GetAtt WebAcl.Arn
+
+  # ---- Alarms (spec 4.11), only with AlarmEmail -----------------------------------
+  AlarmTopic:
+    Type: AWS::SNS::Topic
+    Condition: HasAlarmEmail
+    Properties:
+      TopicName: !Sub "${ResourcePrefix}-dashboard-alarms"
+      Subscription:
+        - Protocol: email
+          Endpoint: !Ref AlarmEmail
+
+  JobsErrorsAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Condition: HasAlarmEmail
+    Properties:
+      AlarmName: !Sub "${ResourcePrefix}-dashboard-jobs-errors"
+      AlarmDescription: The dashboard's background jobs failed.
+      Namespace: AWS/Lambda
+      MetricName: Errors
+      Dimensions:
+        - { Name: FunctionName, Value: !Ref JobsFunction }
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref AlarmTopic]
+
+  # Hosted's heartbeat shape: missing invocations count as zero, three of four ten-minute periods.
+  # FILL turns the windows before the function existed into zeros, so a new install's first half
+  # hour alarms; OKActions sends the all-clear once the jobs run. No other alarm here has one: they
+  # treat missing data as not breaching, so they never alarm at creation.
+  JobsHeartbeatAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Condition: HasAlarmEmail
+    Properties:
+      AlarmName: !Sub "${ResourcePrefix}-dashboard-jobs-not-running"
+      AlarmDescription: The dashboard's background jobs have stopped running.
+      Metrics:
+        - Id: invocations
+          ReturnData: false
+          MetricStat:
+            Metric:
+              Namespace: AWS/Lambda
+              MetricName: Invocations
+              Dimensions:
+                - { Name: FunctionName, Value: !Ref JobsFunction }
+            Period: 600
+            Stat: Sum
+        - Id: filled
+          Expression: FILL(invocations, 0)
+          Label: Jobs invocations
+          ReturnData: true
+      EvaluationPeriods: 4
+      DatapointsToAlarm: 3
+      Threshold: 1
+      ComparisonOperator: LessThanThreshold
+      TreatMissingData: breaching
+      AlarmActions: [!Ref AlarmTopic]
+      OKActions: [!Ref AlarmTopic]
+
+  WebErrorsAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Condition: HasAlarmEmail
+    Properties:
+      AlarmName: !Sub "${ResourcePrefix}-dashboard-web-errors"
+      AlarmDescription: The dashboard's web function is failing requests.
+      Namespace: AWS/Lambda
+      MetricName: Errors
+      Dimensions:
+        - { Name: FunctionName, Value: !Ref WebFunction }
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 3
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref AlarmTopic]
+
+  WafBlockedAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Condition: WafAlarm
+    Properties:
+      AlarmName: !Sub "${ResourcePrefix}-dashboard-sign-in-blocked"
+      AlarmDescription: AWS WAF blocked sign-in requests from an address over the rate limit.
+      Namespace: AWS/WAFV2
+      MetricName: BlockedRequests
+      Dimensions:
+        - { Name: WebACL, Value: !Sub "${ResourcePrefix}-dashboard" }
+        - { Name: Rule, Value: rate-limit-sign-in }
+        - { Name: Region, Value: !Ref "AWS::Region" }
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref AlarmTopic]
+
+  # ---- Last: the smoke check, then the organization and its admin (spec 4.6) ------
+  # Install is the stack's last resource, so the admin's welcome email is a create's last act: every
+  # other resource is an ancestor of it, the unconditional ones through this DependsOn (or through
+  # a reference) and the conditional ones through the ordering properties below. A template test
+  # walks the whole graph.
+  Install:
+    Type: Custom::OpsybotsInstall
+    DependsOn:
+      - WebFunction
+      - JobsFunction
+      - JobsSchedule
+      - JobsSchedulePermission
+      - JobsInvokeConfig
+      - ControlPlaneKeyAlias
+      - AssetsBucketPolicy
+    Properties:
+      ServiceToken: !GetAtt InstallFunction.Arn
+      ServiceTimeout: 960
+      Version: !FindInMap [Release, Opsybots, Version]
+      OrganizationName: !Ref OrganizationName
+      AdminEmail: !Ref AdminEmail
+      LicenseKey: !Ref LicenseKey
+      SmokeUrl: !If
+        - SmokeThroughDomain
+        - !Sub "https://${DomainName}/app/api/health"
+        - !Sub "https://${Api}.execute-api.${AWS::Region}.amazonaws.com/app/api/health"
+      # These order Install after the stage, and after resources that may not exist (a DependsOn
+      # cannot name one), so nothing that could still fail is created after the admin's welcome
+      # email. The install function ignores them.
+      #
+      # Settings is different: it orders nothing. It holds every parameter no other property here
+      # references (ThisAccount, below, carries the Scan this account ones), so a change to any
+      # parameter changes a property and the smoke check runs again
+      # (a health smoke gates every create and update, install package spec 2.3, decision 9). An
+      # update that changed only the sender address would otherwise skip it. ResourcePrefix is not
+      # in it because it cannot change: it names the function the ServiceToken points at.
+      Settings:
+        - !Ref DomainName
+        - !Ref CertificateArn
+        - !Ref HostedZoneId
+        - !Ref DisableExecuteApiEndpoint
+        - !Ref ReportSenderEmail
+        - !Ref AlarmEmail
+        - !Ref EnableWaf
+        - !Ref ArtifactBucket
+        - !Ref PermissionsBoundaryArn
+        - !Ref AdditionalSigningProfileArns
+      Stage: !Ref ApiStage
+      DomainMapping: !If [HasDomain, !Ref ApiMapping, !Ref "AWS::NoValue"]
+      RedirectMapping: !If [HasDomain, !Ref RedirectMapping, !Ref "AWS::NoValue"]
+      AliasRecord: !If [HasDomainAndZone, !Ref DnsRecord, !Ref "AWS::NoValue"]
+      WafAssociation: !If [UseWaf, !Ref WebAclAssociation, !Ref "AWS::NoValue"]
+      Alarms: !If
+        - HasAlarmEmail
+        - [!Ref AlarmTopic, !Ref JobsErrorsAlarm, !Ref JobsHeartbeatAlarm, !Ref WebErrorsAlarm]
+        - !Ref "AWS::NoValue"
+      SignInAlarm: !If [WafAlarm, !Ref WafBlockedAlarm, !Ref "AWS::NoValue"]
+      # This account's agents. StackId also orders Install after AgentsStack, so the account is
+      # registered only once its agents exist. The install function reads the first five keys; the
+      # last three are here so that changing them reruns the smoke check. Everything Scan this account
+      # adds outside AgentsStack sits under ScansThisAccount (a template test pins it), so the stack
+      # can adopt an existing agents stack.
+      ThisAccount: !If
+        - ScansThisAccount
+        - StackId: !Ref AgentsStack
+          ResourcePrefix: !If [HasAgentsResourcePrefix, !Ref AgentsResourcePrefix, !Sub "opsybots-${AWS::AccountId}"]
+          ExternalId: !If [HasAgentsExternalId, !Ref AgentsExternalId, !Select [2, !Split ["/", !Ref "AWS::StackId"]]]
+          Regions: !If [HasScanRegions, !Ref ScanRegions, !Ref "AWS::Region"]
+          Agents:
+            DeployCostWatchdog: !Ref DeployCostWatchdog
+            DeployIamAuditor: !Ref DeployIamAuditor
+            DeploySecurityScanner: !Ref DeploySecurityScanner
+            DeployDriftWatcher: !Ref DeployDriftWatcher
+            DeployReliabilityScanner: !Ref DeployReliabilityScanner
+            DeployPerformanceScanner: !Ref DeployPerformanceScanner
+            DeployCommitmentScanner: !Ref DeployCommitmentScanner
+            DeploySunsetScanner: !Ref DeploySunsetScanner
+            DeployThreatScanner: !Ref DeployThreatScanner
+          OrgContext: !Ref OrgContext
+          TemplateUrl: !Ref AgentsTemplateUrl
+          ArtifactVersion: !Ref AgentsArtifactVersion
+        - !Ref "AWS::NoValue"
+
+Outputs:
+  DashboardUrl:
+    Description: The dashboard's address. Sign in at this address followed by /login.
+    Value: !If
+      - HasDomain
+      - !Sub "https://${DomainName}/app"
+      - !Sub "https://${Api}.execute-api.${AWS::Region}.amazonaws.com/app"
+  DashboardRoleArn:
+    Description: The role each connected account's stack trusts. The connect wizard fills it in.
+    Value: !GetAtt DashboardRole.Arn
+  ExecuteApiUrl:
+    Description: The default execute-api address, which DisableExecuteApiEndpoint turns off.
+    Value: !Sub "https://${Api}.execute-api.${AWS::Region}.amazonaws.com/app"
+  DomainTarget:
+    Condition: HasDomain
+    Description: Point a DNS alias or CNAME for DomainName here when HostedZoneId is empty.
+    Value: !GetAtt ApiDomain.RegionalDomainName
+  Version:
+    Description: The Opsybots version this stack runs.
+    Value: !FindInMap [Release, Opsybots, Version]

@@ -1,0 +1,15 @@
+# Copy to terraform.tfvars (gitignored). ARNs come from the shared stack:
+#   terraform -chdir=../shared output
+# (drift-watcher creates its own ECR repo, so no ecr_repository_url is needed.)
+resource_prefix      = "opsybots"
+image_tag            = "0.1.0"
+findings_kms_key_arn = "arn:aws:kms:us-east-1:<acct>:key/<id>"   # shared stack output
+# slack_webhook_secret_arn = ""   # optional; empty = dashboard-only
+
+# Optional: IAM principals allowed to assume the agent role for local dev runs
+# (mirrors the Lambda's scoped policy). Empty/unset = Lambda-only.
+# dev_principal_arns = ["arn:aws:iam::<account-id>:user/<your-iam-username>"]
+
+# Optional. An IAM permissions boundary ARN applied to this agent's execution role.
+# Leave unset unless your organization requires one.
+# permissions_boundary_arn = "arn:aws:iam::123456789012:policy/YourBoundary"

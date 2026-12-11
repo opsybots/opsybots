@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "distributions": [
+    {"name": "boto3", "version": "1.43.64", "licenseExpression": null, "license": "Apache License 2.0", "licenseClassifiers": [], "requires": ["botocore<1.44.0,>=1.43.64"], "wheelTags": ["py3-none-any"]},
+    {"name": "botocore", "version": "1.43.64", "licenseExpression": "Apache-2.0", "license": null, "licenseClassifiers": [], "requires": [], "wheelTags": ["py3-none-any"]},
+    {"name": "pydantic_core", "version": "2.33.0", "licenseExpression": null, "license": null, "licenseClassifiers": ["License :: OSI Approved :: MIT License"], "requires": [], "wheelTags": ["cp312-cp312-manylinux_2_17_x86_64", "cp312-cp312-manylinux2014_x86_64"]}
+  ]
+}

@@ -1,0 +1,51 @@
+lockfileVersion: '9.0'
+
+settings:
+  autoInstallPeers: true
+
+importers:
+
+  .:
+    dependencies:
+      pg:
+        specifier: 8.23.0
+        version: 8.23.0
+
+packages:
+
+  '@aws-sdk/client-s3@3.1124.0':
+    resolution: {integrity: sha512-cXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcQ==}
+
+  '@opennextjs/aws@4.1.9':
+    resolution: {integrity: sha512-b29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vb29vbw==}
+
+  path-to-regexp@6.3.0:
+    resolution: {integrity: sha512-cnJycnJycnJycnJycnJycnJycnJycnJycnJycnJycnJycnJycnJycnJycnJycnJycnJycnJycnJycnJycnJycg==}
+
+  pg-types@2.2.0:
+    resolution: {integrity: sha512-enp6enp6enp6enp6enp6enp6enp6enp6enp6enp6enp6enp6enp6enp6enp6enp6enp6enp6enp6enp6enp6eg==}
+
+  pg@8.23.0:
+    resolution: {integrity: sha512-cHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcA==}
+
+  tailwindcss@4.3.3:
+    resolution: {integrity: sha512-dHR0dHR0dHR0dHR0dHR0dHR0dHR0dHR0dHR0dHR0dHR0dHR0dHR0dHR0dHR0dHR0dHR0dHR0dHR0dHR0dHR0dA==}
+
+snapshots:
+
+  '@aws-sdk/client-s3@3.1124.0': {}
+
+  '@opennextjs/aws@4.1.9':
+    dependencies:
+      '@aws-sdk/client-s3': 3.1124.0
+      path-to-regexp: 6.3.0
+
+  path-to-regexp@6.3.0: {}
+
+  pg-types@2.2.0: {}
+
+  pg@8.23.0:
+    dependencies:
+      pg-types: 2.2.0
+
+  tailwindcss@4.3.3: {}

@@ -1,0 +1,1936 @@
+# SPDX-License-Identifier: BUSL-1.1
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >-
+  Opsybots agents: scheduled, read-only scanners for THIS account's cost waste, IAM risk, security
+  posture, infrastructure drift, reliability and performance gaps, Savings Plans and Reserved
+  Instance commitments, end-of-support risk, and GuardDuty, Inspector and Security Hub findings.
+  They change nothing they scan, and write their findings to an encrypted S3 bucket this stack
+  creates. Your own Opsybots dashboard assumes two roles here: a reader (reads findings and agent
+  status, saves suppressions and reports, calls Bedrock for the weekly brief) and a manager (runs
+  the agents on demand and changes their schedules). Both trust only the dashboard role named in
+  DashboardPrincipalArn.
+
+Metadata:
+  AWS::CloudFormation::Interface:
+    ParameterGroups:
+      - Label: { default: Opsybots dashboard connection }
+        Parameters: [DashboardPrincipalArn, ExternalId]
+      - Label: { default: What to deploy }
+        Parameters: [DeployCostWatchdog, DeployIamAuditor, DeploySecurityScanner, DeployDriftWatcher, DeployReliabilityScanner, DeployThreatScanner, DeployPerformanceScanner, DeployCommitmentScanner, DeploySunsetScanner, Regions]
+      - Label: { default: Advanced }
+        Parameters: [ResourcePrefix, ArtifactVersion, OrgContext, ArtifactBucket, PermissionsBoundaryArn, AdditionalSigningProfileArns]
+
+Parameters:
+  DashboardPrincipalArn:
+    Type: String
+    Description: >-
+      ARN of your own Opsybots dashboard's IAM role (<prefix>-dashboard, created by the dashboard
+      stack), filled in when you launch from the dashboard's connect page. This stack's
+      dashboard-reader and dashboard-manager roles trust only this principal, and only with the
+      ExternalId.
+    AllowedPattern: "^arn:aws:iam::[0-9]{12}:(role|user)/.+$"
+  # The dashboard passes this as sts:ExternalId, the confused-deputy guard. Deliberately not NoEcho:
+  # a quick-create link can pre-fill only parameters that are not NoEcho, and it is a guard, not a
+  # credential, already carried in the launch link.
+  ExternalId:
+    Type: String
+    Description: >-
+      The value your dashboard sends when it reads this account, so that only your dashboard can use
+      the roles this stack creates. The dashboard fills it in; keep the value it gives you. At least 8
+      characters.
+    MinLength: 8
+  Regions:
+    Type: String
+    Default: us-east-1
+    AllowedPattern: "^[a-z0-9-]+(\\s*,\\s*[a-z0-9-]+)*$"
+    Description: Comma-separated regions the per-region agents scan (passed as REGIONS).
+  DeployCostWatchdog:
+    Type: String
+    AllowedValues: ["yes", "no"]
+    Default: "yes"
+  DeployIamAuditor:
+    Type: String
+    AllowedValues: ["yes", "no"]
+    Default: "yes"
+  DeploySecurityScanner:
+    Type: String
+    AllowedValues: ["yes", "no"]
+    Default: "yes"
+  DeployDriftWatcher:
+    Type: String
+    AllowedValues: ["yes", "no"]
+    Default: "yes"
+  DeployReliabilityScanner:
+    Type: String
+    AllowedValues: ["yes", "no"]
+    Default: "no"
+    Description: Deploy the Reliability Scanner agent (resilience posture, backups, Multi-AZ, DLQs, deletion protection).
+  DeployThreatScanner:
+    Type: String
+    AllowedValues: ["yes", "no"]
+    Default: "no"
+    Description: Deploy the Threat Digest agent (reads GuardDuty threats, Inspector CVEs, and Security Hub control failures into a weekly digest).
+  DeployPerformanceScanner:
+    Type: String
+    AllowedValues: ["yes", "no"]
+    Default: "no"
+    Description: Deploy the Performance Scanner agent (performance-efficiency posture, saturation, scaling headroom, caching).
+  DeployCommitmentScanner:
+    Type: String
+    AllowedValues: ["yes", "no"]
+    Default: "no"
+    Description: Deploy the Commitment Scanner agent (Savings Plans + RDS Reserved Instance coverage, utilization, and expiry).
+  DeploySunsetScanner:
+    Type: String
+    AllowedValues: ["yes", "no"]
+    Default: "no"
+    Description: Deploy the Sunset Scanner agent (end-of-support / currency, deprecated runtimes, EOL engines, previous-gen hardware, expiring CA certs, pending forced maintenance).
+  ResourcePrefix:
+    Type: String
+    Default: opsybots
+    AllowedPattern: "^[a-z][a-z0-9-]{1,30}$"
+    Description: Names every resource; findings bucket is <prefix>-agent-findings.
+  ArtifactVersion:
+    Type: String
+    Default: v1.0.0
+    Description: Pinned agent artifact version under s3://opsybots-artifacts-<region>/agents/.
+  OrgContext:
+    Type: String
+    Default: an organization running on AWS
+    Description: Compliance context woven into each agent's LLM prompt.
+  ArtifactBucket:
+    Type: String
+    Default: ""
+    AllowedPattern: "^$|^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$"
+    Description: >-
+      Leave empty to load the agents from the Opsybots artifact bucket in this region. To redeploy
+      without depending on that bucket, copy one version's objects into a bucket of your own in this
+      region and name it here (the install guide, Mirroring).
+  PermissionsBoundaryArn:
+    Type: String
+    Default: ""
+    AllowedPattern: "^$|^arn:aws[a-z-]*:iam::[0-9]{12}:policy/.+$"
+    Description: >-
+      Optional. An IAM permissions boundary every role in this stack carries. Leave empty unless
+      your account requires one on the roles it creates.
+  AdditionalSigningProfileArns:
+    Type: String
+    Default: ""
+    AllowedPattern: "^$|^arn:aws[a-z-]*:signer:[a-z0-9-]+:[0-9]{12}:/signing-profiles/[A-Za-z0-9_]{2,64}/[A-Za-z0-9]{10}(,arn:aws[a-z-]*:signer:[a-z0-9-]+:[0-9]{12}:/signing-profiles/[A-Za-z0-9_]{2,64}/[A-Za-z0-9]{10}){0,18}$"
+    Description: >-
+      Optional. Up to 19 comma-separated AWS Signer profile VERSION ARNs this stack also trusts, beside
+      Opsybots' own release profile: for code you re-sign with your own profile from the published
+      unsigned zips. Leave empty otherwise.
+Rules:
+  SupportedLaunchRegion:
+    Assertions:
+      - Assert:
+          Fn::Contains:
+            - [us-east-1, us-west-2, eu-west-1, eu-central-1, ap-southeast-2, ap-northeast-1]
+            - !Ref "AWS::Region"
+        AssertDescription: >-
+          Launch this stack in a supported home region: us-east-1, us-west-2, eu-west-1,
+          eu-central-1, ap-southeast-2 or ap-northeast-1. That is where the Opsybots agent
+          artifact buckets live, and each one keeps model inference inside its own geography.
+
+# Source region -> geography, mirroring REGION_TO_GEO in
+# shared/opsybots_agents/src/opsybots_agents/inference.py. Only covers the regions
+# SupportedLaunchRegion allows above. ca-central-1 is deliberately absent: its only
+# geo profile is `us`, which routes out of Canada.
+Mappings:
+  RegionToGeo:
+    us-east-1:
+      Geo: us
+    us-west-2:
+      Geo: us
+    eu-west-1:
+      Geo: eu
+    eu-central-1:
+      Geo: eu
+    ap-southeast-2:
+      Geo: au
+    ap-northeast-1:
+      Geo: jp
+
+  # The release profile version ARN per home region. The repository holds placeholders; the release
+  # pipeline renders the pinned versions into the published copy (release engineering spec 4.5).
+  RegionToSigningProfile:
+    us-east-1:
+      ProfileVersionArn: arn:aws:signer:us-east-1:000000000000:/signing-profiles/placeholder/placeholder
+    us-west-2:
+      ProfileVersionArn: arn:aws:signer:us-west-2:000000000000:/signing-profiles/placeholder/placeholder
+    eu-west-1:
+      ProfileVersionArn: arn:aws:signer:eu-west-1:000000000000:/signing-profiles/placeholder/placeholder
+    eu-central-1:
+      ProfileVersionArn: arn:aws:signer:eu-central-1:000000000000:/signing-profiles/placeholder/placeholder
+    ap-southeast-2:
+      ProfileVersionArn: arn:aws:signer:ap-southeast-2:000000000000:/signing-profiles/placeholder/placeholder
+    ap-northeast-1:
+      ProfileVersionArn: arn:aws:signer:ap-northeast-1:000000000000:/signing-profiles/placeholder/placeholder
+
+Conditions:
+  CreateCostWatchdog: !Equals [!Ref DeployCostWatchdog, "yes"]
+  CreateIamAuditor: !Equals [!Ref DeployIamAuditor, "yes"]
+  CreateSecurityScanner: !Equals [!Ref DeploySecurityScanner, "yes"]
+  CreateDriftWatcher: !Equals [!Ref DeployDriftWatcher, "yes"]
+  CreateReliabilityScanner: !Equals [!Ref DeployReliabilityScanner, "yes"]
+  CreateThreatScanner: !Equals [!Ref DeployThreatScanner, "yes"]
+  CreatePerformanceScanner: !Equals [!Ref DeployPerformanceScanner, "yes"]
+  CreateCommitmentScanner: !Equals [!Ref DeployCommitmentScanner, "yes"]
+  CreateSunsetScanner: !Equals [!Ref DeploySunsetScanner, "yes"]
+  UseDefaultArtifactBucket: !Equals [!Ref ArtifactBucket, ""]
+  HasPermissionsBoundary: !Not [!Equals [!Ref PermissionsBoundaryArn, ""]]
+  HasAdditionalSigningProfiles: !Not [!Equals [!Ref AdditionalSigningProfileArns, ""]]
+
+Resources:
+  # ---- Code signing (customer-edition install package spec 4.5) -----------
+  # Every function in this stack deploys only code a trusted signing profile signed: Opsybots' release
+  # profile for this region, plus any profile version named in AdditionalSigningProfileArns. Lambda
+  # checks it each time the stack deploys code, never at invocation.
+  CodeSigningConfig:
+    Type: AWS::Lambda::CodeSigningConfig
+    Properties:
+      Description: !Sub "${ResourcePrefix} agents: deploy only code signed by a trusted profile"
+      AllowedPublishers:
+        SigningProfileVersionArns: !If
+          - HasAdditionalSigningProfiles
+          - !Split
+            - ","
+            - !Join
+              - ","
+              - - !FindInMap [RegionToSigningProfile, !Ref "AWS::Region", ProfileVersionArn]
+                - !Ref AdditionalSigningProfileArns
+          - - !FindInMap [RegionToSigningProfile, !Ref "AWS::Region", ProfileVersionArn]
+      CodeSigningPolicies:
+        UntrustedArtifactOnDeployment: Enforce
+
+  # ---- Always-on shared resources -----------------------------------------
+  FindingsKey:
+    Type: AWS::KMS::Key
+    DeletionPolicy: Delete
+    UpdateReplacePolicy: Delete
+    Properties:
+      Description: !Sub "${ResourcePrefix} agent findings encryption"
+      EnableKeyRotation: true
+      PendingWindowInDays: 7
+      KeyPolicy:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: EnableRoot
+            Effect: Allow
+            Principal: { AWS: !Sub "arn:aws:iam::${AWS::AccountId}:root" }
+            Action: "kms:*"
+            Resource: "*"
+
+  FindingsKeyAlias:
+    Type: AWS::KMS::Alias
+    Properties:
+      AliasName: !Sub "alias/${ResourcePrefix}-agent-findings"
+      TargetKeyId: !Ref FindingsKey
+
+  FindingsBucket:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: Delete
+    UpdateReplacePolicy: Delete
+    Properties:
+      BucketName: !Sub "${ResourcePrefix}-agent-findings"
+      VersioningConfiguration: { Status: Enabled }
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - BucketKeyEnabled: true
+            ServerSideEncryptionByDefault:
+              SSEAlgorithm: aws:kms
+              KMSMasterKeyID: !GetAtt FindingsKey.Arn
+
+  EmptyBucketRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub "${ResourcePrefix}-empty-findings-bucket"
+      PermissionsBoundary: !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref "AWS::NoValue"]
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: { Service: lambda.amazonaws.com }
+            Action: "sts:AssumeRole"
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole
+      Policies:
+        - PolicyName: empty-bucket
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: ["s3:ListBucket", "s3:ListBucketVersions"]
+                Resource: !GetAtt FindingsBucket.Arn
+              - Effect: Allow
+                Action: ["s3:DeleteObject", "s3:DeleteObjectVersion"]
+                Resource: !Sub "${FindingsBucket.Arn}/*"
+
+  # Not /aws/lambda/<function name>, unlike the agents' groups: on every stack created before this
+  # group existed, Lambda already created that one itself on the first invocation, so a group of that
+  # name fails the update with AlreadyExists. A name with a second path segment is one Lambda can
+  # never create for any function. A stack from before keeps the old group, without retention, until
+  # someone deletes it (cloudformation/README.md).
+  EmptyBucketLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub "/aws/lambda/${ResourcePrefix}-empty-findings-bucket/stack"
+      RetentionInDays: 30
+
+  EmptyBucketFunction:
+    Type: AWS::Lambda::Function
+    Properties:
+      FunctionName: !Sub "${ResourcePrefix}-empty-findings-bucket"
+      Role: !GetAtt EmptyBucketRole.Arn
+      CodeSigningConfigArn: !GetAtt CodeSigningConfig.CodeSigningConfigArn
+      Runtime: python3.12
+      Handler: index.handler
+      Timeout: 300
+      LoggingConfig:
+        LogGroup: !Ref EmptyBucketLogGroup
+      Code:
+        S3Bucket: !If [UseDefaultArtifactBucket, !Sub "opsybots-artifacts-${AWS::Region}", !Ref ArtifactBucket]
+        S3Key: !Sub "functions/${ArtifactVersion}/empty-bucket.zip"
+
+  EmptyFindingsBucket:
+    Type: AWS::CloudFormation::CustomResource
+    # The Ref to the bucket orders this resource after it, and so deletes it before it, letting the
+    # handler empty the bucket ahead of the bucket's own deletion.
+    Properties:
+      ServiceToken: !GetAtt EmptyBucketFunction.Arn
+      BucketName: !Ref FindingsBucket
+
+  ConnectAccountRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub "${ResourcePrefix}-dashboard-reader"
+      PermissionsBoundary: !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref "AWS::NoValue"]
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: { AWS: !Ref DashboardPrincipalArn }
+            Action: "sts:AssumeRole"
+            Condition: { StringEquals: { "sts:ExternalId": !Ref ExternalId } }
+      Policies:
+        - PolicyName: reader
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: ListFindingsBucket
+                Effect: Allow
+                Action: "s3:ListBucket"
+                Resource: !GetAtt FindingsBucket.Arn
+              - Sid: ReadFindings
+                Effect: Allow
+                Action: "s3:GetObject"
+                Resource: !Sub "${FindingsBucket.Arn}/*"
+              - Sid: WriteSuppressions
+                Effect: Allow
+                Action: "s3:PutObject"
+                Resource: !Sub "${FindingsBucket.Arn}/_config/*/suppressions.json"
+              - Sid: WriteReports
+                Effect: Allow
+                Action: "s3:PutObject"
+                Resource: !Sub "${FindingsBucket.Arn}/_reports/*"
+              # The weekly brief's model call, so it runs on YOUR credentials in YOUR account
+              # rather than in ours. Identical actions and resources to the grant each agent
+              # already holds below, so this adds no model, no region, and no capability the
+              # account was not already using; it moves where one existing call is billed and
+              # processed.
+              #
+              # It belongs on the READER, beside WriteReports, and this pairing is load-bearing.
+              # The dashboard reads a connected account through the role recorded when the account
+              # was connected, which is this one, `<prefix>-dashboard-reader`, so that is the
+              # identity its Bedrock client carries. Granting this on the manager role instead
+              # looks reasonable, since InvokeModel spends money the way that role's agent-invoke
+              # permission does, but the brief path never assumes the manager role, so the call
+              # would answer AccessDenied for every account, fall back to hub Bedrock, and the
+              # feature would be a silent no-op, concealed by that fallback. The reader also
+              # already writes the report this call composes, which is why the two sit together.
+              #
+              # Do NOT name the manager's invoke action literally in this comment: check_agents
+              # Check 3b discovers invoke-capable roles by text match, and a mention inside this
+              # block makes it read the reader as granting it.
+              - Sid: BedrockInvoke
+                Effect: Allow
+                Action:
+                  - "bedrock:InvokeModel"
+                  - "bedrock:InvokeModelWithResponseStream"
+                Resource:
+                  - !Sub
+                    - "arn:aws:bedrock:${AWS::Region}:${AWS::AccountId}:inference-profile/${Geo}.anthropic.claude-sonnet-4-6"
+                    - Geo: !FindInMap [RegionToGeo, !Ref "AWS::Region", Geo]
+                  - !Sub
+                    - "arn:aws:bedrock:${AWS::Region}:${AWS::AccountId}:inference-profile/${Geo}.anthropic.claude-haiku-4-5-20251001-v1:0"
+                    - Geo: !FindInMap [RegionToGeo, !Ref "AWS::Region", Geo]
+                  - "arn:aws:bedrock:*::foundation-model/anthropic.claude-sonnet-4-6"
+                  - "arn:aws:bedrock:*::foundation-model/anthropic.claude-haiku-4-5-20251001-v1:0"
+              # Decrypt = read findings; Encrypt/GenerateDataKey = write suppressions.json into the
+              # SSE-KMS bucket (S3 generates the data key with the caller's KMS perms). Not surplus.
+              - Sid: FindingsKms
+                Effect: Allow
+                Action: ["kms:Decrypt", "kms:Encrypt", "kms:GenerateDataKey", "kms:DescribeKey"]
+                Resource: !GetAtt FindingsKey.Arn
+              - Sid: ListLambdaFunctions
+                Effect: Allow
+                Action: "lambda:ListFunctions"
+                Resource: "*"
+              - Sid: GetAgentLambda
+                Effect: Allow
+                Action: "lambda:GetFunction"
+                Resource: !Sub "arn:aws:lambda:*:*:function:${ResourcePrefix}-*"
+              - Sid: ListEventRules
+                Effect: Allow
+                Action: "events:ListRules"
+                Resource: "*"
+
+  ManagerRole:
+    Type: AWS::IAM::Role
+    # Runtime-control role the dashboard assumes for run-now + schedule retune. Same ExternalId
+    # trust as the reader; the reader is read + suppressions-write (never agent/infra write). Worst
+    # case if the dashboard's principal is compromised: extra agent runs, or paused/retuned
+    # scanning. Never infra/data damage, because the agents are read-only AND this role can reach
+    # nothing but the agents.
+    #
+    # InvokeAgents names every agent EXPLICITLY. It was `${ResourcePrefix}-*` until #397, which
+    # also matched ${ResourcePrefix}-empty-findings-bucket, whose entire job is to delete every
+    # object version in the findings bucket from a caller-supplied payload. Adding an agent means
+    # adding it here; check-agents Check 3b fails the build otherwise.
+    Properties:
+      RoleName: !Sub "${ResourcePrefix}-dashboard-manager"
+      PermissionsBoundary: !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref "AWS::NoValue"]
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: { AWS: !Ref DashboardPrincipalArn }
+            Action: "sts:AssumeRole"
+            Condition: { StringEquals: { "sts:ExternalId": !Ref ExternalId } }
+      Policies:
+        - PolicyName: manager
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: InvokeAgents
+                Effect: Allow
+                Action: "lambda:InvokeFunction"
+                Resource:
+                  - !Sub "arn:aws:lambda:*:*:function:${ResourcePrefix}-cost-watchdog"
+                  - !Sub "arn:aws:lambda:*:*:function:${ResourcePrefix}-iam-auditor"
+                  - !Sub "arn:aws:lambda:*:*:function:${ResourcePrefix}-security-scanner"
+                  - !Sub "arn:aws:lambda:*:*:function:${ResourcePrefix}-drift-watcher"
+                  - !Sub "arn:aws:lambda:*:*:function:${ResourcePrefix}-reliability-scanner"
+                  - !Sub "arn:aws:lambda:*:*:function:${ResourcePrefix}-performance-scanner"
+                  - !Sub "arn:aws:lambda:*:*:function:${ResourcePrefix}-commitment-scanner"
+                  - !Sub "arn:aws:lambda:*:*:function:${ResourcePrefix}-sunset-scanner"
+                  - !Sub "arn:aws:lambda:*:*:function:${ResourcePrefix}-threat-scanner"
+              - Sid: RetuneSchedules
+                Effect: Allow
+                Action:
+                  ["events:PutRule", "events:EnableRule", "events:DisableRule", "events:DescribeRule"]
+                Resource: !Sub "arn:aws:events:*:*:rule/${ResourcePrefix}-*"
+
+  # ---- cost-watchdog -------------------------------------------------------
+  CostWatchdogRole:
+    Type: AWS::IAM::Role
+    Condition: CreateCostWatchdog
+    Properties:
+      RoleName: !Sub "${ResourcePrefix}-cost-watchdog"
+      PermissionsBoundary: !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref "AWS::NoValue"]
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: { Service: lambda.amazonaws.com }
+            Action: "sts:AssumeRole"
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole
+      Policies:
+        - PolicyName: scan
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: ReadInfra
+                Effect: Allow
+                Resource: "*"
+                Action:
+                  - "ec2:Describe*"
+                  - "rds:Describe*"
+                  - "rds:ListTagsForResource"
+                  - "elasticloadbalancing:Describe*"
+                  - "cloudwatch:Get*"
+                  - "cloudwatch:List*"
+                  - "cloudwatch:Describe*"
+                  - "logs:Describe*"
+                  - "logs:List*"
+                  - "dms:Describe*"
+                  - "dms:List*"
+                  - "transfer:List*"
+                  - "transfer:Describe*"
+                  - "wafv2:Get*"
+                  - "wafv2:List*"
+                  # ListResourcesForWebACL needs the owning service's own read permission per
+                  # resource type; AgentCore Gateway is the one this role could not resolve.
+                  - "bedrock-agentcore:GatewayListResourcesForWebACL"
+                  - "cloudfront:ListDistributions"
+                  - "acm-pca:List*"
+                  - "acm-pca:Describe*"
+                  - "globalaccelerator:List*"
+                  - "globalaccelerator:Describe*"
+                  - "ds:Describe*"
+                  - "ds:List*"
+                  - "ecs:List*"
+                  - "ecs:Describe*"
+                  - "amplify:List*"
+                  - "amplify:Get*"
+                  - "quicksight:List*"
+                  - "quicksight:Describe*"
+                  - "quicksight:Get*"
+                  - "quicksight:Search*"
+                  - "s3:GetBucket*"
+                  # NOT s3:ListBucket (#476), same reason as the security-scanner role: object-key
+                  # enumeration account-wide. This agent constructs no S3 client at all, so the
+                  # grant was never reachable.
+                  - "s3:ListAllMyBuckets"
+                  - "ce:GetCostAndUsage"
+                  - "ce:GetDimensionValues"
+                  # --- Compute Optimizer prerequisites ---
+                  # Every Get*Recommendations call resolves the underlying resource on the
+                  # caller's behalf, so each needs that resource's own describe/list permission
+                  # and fails with AccessDenied naming the UNDERLYING action, not the
+                  # compute-optimizer one. This is the non-compute-optimizer half of the
+                  # AWS-managed ComputeOptimizerReadOnlyAccess policy, minus organizations:*
+                  # (that backs cross-account rollups; these agents are single-account).
+                  # The run still completes as "partial", so a gap shows up only in the
+                  # per-scanner error. check_agents.py asserts this set stays complete.
+                  # ec2:Describe*, rds:Describe*, ecs:List* and cloudwatch:Get* above already
+                  # cover the EC2, EBS, RDS, ECS and CloudWatch halves.
+                  - "autoscaling:DescribeAutoScalingGroups"
+                  - "autoscaling:DescribeAutoScalingInstances"
+                  - "lambda:ListFunctions"
+                  - "lambda:ListProvisionedConcurrencyConfigs"
+                  - "compute-optimizer:GetEnrollmentStatus"
+                  - "compute-optimizer:GetEC2InstanceRecommendations"
+                  - "compute-optimizer:GetAutoScalingGroupRecommendations"
+                  - "compute-optimizer:GetEBSVolumeRecommendations"
+                  - "compute-optimizer:GetLambdaFunctionRecommendations"
+                  - "compute-optimizer:GetECSServiceRecommendations"
+                  - "compute-optimizer:GetRDSDatabaseRecommendations"
+                  - "tag:GetResources"
+              - Sid: STSGetCaller
+                Effect: Allow
+                Action: "sts:GetCallerIdentity"
+                Resource: "*"
+              - Sid: WriteFindings
+                Effect: Allow
+                Action: "s3:PutObject"
+                Resource: !Sub "${FindingsBucket.Arn}/agent_id=cost-watchdog/*"
+              - Sid: ReadSuppressions
+                Effect: Allow
+                Action: "s3:GetObject"
+                Resource: !Sub "${FindingsBucket.Arn}/_config/cost-watchdog/*"
+              # Bucket-level LIST so S3 answers 404 rather than 403 for an absent suppressions
+              # key, and suppressions treat a 403 as a real error (#200). Unconditioned
+              # because an s3:prefix condition is not evaluated for a GetObject request.
+              - Sid: ListFindingsBucket
+                Effect: Allow
+                Action: "s3:ListBucket"
+                Resource: !GetAtt FindingsBucket.Arn
+              - Sid: FindingsKMS
+                Effect: Allow
+                Action: ["kms:GenerateDataKey", "kms:Encrypt", "kms:Decrypt", "kms:DescribeKey"]
+                Resource: !GetAtt FindingsKey.Arn
+              - Sid: BedrockInvoke
+                Effect: Allow
+                Action:
+                  - "bedrock:InvokeModel"
+                  - "bedrock:InvokeModelWithResponseStream"
+                Resource:
+                  - !Sub
+                    - "arn:aws:bedrock:${AWS::Region}:${AWS::AccountId}:inference-profile/${Geo}.anthropic.claude-sonnet-4-6"
+                    - Geo: !FindInMap [RegionToGeo, !Ref "AWS::Region", Geo]
+                  - !Sub
+                    - "arn:aws:bedrock:${AWS::Region}:${AWS::AccountId}:inference-profile/${Geo}.anthropic.claude-haiku-4-5-20251001-v1:0"
+                    - Geo: !FindInMap [RegionToGeo, !Ref "AWS::Region", Geo]
+                  - "arn:aws:bedrock:*::foundation-model/anthropic.claude-sonnet-4-6"
+                  - "arn:aws:bedrock:*::foundation-model/anthropic.claude-haiku-4-5-20251001-v1:0"
+
+  CostWatchdogLogGroup:
+    Type: AWS::Logs::LogGroup
+    Condition: CreateCostWatchdog
+    Properties:
+      LogGroupName: !Sub "/aws/lambda/${ResourcePrefix}-cost-watchdog"
+      RetentionInDays: 30
+
+  CostWatchdogFunction:
+    Type: AWS::Lambda::Function
+    Condition: CreateCostWatchdog
+    DependsOn: CostWatchdogLogGroup
+    Properties:
+      FunctionName: !Sub "${ResourcePrefix}-cost-watchdog"
+      Role: !GetAtt CostWatchdogRole.Arn
+      CodeSigningConfigArn: !GetAtt CodeSigningConfig.CodeSigningConfigArn
+      Runtime: python3.12
+      Handler: cost_watchdog.lambda_handler.handler_multiregion
+      Timeout: 900
+      MemorySize: 1024
+      Code:
+        S3Bucket: !If [UseDefaultArtifactBucket, !Sub "opsybots-artifacts-${AWS::Region}", !Ref ArtifactBucket]
+        S3Key: !Sub "agents/${ArtifactVersion}/cost-watchdog.zip"
+      Environment:
+        Variables:
+          FINDINGS_BUCKET: !Ref FindingsBucket
+          FINDINGS_KMS_KEY_ID: !GetAtt FindingsKey.Arn
+          ENVIRONMENT: prod
+          AWS_RETRY_MODE: standard
+          AWS_MAX_ATTEMPTS: "5"
+          ORG_CONTEXT: !Ref OrgContext
+          # Not a stack Parameter: the economy tier was measured against the golden set on
+          # 2026-08-30 and graded a non-urgent RDS upgrade as critical, so it is not offered.
+          # Re-exposing it later is one Parameter and a `!Ref`; see inference.py _TIERS.
+          MODEL_TIER: balanced
+          REGIONS: !Ref Regions
+          ARTIFACT_VERSION: !Ref ArtifactVersion
+
+  CostWatchdogInvokeConfig:
+    Type: AWS::Lambda::EventInvokeConfig
+    Condition: CreateCostWatchdog
+    Properties:
+      FunctionName: !Ref CostWatchdogFunction
+      Qualifier: "$LATEST"
+      MaximumRetryAttempts: 0
+
+  CostWatchdogSchedule:
+    Type: AWS::Events::Rule
+    Condition: CreateCostWatchdog
+    Properties:
+      Name: !Sub "${ResourcePrefix}-cost-watchdog-weekly"
+      ScheduleExpression: "cron(0 13 ? * MON *)"
+      Targets:
+        - Id: lambda
+          Arn: !GetAtt CostWatchdogFunction.Arn
+          Input: "{}"
+
+  CostWatchdogPermission:
+    Type: AWS::Lambda::Permission
+    Condition: CreateCostWatchdog
+    Properties:
+      FunctionName: !Ref CostWatchdogFunction
+      Action: "lambda:InvokeFunction"
+      Principal: events.amazonaws.com
+      SourceArn: !GetAtt CostWatchdogSchedule.Arn
+
+  # ---- iam-auditor (account-global) ---------------------------------------
+  IamAuditorRole:
+    Type: AWS::IAM::Role
+    Condition: CreateIamAuditor
+    Properties:
+      RoleName: !Sub "${ResourcePrefix}-iam-auditor"
+      PermissionsBoundary: !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref "AWS::NoValue"]
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: { Service: lambda.amazonaws.com }
+            Action: "sts:AssumeRole"
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole
+      Policies:
+        - PolicyName: scan
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: ReadIam
+                Effect: Allow
+                Resource: "*"
+                Action:
+                  - "iam:Get*"
+                  - "iam:List*"
+                  - "iam:GenerateCredentialReport"
+                  - "iam:GenerateServiceLastAccessedDetails"
+                  - "iam:SimulatePrincipalPolicy"
+              - Sid: ReadOrganizations
+                Effect: Allow
+                Resource: "*"
+                Action: ["organizations:Describe*", "organizations:List*"]
+              - Sid: ReadAccessAnalyzer
+                Effect: Allow
+                Resource: "*"
+                Action: ["access-analyzer:List*", "access-analyzer:Get*"]
+              - Sid: STSGetCaller
+                Effect: Allow
+                Action: "sts:GetCallerIdentity"
+                Resource: "*"
+              - Sid: WriteFindings
+                Effect: Allow
+                Action: "s3:PutObject"
+                Resource: !Sub "${FindingsBucket.Arn}/agent_id=iam-auditor/*"
+              - Sid: ReadSuppressions
+                Effect: Allow
+                Action: "s3:GetObject"
+                Resource: !Sub "${FindingsBucket.Arn}/_config/iam-auditor/*"
+              # Without ListBucket, S3 answers 403 rather than 404 for a not-yet-existent
+              # key, and suppressions treat a 403 as a real error (#200). Unconditioned
+              # because an s3:prefix condition is not evaluated for a GetObject request.
+              - Sid: ListFindingsBucket
+                Effect: Allow
+                Action: "s3:ListBucket"
+                Resource: !GetAtt FindingsBucket.Arn
+              - Sid: FindingsKMS
+                Effect: Allow
+                Action: ["kms:GenerateDataKey", "kms:Encrypt", "kms:Decrypt", "kms:DescribeKey"]
+                Resource: !GetAtt FindingsKey.Arn
+              - Sid: BedrockInvoke
+                Effect: Allow
+                Action:
+                  - "bedrock:InvokeModel"
+                  - "bedrock:InvokeModelWithResponseStream"
+                Resource:
+                  - !Sub
+                    - "arn:aws:bedrock:${AWS::Region}:${AWS::AccountId}:inference-profile/${Geo}.anthropic.claude-sonnet-4-6"
+                    - Geo: !FindInMap [RegionToGeo, !Ref "AWS::Region", Geo]
+                  - !Sub
+                    - "arn:aws:bedrock:${AWS::Region}:${AWS::AccountId}:inference-profile/${Geo}.anthropic.claude-haiku-4-5-20251001-v1:0"
+                    - Geo: !FindInMap [RegionToGeo, !Ref "AWS::Region", Geo]
+                  - "arn:aws:bedrock:*::foundation-model/anthropic.claude-sonnet-4-6"
+                  - "arn:aws:bedrock:*::foundation-model/anthropic.claude-haiku-4-5-20251001-v1:0"
+
+  IamAuditorLogGroup:
+    Type: AWS::Logs::LogGroup
+    Condition: CreateIamAuditor
+    Properties:
+      LogGroupName: !Sub "/aws/lambda/${ResourcePrefix}-iam-auditor"
+      RetentionInDays: 30
+
+  IamAuditorFunction:
+    Type: AWS::Lambda::Function
+    Condition: CreateIamAuditor
+    DependsOn: IamAuditorLogGroup
+    Properties:
+      FunctionName: !Sub "${ResourcePrefix}-iam-auditor"
+      Role: !GetAtt IamAuditorRole.Arn
+      CodeSigningConfigArn: !GetAtt CodeSigningConfig.CodeSigningConfigArn
+      Runtime: python3.12
+      Handler: iam_auditor.lambda_handler.handler_multiregion
+      Timeout: 900
+      MemorySize: 1024
+      Code:
+        S3Bucket: !If [UseDefaultArtifactBucket, !Sub "opsybots-artifacts-${AWS::Region}", !Ref ArtifactBucket]
+        S3Key: !Sub "agents/${ArtifactVersion}/iam-auditor.zip"
+      Environment:
+        Variables:
+          FINDINGS_BUCKET: !Ref FindingsBucket
+          FINDINGS_KMS_KEY_ID: !GetAtt FindingsKey.Arn
+          ENVIRONMENT: prod
+          AWS_RETRY_MODE: standard
+          AWS_MAX_ATTEMPTS: "5"
+          ORG_CONTEXT: !Ref OrgContext
+          # Not a stack Parameter: the economy tier was measured against the golden set on
+          # 2026-08-30 and graded a non-urgent RDS upgrade as critical, so it is not offered.
+          # Re-exposing it later is one Parameter and a `!Ref`; see inference.py _TIERS.
+          MODEL_TIER: balanced
+          # Access Analyzer is regional, so the runner checks every region in this list (#546).
+          REGIONS: !Ref Regions
+          ARTIFACT_VERSION: !Ref ArtifactVersion
+
+  IamAuditorInvokeConfig:
+    Type: AWS::Lambda::EventInvokeConfig
+    Condition: CreateIamAuditor
+    Properties:
+      FunctionName: !Ref IamAuditorFunction
+      Qualifier: "$LATEST"
+      MaximumRetryAttempts: 0
+
+  IamAuditorSchedule:
+    Type: AWS::Events::Rule
+    Condition: CreateIamAuditor
+    Properties:
+      Name: !Sub "${ResourcePrefix}-iam-auditor-weekly"
+      ScheduleExpression: "cron(0 13 ? * MON *)"
+      Targets:
+        - Id: lambda
+          Arn: !GetAtt IamAuditorFunction.Arn
+          Input: "{}"
+
+  IamAuditorPermission:
+    Type: AWS::Lambda::Permission
+    Condition: CreateIamAuditor
+    Properties:
+      FunctionName: !Ref IamAuditorFunction
+      Action: "lambda:InvokeFunction"
+      Principal: events.amazonaws.com
+      SourceArn: !GetAtt IamAuditorSchedule.Arn
+
+  # ---- security-scanner (dual schedule) -----------------------------------
+  SecurityScannerRole:
+    Type: AWS::IAM::Role
+    Condition: CreateSecurityScanner
+    Properties:
+      RoleName: !Sub "${ResourcePrefix}-security-scanner"
+      PermissionsBoundary: !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref "AWS::NoValue"]
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: { Service: lambda.amazonaws.com }
+            Action: "sts:AssumeRole"
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole
+      Policies:
+        - PolicyName: scan
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: ReadDetection
+                Effect: Allow
+                Resource: "*"
+                Action:
+                  - "cloudtrail:DescribeTrails"
+                  - "cloudtrail:GetTrailStatus"
+                  - "cloudtrail:GetEventSelectors"
+                  - "cloudtrail:ListTrails"
+                  - "guardduty:List*"
+                  - "guardduty:Get*"
+                  - "config:Describe*"
+                  - "config:Get*"
+                  - "config:List*"
+                  - "access-analyzer:List*"
+                  - "access-analyzer:Get*"
+              - Sid: ReadInfra
+                Effect: Allow
+                Resource: "*"
+                Action:
+                  - "ec2:Describe*"
+                  - "rds:Describe*"
+                  - "rds:ListTagsForResource"
+                  - "elasticloadbalancing:Describe*"
+                  - "kms:List*"
+                  - "kms:Describe*"
+                  - "kms:GetKeyRotationStatus"
+                  - "kms:GetKeyPolicy"
+                  - "ecr:Describe*"
+                  - "ecr:List*"
+                  - "ecr:GetRepositoryPolicy"
+                  # Registry-level scanning rules are what AWS now prefers over the
+                  # per-repository scanOnPush flag. No ecr:Get* wildcard, for the same reason
+                  # the lambda and s3 grants below are explicit.
+                  - "ecr:GetRegistryScanningConfiguration"
+                  # NOT lambda:GetFunction* (#475). GetFunction and GetFunctionConfiguration
+                  # both return Configuration.Environment.Variables in plaintext, for EVERY
+                  # function in the account, which routinely means database passwords and API
+                  # keys. Nothing here has ever called it. Adding it back would make this role a
+                  # full-account secret-harvesting capability and would break the product's
+                  # "infrastructure metadata, not application data" claim. lambda:List* is enough:
+                  # ListFunctions is what the coverage lens counts.
+                  - "lambda:List*"
+                  - "s3:GetBucket*"
+                  # NOT s3:ListBucket (#476). That is object-KEY enumeration across every bucket,
+                  # and keys carry customer names, case ids and invoice numbers. The scanners only
+                  # ever call list_buckets, which is ListAllMyBuckets below. Check 3e fails the
+                  # build if either action returns to a Resource:"*" statement.
+                  - "s3:ListAllMyBuckets"
+                  - "s3:GetEncryptionConfiguration"
+                  - "s3:GetBucketPolicyStatus"
+                  - "s3:GetBucketAcl"
+                  - "s3:GetBucketVersioning"
+                  - "s3:GetBucketLogging"
+                  - "tag:GetResources"
+              - Sid: STSGetCaller
+                Effect: Allow
+                Action: "sts:GetCallerIdentity"
+                Resource: "*"
+              - Sid: WriteFindings
+                Effect: Allow
+                Action: "s3:PutObject"
+                Resource: !Sub "${FindingsBucket.Arn}/agent_id=security-scanner/*"
+              - Sid: ReadSuppressions
+                Effect: Allow
+                Action: "s3:GetObject"
+                Resource: !Sub "${FindingsBucket.Arn}/_config/security-scanner/*"
+              # Bucket-level LIST so S3 answers 404 rather than 403 for an absent suppressions
+              # key, and suppressions treat a 403 as a real error (#200). Unconditioned
+              # because an s3:prefix condition is not evaluated for a GetObject request.
+              - Sid: ListFindingsBucket
+                Effect: Allow
+                Action: "s3:ListBucket"
+                Resource: !GetAtt FindingsBucket.Arn
+              - Sid: FindingsKMS
+                Effect: Allow
+                Action: ["kms:GenerateDataKey", "kms:Encrypt", "kms:Decrypt", "kms:DescribeKey"]
+                Resource: !GetAtt FindingsKey.Arn
+              - Sid: BedrockInvoke
+                Effect: Allow
+                Action:
+                  - "bedrock:InvokeModel"
+                  - "bedrock:InvokeModelWithResponseStream"
+                Resource:
+                  - !Sub
+                    - "arn:aws:bedrock:${AWS::Region}:${AWS::AccountId}:inference-profile/${Geo}.anthropic.claude-sonnet-4-6"
+                    - Geo: !FindInMap [RegionToGeo, !Ref "AWS::Region", Geo]
+                  - !Sub
+                    - "arn:aws:bedrock:${AWS::Region}:${AWS::AccountId}:inference-profile/${Geo}.anthropic.claude-haiku-4-5-20251001-v1:0"
+                    - Geo: !FindInMap [RegionToGeo, !Ref "AWS::Region", Geo]
+                  - "arn:aws:bedrock:*::foundation-model/anthropic.claude-sonnet-4-6"
+                  - "arn:aws:bedrock:*::foundation-model/anthropic.claude-haiku-4-5-20251001-v1:0"
+
+  SecurityScannerLogGroup:
+    Type: AWS::Logs::LogGroup
+    Condition: CreateSecurityScanner
+    Properties:
+      LogGroupName: !Sub "/aws/lambda/${ResourcePrefix}-security-scanner"
+      RetentionInDays: 30
+
+  SecurityScannerFunction:
+    Type: AWS::Lambda::Function
+    Condition: CreateSecurityScanner
+    DependsOn: SecurityScannerLogGroup
+    Properties:
+      FunctionName: !Sub "${ResourcePrefix}-security-scanner"
+      Role: !GetAtt SecurityScannerRole.Arn
+      CodeSigningConfigArn: !GetAtt CodeSigningConfig.CodeSigningConfigArn
+      Runtime: python3.12
+      Handler: security_scanner.lambda_handler.handler_multiregion
+      Timeout: 900
+      MemorySize: 1024
+      Code:
+        S3Bucket: !If [UseDefaultArtifactBucket, !Sub "opsybots-artifacts-${AWS::Region}", !Ref ArtifactBucket]
+        S3Key: !Sub "agents/${ArtifactVersion}/security-scanner.zip"
+      Environment:
+        Variables:
+          FINDINGS_BUCKET: !Ref FindingsBucket
+          FINDINGS_KMS_KEY_ID: !GetAtt FindingsKey.Arn
+          ENVIRONMENT: prod
+          AWS_RETRY_MODE: standard
+          AWS_MAX_ATTEMPTS: "5"
+          ORG_CONTEXT: !Ref OrgContext
+          # Not a stack Parameter: the economy tier was measured against the golden set on
+          # 2026-08-30 and graded a non-urgent RDS upgrade as critical, so it is not offered.
+          # Re-exposing it later is one Parameter and a `!Ref`; see inference.py _TIERS.
+          MODEL_TIER: balanced
+          REGIONS: !Ref Regions
+          ARTIFACT_VERSION: !Ref ArtifactVersion
+
+  SecurityScannerInvokeConfig:
+    Type: AWS::Lambda::EventInvokeConfig
+    Condition: CreateSecurityScanner
+    Properties:
+      FunctionName: !Ref SecurityScannerFunction
+      Qualifier: "$LATEST"
+      MaximumRetryAttempts: 0
+
+  # ONE schedule over the full check plan, 18 as of #386 (#359). This was a daily 10-check
+  # "tier1" rule plus a weekly 17-check "full" one, distinguished only by the Input below.
+  # Updating a stack from <=v0.20.2 DELETES both and creates this; that is intended. Input is "{}"
+  # because the handler no longer reads a mode, so a rule left behind by a failed update runs the
+  # full plan rather than an empty one.
+  SecurityScannerSchedule:
+    Type: AWS::Events::Rule
+    Condition: CreateSecurityScanner
+    Properties:
+      Name: !Sub "${ResourcePrefix}-security-scanner-daily"
+      ScheduleExpression: "cron(0 13 ? * * *)"
+      Targets:
+        - Id: lambda
+          Arn: !GetAtt SecurityScannerFunction.Arn
+          Input: "{}"
+
+  SecurityScannerPermission:
+    Type: AWS::Lambda::Permission
+    Condition: CreateSecurityScanner
+    Properties:
+      FunctionName: !Ref SecurityScannerFunction
+      Action: "lambda:InvokeFunction"
+      Principal: events.amazonaws.com
+      SourceArn: !GetAtt SecurityScannerSchedule.Arn
+
+  # ---- drift-watcher (daily, resource-inventory diff; no Bedrock) --------
+  DriftWatcherRole:
+    Type: AWS::IAM::Role
+    Condition: CreateDriftWatcher
+    Properties:
+      RoleName: !Sub "${ResourcePrefix}-drift-watcher"
+      PermissionsBoundary: !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref "AWS::NoValue"]
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: { Service: lambda.amazonaws.com }
+            Action: "sts:AssumeRole"
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole
+      Policies:
+        - PolicyName: scan
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: ReadInventory
+                Effect: Allow
+                Action: "tag:GetResources"
+                Resource: "*"
+              - Sid: STSGetCaller
+                Effect: Allow
+                Action: "sts:GetCallerIdentity"
+                Resource: "*"
+              - Sid: WriteFindings
+                Effect: Allow
+                Action: "s3:PutObject"
+                Resource: !Sub "${FindingsBucket.Arn}/agent_id=drift-watcher/*"
+              - Sid: ReadWriteSnapshot
+                Effect: Allow
+                Action: ["s3:GetObject", "s3:PutObject"]
+                Resource: !Sub "${FindingsBucket.Arn}/_inventory/drift-watcher/*"
+              # GetObject on a missing snapshot returns 404 (-> baseline) not 403 (-> read
+              # error) only when the role can ListBucket. Without this the first run never
+              # establishes a baseline. Unconditioned: an s3:prefix condition would not apply
+              # to a GetObject request.
+              - Sid: ListFindingsBucket
+                Effect: Allow
+                Action: "s3:ListBucket"
+                Resource: !GetAtt FindingsBucket.Arn
+              - Sid: ReadSuppressions
+                Effect: Allow
+                Action: "s3:GetObject"
+                Resource: !Sub "${FindingsBucket.Arn}/_config/drift-watcher/*"
+              - Sid: FindingsKMS
+                Effect: Allow
+                Action: ["kms:GenerateDataKey", "kms:Encrypt", "kms:Decrypt", "kms:DescribeKey"]
+                Resource: !GetAtt FindingsKey.Arn
+
+  DriftWatcherLogGroup:
+    Type: AWS::Logs::LogGroup
+    Condition: CreateDriftWatcher
+    Properties:
+      LogGroupName: !Sub "/aws/lambda/${ResourcePrefix}-drift-watcher"
+      RetentionInDays: 30
+
+  DriftWatcherFunction:
+    Type: AWS::Lambda::Function
+    Condition: CreateDriftWatcher
+    DependsOn: DriftWatcherLogGroup
+    Properties:
+      FunctionName: !Sub "${ResourcePrefix}-drift-watcher"
+      Role: !GetAtt DriftWatcherRole.Arn
+      CodeSigningConfigArn: !GetAtt CodeSigningConfig.CodeSigningConfigArn
+      Runtime: python3.12
+      Handler: drift_watcher.lambda_handler.handler_multiregion
+      Timeout: 900
+      MemorySize: 1024
+      Code:
+        S3Bucket: !If [UseDefaultArtifactBucket, !Sub "opsybots-artifacts-${AWS::Region}", !Ref ArtifactBucket]
+        S3Key: !Sub "agents/${ArtifactVersion}/drift-watcher.zip"
+      Environment:
+        Variables:
+          FINDINGS_BUCKET: !Ref FindingsBucket
+          FINDINGS_KMS_KEY_ID: !GetAtt FindingsKey.Arn
+          ENVIRONMENT: prod
+          AWS_RETRY_MODE: standard
+          AWS_MAX_ATTEMPTS: "5"
+          REGIONS: !Ref Regions
+          ARTIFACT_VERSION: !Ref ArtifactVersion
+
+  DriftWatcherInvokeConfig:
+    Type: AWS::Lambda::EventInvokeConfig
+    Condition: CreateDriftWatcher
+    Properties:
+      FunctionName: !Ref DriftWatcherFunction
+      Qualifier: "$LATEST"
+      MaximumRetryAttempts: 0
+
+  DriftWatcherSchedule:
+    Type: AWS::Events::Rule
+    Condition: CreateDriftWatcher
+    Properties:
+      Name: !Sub "${ResourcePrefix}-drift-watcher-daily"
+      ScheduleExpression: "cron(0 13 ? * * *)"
+      Targets:
+        - Id: lambda
+          Arn: !GetAtt DriftWatcherFunction.Arn
+          Input: "{}"
+
+  DriftWatcherPermission:
+    Type: AWS::Lambda::Permission
+    Condition: CreateDriftWatcher
+    Properties:
+      FunctionName: !Ref DriftWatcherFunction
+      Action: "lambda:InvokeFunction"
+      Principal: events.amazonaws.com
+      SourceArn: !GetAtt DriftWatcherSchedule.Arn
+
+  # ---- reliability-scanner (weekly, resilience posture) -------------------
+  ReliabilityScannerRole:
+    Type: AWS::IAM::Role
+    Condition: CreateReliabilityScanner
+    Properties:
+      RoleName: !Sub "${ResourcePrefix}-reliability-scanner"
+      PermissionsBoundary: !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref "AWS::NoValue"]
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: { Service: lambda.amazonaws.com }
+            Action: "sts:AssumeRole"
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole
+      Policies:
+        - PolicyName: scan
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: ReadResilience
+                Effect: Allow
+                Resource: "*"
+                Action:
+                  - "rds:Describe*"
+                  - "rds:ListTagsForResource"
+                  - "dynamodb:ListTables"
+                  - "dynamodb:DescribeTable"
+                  - "dynamodb:DescribeContinuousBackups"
+                  - "elasticfilesystem:DescribeFileSystems"
+                  - "elasticfilesystem:DescribeBackupPolicy"
+                  - "ec2:DescribeVolumes"
+                  - "ec2:DescribeSnapshots"
+                  - "elasticache:Describe*"
+                  - "autoscaling:Describe*"
+                  - "elasticloadbalancing:Describe*"
+                  - "sqs:ListQueues"
+                  - "sqs:GetQueueAttributes"
+                  - "lambda:ListFunctions"
+                  - "lambda:GetFunctionEventInvokeConfig"
+                  # Reads each function's resource policy to tell async-invoked functions from
+                  # sync ones (#322). Read-only; the scanner fails soft without it, so a stack
+                  # that predates this grant still produces the finding, just unclassified.
+                  - "lambda:GetPolicy"
+                  - "cloudformation:DescribeStacks"
+                  - "cloudformation:ListStacks"
+                  - "s3:ListAllMyBuckets"
+                  - "s3:GetBucketVersioning"
+              - Sid: STSGetCaller
+                Effect: Allow
+                Action: "sts:GetCallerIdentity"
+                Resource: "*"
+              - Sid: WriteFindings
+                Effect: Allow
+                Action: "s3:PutObject"
+                Resource: !Sub "${FindingsBucket.Arn}/agent_id=reliability-scanner/*"
+              - Sid: ReadSuppressions
+                Effect: Allow
+                Action: "s3:GetObject"
+                Resource: !Sub "${FindingsBucket.Arn}/_config/reliability-scanner/*"
+              # Without ListBucket, S3 answers 403 rather than 404 for a not-yet-existent
+              # key, and suppressions treat a 403 as a real error (#200). Unconditioned
+              # because an s3:prefix condition is not evaluated for a GetObject request.
+              - Sid: ListFindingsBucket
+                Effect: Allow
+                Action: "s3:ListBucket"
+                Resource: !GetAtt FindingsBucket.Arn
+              - Sid: FindingsKMS
+                Effect: Allow
+                Action: ["kms:GenerateDataKey", "kms:Encrypt", "kms:Decrypt", "kms:DescribeKey"]
+                Resource: !GetAtt FindingsKey.Arn
+              - Sid: BedrockInvoke
+                Effect: Allow
+                Action:
+                  - "bedrock:InvokeModel"
+                  - "bedrock:InvokeModelWithResponseStream"
+                Resource:
+                  - !Sub
+                    - "arn:aws:bedrock:${AWS::Region}:${AWS::AccountId}:inference-profile/${Geo}.anthropic.claude-sonnet-4-6"
+                    - Geo: !FindInMap [RegionToGeo, !Ref "AWS::Region", Geo]
+                  - !Sub
+                    - "arn:aws:bedrock:${AWS::Region}:${AWS::AccountId}:inference-profile/${Geo}.anthropic.claude-haiku-4-5-20251001-v1:0"
+                    - Geo: !FindInMap [RegionToGeo, !Ref "AWS::Region", Geo]
+                  - "arn:aws:bedrock:*::foundation-model/anthropic.claude-sonnet-4-6"
+                  - "arn:aws:bedrock:*::foundation-model/anthropic.claude-haiku-4-5-20251001-v1:0"
+
+  ReliabilityScannerLogGroup:
+    Type: AWS::Logs::LogGroup
+    Condition: CreateReliabilityScanner
+    Properties:
+      LogGroupName: !Sub "/aws/lambda/${ResourcePrefix}-reliability-scanner"
+      RetentionInDays: 30
+
+  ReliabilityScannerFunction:
+    Type: AWS::Lambda::Function
+    Condition: CreateReliabilityScanner
+    DependsOn: ReliabilityScannerLogGroup
+    Properties:
+      FunctionName: !Sub "${ResourcePrefix}-reliability-scanner"
+      Role: !GetAtt ReliabilityScannerRole.Arn
+      CodeSigningConfigArn: !GetAtt CodeSigningConfig.CodeSigningConfigArn
+      Runtime: python3.12
+      Handler: reliability_scanner.lambda_handler.handler_multiregion
+      Timeout: 600
+      MemorySize: 1024
+      Code:
+        S3Bucket: !If [UseDefaultArtifactBucket, !Sub "opsybots-artifacts-${AWS::Region}", !Ref ArtifactBucket]
+        S3Key: !Sub "agents/${ArtifactVersion}/reliability-scanner.zip"
+      Environment:
+        Variables:
+          FINDINGS_BUCKET: !Ref FindingsBucket
+          FINDINGS_KMS_KEY_ID: !GetAtt FindingsKey.Arn
+          ENVIRONMENT: prod
+          AWS_RETRY_MODE: standard
+          AWS_MAX_ATTEMPTS: "5"
+          ORG_CONTEXT: !Ref OrgContext
+          # Not a stack Parameter: the economy tier was measured against the golden set on
+          # 2026-08-30 and graded a non-urgent RDS upgrade as critical, so it is not offered.
+          # Re-exposing it later is one Parameter and a `!Ref`; see inference.py _TIERS.
+          MODEL_TIER: balanced
+          REGIONS: !Ref Regions
+          ARTIFACT_VERSION: !Ref ArtifactVersion
+
+  ReliabilityScannerInvokeConfig:
+    Type: AWS::Lambda::EventInvokeConfig
+    Condition: CreateReliabilityScanner
+    Properties:
+      FunctionName: !Ref ReliabilityScannerFunction
+      Qualifier: "$LATEST"
+      MaximumRetryAttempts: 0
+
+  ReliabilityScannerSchedule:
+    Type: AWS::Events::Rule
+    Condition: CreateReliabilityScanner
+    Properties:
+      Name: !Sub "${ResourcePrefix}-reliability-scanner-weekly"
+      ScheduleExpression: "cron(0 15 ? * MON *)"
+      Targets:
+        - Id: lambda
+          Arn: !GetAtt ReliabilityScannerFunction.Arn
+          Input: "{}"
+
+  ReliabilityScannerPermission:
+    Type: AWS::Lambda::Permission
+    Condition: CreateReliabilityScanner
+    Properties:
+      FunctionName: !Ref ReliabilityScannerFunction
+      Action: "lambda:InvokeFunction"
+      Principal: events.amazonaws.com
+      SourceArn: !GetAtt ReliabilityScannerSchedule.Arn
+
+  # ---- threat-scanner (weekly, GuardDuty/Inspector/Security Hub digest) ----
+  ThreatScannerRole:
+    Type: AWS::IAM::Role
+    Condition: CreateThreatScanner
+    Properties:
+      RoleName: !Sub "${ResourcePrefix}-threat-scanner"
+      PermissionsBoundary: !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref "AWS::NoValue"]
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: { Service: lambda.amazonaws.com }
+            Action: "sts:AssumeRole"
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole
+      Policies:
+        - PolicyName: scan
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: ReadDetectors
+                Effect: Allow
+                Resource: "*"
+                Action:
+                  - "guardduty:ListDetectors"
+                  - "guardduty:GetDetector"
+                  - "guardduty:ListFindings"
+                  - "guardduty:GetFindings"
+                  - "inspector2:BatchGetAccountStatus"
+                  - "inspector2:ListFindings"
+                  - "inspector2:ListFindingAggregations"
+                  - "securityhub:DescribeHub"
+                  - "securityhub:GetFindings"
+                  - "securityhub:GetEnabledStandards"
+              - Sid: STSGetCaller
+                Effect: Allow
+                Action: "sts:GetCallerIdentity"
+                Resource: "*"
+              - Sid: WriteFindings
+                Effect: Allow
+                Action: "s3:PutObject"
+                Resource: !Sub "${FindingsBucket.Arn}/agent_id=threat-scanner/*"
+              - Sid: ReadSuppressions
+                Effect: Allow
+                Action: "s3:GetObject"
+                Resource: !Sub "${FindingsBucket.Arn}/_config/threat-scanner/*"
+              - Sid: ListFindingsBucket
+                Effect: Allow
+                Action: "s3:ListBucket"
+                Resource: !GetAtt FindingsBucket.Arn
+              - Sid: FindingsKMS
+                Effect: Allow
+                Action: ["kms:GenerateDataKey", "kms:Encrypt", "kms:Decrypt", "kms:DescribeKey"]
+                Resource: !GetAtt FindingsKey.Arn
+              - Sid: BedrockInvoke
+                Effect: Allow
+                Action:
+                  - "bedrock:InvokeModel"
+                  - "bedrock:InvokeModelWithResponseStream"
+                Resource:
+                  - !Sub
+                    - "arn:aws:bedrock:${AWS::Region}:${AWS::AccountId}:inference-profile/${Geo}.anthropic.claude-sonnet-4-6"
+                    - Geo: !FindInMap [RegionToGeo, !Ref "AWS::Region", Geo]
+                  - !Sub
+                    - "arn:aws:bedrock:${AWS::Region}:${AWS::AccountId}:inference-profile/${Geo}.anthropic.claude-haiku-4-5-20251001-v1:0"
+                    - Geo: !FindInMap [RegionToGeo, !Ref "AWS::Region", Geo]
+                  - "arn:aws:bedrock:*::foundation-model/anthropic.claude-sonnet-4-6"
+                  - "arn:aws:bedrock:*::foundation-model/anthropic.claude-haiku-4-5-20251001-v1:0"
+
+  ThreatScannerLogGroup:
+    Type: AWS::Logs::LogGroup
+    Condition: CreateThreatScanner
+    Properties:
+      LogGroupName: !Sub "/aws/lambda/${ResourcePrefix}-threat-scanner"
+      RetentionInDays: 30
+
+  ThreatScannerFunction:
+    Type: AWS::Lambda::Function
+    Condition: CreateThreatScanner
+    DependsOn: ThreatScannerLogGroup
+    Properties:
+      FunctionName: !Sub "${ResourcePrefix}-threat-scanner"
+      Role: !GetAtt ThreatScannerRole.Arn
+      CodeSigningConfigArn: !GetAtt CodeSigningConfig.CodeSigningConfigArn
+      Runtime: python3.12
+      Handler: threat_scanner.lambda_handler.handler_multiregion
+      Timeout: 600
+      MemorySize: 1024
+      Code:
+        S3Bucket: !If [UseDefaultArtifactBucket, !Sub "opsybots-artifacts-${AWS::Region}", !Ref ArtifactBucket]
+        S3Key: !Sub "agents/${ArtifactVersion}/threat-scanner.zip"
+      Environment:
+        Variables:
+          FINDINGS_BUCKET: !Ref FindingsBucket
+          FINDINGS_KMS_KEY_ID: !GetAtt FindingsKey.Arn
+          ENVIRONMENT: prod
+          AWS_RETRY_MODE: standard
+          AWS_MAX_ATTEMPTS: "5"
+          ORG_CONTEXT: !Ref OrgContext
+          # Not a stack Parameter: the economy tier was measured against the golden set on
+          # 2026-08-30 and graded a non-urgent RDS upgrade as critical, so it is not offered.
+          # Re-exposing it later is one Parameter and a `!Ref`; see inference.py _TIERS.
+          MODEL_TIER: balanced
+          REGIONS: !Ref Regions
+          ARTIFACT_VERSION: !Ref ArtifactVersion
+
+  ThreatScannerInvokeConfig:
+    Type: AWS::Lambda::EventInvokeConfig
+    Condition: CreateThreatScanner
+    Properties:
+      FunctionName: !Ref ThreatScannerFunction
+      Qualifier: "$LATEST"
+      MaximumRetryAttempts: 0
+
+  ThreatScannerSchedule:
+    Type: AWS::Events::Rule
+    Condition: CreateThreatScanner
+    Properties:
+      Name: !Sub "${ResourcePrefix}-threat-scanner-weekly"
+      ScheduleExpression: "cron(0 15 ? * MON *)"
+      Targets:
+        - Id: lambda
+          Arn: !GetAtt ThreatScannerFunction.Arn
+          Input: "{}"
+
+  ThreatScannerPermission:
+    Type: AWS::Lambda::Permission
+    Condition: CreateThreatScanner
+    Properties:
+      FunctionName: !Ref ThreatScannerFunction
+      Action: "lambda:InvokeFunction"
+      Principal: events.amazonaws.com
+      SourceArn: !GetAtt ThreatScannerSchedule.Arn
+
+  # ---- performance-scanner (weekly, performance-efficiency posture) --------
+  PerformanceScannerRole:
+    Type: AWS::IAM::Role
+    Condition: CreatePerformanceScanner
+    Properties:
+      RoleName: !Sub "${ResourcePrefix}-performance-scanner"
+      PermissionsBoundary: !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref "AWS::NoValue"]
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: { Service: lambda.amazonaws.com }
+            Action: "sts:AssumeRole"
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole
+      Policies:
+        - PolicyName: scan
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              # Read-only performance surface: Describe*/List*/Get* + CloudWatch metric reads only.
+              # Scoped to exactly the actions the 10 scanners call today. The v2 ALB-caching check
+              # will add elasticloadbalancing:DescribeLoadBalancers when it ships.
+              - Sid: ReadPerformance
+                Effect: Allow
+                Resource: "*"
+                Action:
+                  - "cloudwatch:GetMetricStatistics"
+                  - "rds:DescribeDBInstances"
+                  - "dynamodb:ListTables"
+                  - "dynamodb:DescribeTable"
+                  - "application-autoscaling:DescribeScalableTargets"
+                  - "lambda:ListFunctions"
+                  - "ec2:DescribeInstances"
+                  - "ec2:DescribeInstanceCreditSpecifications"
+                  - "sqs:ListQueues"
+                  # RedrivePolicy is the only reliable way to tell a dead-letter queue from a
+                  # backed-up one, and a DLQ holds its backlog by design.
+                  - "sqs:GetQueueAttributes"
+                  - "ecs:ListClusters"
+                  - "ecs:ListServices"
+                  # schedulingStrategy, which says whether a service is DAEMON and therefore
+                  # cannot use Service Auto Scaling at all, is only on DescribeServices.
+                  - "ecs:DescribeServices"
+                  - "autoscaling:DescribeAutoScalingGroups"
+                  - "autoscaling:DescribePolicies"
+                  # Scheduled scaling adds capacity without any scaling policy.
+                  - "autoscaling:DescribeScheduledActions"
+                  - "cloudfront:ListDistributions"
+                  - "apigateway:GET"
+                  - "s3:ListAllMyBuckets"
+                  - "s3:GetBucketWebsite"
+                  # --- Compute Optimizer prerequisites ---
+                  # Every Get*Recommendations call resolves the underlying resource on the
+                  # caller's behalf, so each needs that resource's own describe/list permission
+                  # and fails with AccessDenied naming the UNDERLYING action, not the
+                  # compute-optimizer one. This is the non-compute-optimizer half of the
+                  # AWS-managed ComputeOptimizerReadOnlyAccess policy, minus organizations:*
+                  # (that backs cross-account rollups; this agent is single-account).
+                  # The run still completes as "partial", so a gap shows up only in the
+                  # per-scanner error. check_agents.py asserts this set stays complete.
+                  # ec2:DescribeInstances, ecs:ListClusters/ListServices,
+                  # autoscaling:DescribeAutoScalingGroups, rds:DescribeDBInstances and
+                  # lambda:ListFunctions above are part of the same set, already present.
+                  - "ec2:DescribeVolumes"
+                  - "autoscaling:DescribeAutoScalingInstances"
+                  - "lambda:ListProvisionedConcurrencyConfigs"
+                  - "rds:DescribeDBClusters"
+                  - "cloudwatch:GetMetricData"
+                  - "compute-optimizer:GetEnrollmentStatus"
+                  - "compute-optimizer:GetEC2InstanceRecommendations"
+                  - "compute-optimizer:GetAutoScalingGroupRecommendations"
+                  - "compute-optimizer:GetEBSVolumeRecommendations"
+                  - "compute-optimizer:GetLambdaFunctionRecommendations"
+                  - "compute-optimizer:GetECSServiceRecommendations"
+                  - "compute-optimizer:GetRDSDatabaseRecommendations"
+              - Sid: STSGetCaller
+                Effect: Allow
+                Action: "sts:GetCallerIdentity"
+                Resource: "*"
+              - Sid: WriteFindings
+                Effect: Allow
+                Action: "s3:PutObject"
+                Resource: !Sub "${FindingsBucket.Arn}/agent_id=performance-scanner/*"
+              - Sid: ReadSuppressions
+                Effect: Allow
+                Action: "s3:GetObject"
+                Resource: !Sub "${FindingsBucket.Arn}/_config/performance-scanner/*"
+              # Without ListBucket, S3 answers 403 rather than 404 for a not-yet-existent
+              # key, and suppressions treat a 403 as a real error (#200). Unconditioned
+              # because an s3:prefix condition is not evaluated for a GetObject request.
+              - Sid: ListFindingsBucket
+                Effect: Allow
+                Action: "s3:ListBucket"
+                Resource: !GetAtt FindingsBucket.Arn
+              - Sid: FindingsKMS
+                Effect: Allow
+                Action: ["kms:GenerateDataKey", "kms:Encrypt", "kms:Decrypt", "kms:DescribeKey"]
+                Resource: !GetAtt FindingsKey.Arn
+              - Sid: BedrockInvoke
+                Effect: Allow
+                Action:
+                  - "bedrock:InvokeModel"
+                  - "bedrock:InvokeModelWithResponseStream"
+                Resource:
+                  - !Sub
+                    - "arn:aws:bedrock:${AWS::Region}:${AWS::AccountId}:inference-profile/${Geo}.anthropic.claude-sonnet-4-6"
+                    - Geo: !FindInMap [RegionToGeo, !Ref "AWS::Region", Geo]
+                  - !Sub
+                    - "arn:aws:bedrock:${AWS::Region}:${AWS::AccountId}:inference-profile/${Geo}.anthropic.claude-haiku-4-5-20251001-v1:0"
+                    - Geo: !FindInMap [RegionToGeo, !Ref "AWS::Region", Geo]
+                  - "arn:aws:bedrock:*::foundation-model/anthropic.claude-sonnet-4-6"
+                  - "arn:aws:bedrock:*::foundation-model/anthropic.claude-haiku-4-5-20251001-v1:0"
+
+  PerformanceScannerLogGroup:
+    Type: AWS::Logs::LogGroup
+    Condition: CreatePerformanceScanner
+    Properties:
+      LogGroupName: !Sub "/aws/lambda/${ResourcePrefix}-performance-scanner"
+      RetentionInDays: 30
+
+  PerformanceScannerFunction:
+    Type: AWS::Lambda::Function
+    Condition: CreatePerformanceScanner
+    DependsOn: PerformanceScannerLogGroup
+    Properties:
+      FunctionName: !Sub "${ResourcePrefix}-performance-scanner"
+      Role: !GetAtt PerformanceScannerRole.Arn
+      CodeSigningConfigArn: !GetAtt CodeSigningConfig.CodeSigningConfigArn
+      Runtime: python3.12
+      Handler: performance_scanner.lambda_handler.handler_multiregion
+      Timeout: 600
+      MemorySize: 1024
+      Code:
+        S3Bucket: !If [UseDefaultArtifactBucket, !Sub "opsybots-artifacts-${AWS::Region}", !Ref ArtifactBucket]
+        S3Key: !Sub "agents/${ArtifactVersion}/performance-scanner.zip"
+      Environment:
+        Variables:
+          FINDINGS_BUCKET: !Ref FindingsBucket
+          FINDINGS_KMS_KEY_ID: !GetAtt FindingsKey.Arn
+          ENVIRONMENT: prod
+          AWS_RETRY_MODE: standard
+          AWS_MAX_ATTEMPTS: "5"
+          ORG_CONTEXT: !Ref OrgContext
+          # Not a stack Parameter: the economy tier was measured against the golden set on
+          # 2026-08-30 and graded a non-urgent RDS upgrade as critical, so it is not offered.
+          # Re-exposing it later is one Parameter and a `!Ref`; see inference.py _TIERS.
+          MODEL_TIER: balanced
+          REGIONS: !Ref Regions
+          ARTIFACT_VERSION: !Ref ArtifactVersion
+
+  PerformanceScannerInvokeConfig:
+    Type: AWS::Lambda::EventInvokeConfig
+    Condition: CreatePerformanceScanner
+    Properties:
+      FunctionName: !Ref PerformanceScannerFunction
+      Qualifier: "$LATEST"
+      MaximumRetryAttempts: 0
+
+  PerformanceScannerSchedule:
+    Type: AWS::Events::Rule
+    Condition: CreatePerformanceScanner
+    Properties:
+      Name: !Sub "${ResourcePrefix}-performance-scanner-weekly"
+      ScheduleExpression: "cron(0 15 ? * MON *)"
+      Targets:
+        - Id: lambda
+          Arn: !GetAtt PerformanceScannerFunction.Arn
+          Input: "{}"
+
+  PerformanceScannerPermission:
+    Type: AWS::Lambda::Permission
+    Condition: CreatePerformanceScanner
+    Properties:
+      FunctionName: !Ref PerformanceScannerFunction
+      Action: "lambda:InvokeFunction"
+      Principal: events.amazonaws.com
+      SourceArn: !GetAtt PerformanceScannerSchedule.Arn
+
+  # ---- commitment-scanner (account-global, weekly, Savings Plans + RI) -----
+  CommitmentScannerRole:
+    Type: AWS::IAM::Role
+    Condition: CreateCommitmentScanner
+    Properties:
+      RoleName: !Sub "${ResourcePrefix}-commitment-scanner"
+      PermissionsBoundary: !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref "AWS::NoValue"]
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: { Service: lambda.amazonaws.com }
+            Action: "sts:AssumeRole"
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole
+      Policies:
+        - PolicyName: scan
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: ReadCommitments
+                Effect: Allow
+                Resource: "*"
+                Action:
+                  - "ce:GetSavingsPlansUtilization"
+                  - "ce:GetSavingsPlansPurchaseRecommendation"
+                  - "ce:GetReservationUtilization"
+                  - "ce:GetReservationPurchaseRecommendation"
+                  - "savingsplans:DescribeSavingsPlans"
+                  - "rds:DescribeReservedDBInstances"
+              - Sid: ListFindingsBucket
+                Effect: Allow
+                Action: "s3:ListBucket"
+                Resource: !GetAtt FindingsBucket.Arn
+              - Sid: STSGetCaller
+                Effect: Allow
+                Action: "sts:GetCallerIdentity"
+                Resource: "*"
+              - Sid: WriteFindings
+                Effect: Allow
+                Action: "s3:PutObject"
+                Resource: !Sub "${FindingsBucket.Arn}/agent_id=commitment-scanner/*"
+              - Sid: ReadSuppressions
+                Effect: Allow
+                Action: "s3:GetObject"
+                Resource: !Sub "${FindingsBucket.Arn}/_config/commitment-scanner/*"
+              - Sid: FindingsKMS
+                Effect: Allow
+                Action: ["kms:GenerateDataKey", "kms:Encrypt", "kms:Decrypt", "kms:DescribeKey"]
+                Resource: !GetAtt FindingsKey.Arn
+              - Sid: BedrockInvoke
+                Effect: Allow
+                Action:
+                  - "bedrock:InvokeModel"
+                  - "bedrock:InvokeModelWithResponseStream"
+                Resource:
+                  - !Sub
+                    - "arn:aws:bedrock:${AWS::Region}:${AWS::AccountId}:inference-profile/${Geo}.anthropic.claude-sonnet-4-6"
+                    - Geo: !FindInMap [RegionToGeo, !Ref "AWS::Region", Geo]
+                  - !Sub
+                    - "arn:aws:bedrock:${AWS::Region}:${AWS::AccountId}:inference-profile/${Geo}.anthropic.claude-haiku-4-5-20251001-v1:0"
+                    - Geo: !FindInMap [RegionToGeo, !Ref "AWS::Region", Geo]
+                  - "arn:aws:bedrock:*::foundation-model/anthropic.claude-sonnet-4-6"
+                  - "arn:aws:bedrock:*::foundation-model/anthropic.claude-haiku-4-5-20251001-v1:0"
+
+  CommitmentScannerLogGroup:
+    Type: AWS::Logs::LogGroup
+    Condition: CreateCommitmentScanner
+    Properties:
+      LogGroupName: !Sub "/aws/lambda/${ResourcePrefix}-commitment-scanner"
+      RetentionInDays: 30
+
+  CommitmentScannerFunction:
+    Type: AWS::Lambda::Function
+    Condition: CreateCommitmentScanner
+    DependsOn: CommitmentScannerLogGroup
+    Properties:
+      FunctionName: !Sub "${ResourcePrefix}-commitment-scanner"
+      Role: !GetAtt CommitmentScannerRole.Arn
+      CodeSigningConfigArn: !GetAtt CodeSigningConfig.CodeSigningConfigArn
+      Runtime: python3.12
+      Handler: commitment_scanner.lambda_handler.handler_multiregion
+      Timeout: 900
+      MemorySize: 1024
+      Code:
+        S3Bucket: !If [UseDefaultArtifactBucket, !Sub "opsybots-artifacts-${AWS::Region}", !Ref ArtifactBucket]
+        S3Key: !Sub "agents/${ArtifactVersion}/commitment-scanner.zip"
+      Environment:
+        Variables:
+          FINDINGS_BUCKET: !Ref FindingsBucket
+          FINDINGS_KMS_KEY_ID: !GetAtt FindingsKey.Arn
+          ENVIRONMENT: prod
+          AWS_RETRY_MODE: standard
+          AWS_MAX_ATTEMPTS: "5"
+          ORG_CONTEXT: !Ref OrgContext
+          # Not a stack Parameter: the economy tier was measured against the golden set on
+          # 2026-08-30 and graded a non-urgent RDS upgrade as critical, so it is not offered.
+          # Re-exposing it later is one Parameter and a `!Ref`; see inference.py _TIERS.
+          MODEL_TIER: balanced
+          ARTIFACT_VERSION: !Ref ArtifactVersion
+
+  CommitmentScannerInvokeConfig:
+    Type: AWS::Lambda::EventInvokeConfig
+    Condition: CreateCommitmentScanner
+    Properties:
+      FunctionName: !Ref CommitmentScannerFunction
+      Qualifier: "$LATEST"
+      MaximumRetryAttempts: 0
+
+  CommitmentScannerSchedule:
+    Type: AWS::Events::Rule
+    Condition: CreateCommitmentScanner
+    Properties:
+      Name: !Sub "${ResourcePrefix}-commitment-scanner-weekly"
+      ScheduleExpression: "cron(0 13 ? * MON *)"
+      Targets:
+        - Id: lambda
+          Arn: !GetAtt CommitmentScannerFunction.Arn
+          Input: "{}"
+
+  CommitmentScannerPermission:
+    Type: AWS::Lambda::Permission
+    Condition: CreateCommitmentScanner
+    Properties:
+      FunctionName: !Ref CommitmentScannerFunction
+      Action: "lambda:InvokeFunction"
+      Principal: events.amazonaws.com
+      SourceArn: !GetAtt CommitmentScannerSchedule.Arn
+
+  # ---- sunset-scanner (weekly, end-of-support / currency) ------------------
+  SunsetScannerRole:
+    Type: AWS::IAM::Role
+    Condition: CreateSunsetScanner
+    Properties:
+      RoleName: !Sub "${ResourcePrefix}-sunset-scanner"
+      PermissionsBoundary: !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref "AWS::NoValue"]
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: { Service: lambda.amazonaws.com }
+            Action: "sts:AssumeRole"
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole
+      Policies:
+        - PolicyName: scan
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: ReadCurrency
+                Effect: Allow
+                Resource: "*"
+                Action:
+                  - "lambda:ListFunctions"
+                  - "rds:DescribeDBInstances"
+                  - "rds:DescribeDBClusters"
+                  - "rds:DescribeDBEngineVersions"
+                  - "rds:DescribePendingMaintenanceActions"
+                  - "rds:DescribeCertificates"
+                  - "eks:ListClusters"
+                  - "eks:DescribeCluster"
+                  - "ec2:DescribeInstances"
+                  - "ec2:DescribeInstanceStatus"
+                  - "elasticache:DescribeCacheClusters"
+                  - "elasticache:DescribeReplicationGroups"
+                  - "elasticache:DescribeCacheEngineVersions"
+                  - "elasticache:DescribeUpdateActions"
+                  # AutoUpdateAfterRecommendedApplyByDate exists only on DescribeServiceUpdates.
+                  - "elasticache:DescribeServiceUpdates"
+                  - "es:ListDomainNames"
+                  - "es:DescribeDomains"
+                  - "kafka:ListClustersV2"
+                  - "kafka:DescribeClusterV2"
+                  - "health:DescribeEvents"
+                  - "health:DescribeEventDetails"
+                  - "health:DescribeAffectedEntities"
+              - Sid: STSGetCaller
+                Effect: Allow
+                Action: "sts:GetCallerIdentity"
+                Resource: "*"
+              - Sid: WriteFindings
+                Effect: Allow
+                Action: "s3:PutObject"
+                Resource: !Sub "${FindingsBucket.Arn}/agent_id=sunset-scanner/*"
+              - Sid: ListFindingsBucket
+                Effect: Allow
+                Action: "s3:ListBucket"
+                Resource: !GetAtt FindingsBucket.Arn
+              - Sid: ReadSuppressions
+                Effect: Allow
+                Action: "s3:GetObject"
+                Resource: !Sub "${FindingsBucket.Arn}/_config/sunset-scanner/*"
+              - Sid: FindingsKMS
+                Effect: Allow
+                Action: ["kms:GenerateDataKey", "kms:Encrypt", "kms:Decrypt", "kms:DescribeKey"]
+                Resource: !GetAtt FindingsKey.Arn
+              - Sid: BedrockInvoke
+                Effect: Allow
+                Action:
+                  - "bedrock:InvokeModel"
+                  - "bedrock:InvokeModelWithResponseStream"
+                Resource:
+                  - !Sub
+                    - "arn:aws:bedrock:${AWS::Region}:${AWS::AccountId}:inference-profile/${Geo}.anthropic.claude-sonnet-4-6"
+                    - Geo: !FindInMap [RegionToGeo, !Ref "AWS::Region", Geo]
+                  - !Sub
+                    - "arn:aws:bedrock:${AWS::Region}:${AWS::AccountId}:inference-profile/${Geo}.anthropic.claude-haiku-4-5-20251001-v1:0"
+                    - Geo: !FindInMap [RegionToGeo, !Ref "AWS::Region", Geo]
+                  - "arn:aws:bedrock:*::foundation-model/anthropic.claude-sonnet-4-6"
+                  - "arn:aws:bedrock:*::foundation-model/anthropic.claude-haiku-4-5-20251001-v1:0"
+
+  SunsetScannerLogGroup:
+    Type: AWS::Logs::LogGroup
+    Condition: CreateSunsetScanner
+    Properties:
+      LogGroupName: !Sub "/aws/lambda/${ResourcePrefix}-sunset-scanner"
+      RetentionInDays: 30
+
+  SunsetScannerFunction:
+    Type: AWS::Lambda::Function
+    Condition: CreateSunsetScanner
+    DependsOn: SunsetScannerLogGroup
+    Properties:
+      FunctionName: !Sub "${ResourcePrefix}-sunset-scanner"
+      Role: !GetAtt SunsetScannerRole.Arn
+      CodeSigningConfigArn: !GetAtt CodeSigningConfig.CodeSigningConfigArn
+      Runtime: python3.12
+      Handler: sunset_scanner.lambda_handler.handler_multiregion
+      Timeout: 600
+      MemorySize: 1024
+      Code:
+        S3Bucket: !If [UseDefaultArtifactBucket, !Sub "opsybots-artifacts-${AWS::Region}", !Ref ArtifactBucket]
+        S3Key: !Sub "agents/${ArtifactVersion}/sunset-scanner.zip"
+      Environment:
+        Variables:
+          FINDINGS_BUCKET: !Ref FindingsBucket
+          FINDINGS_KMS_KEY_ID: !GetAtt FindingsKey.Arn
+          ENVIRONMENT: prod
+          AWS_RETRY_MODE: standard
+          AWS_MAX_ATTEMPTS: "5"
+          ORG_CONTEXT: !Ref OrgContext
+          # Not a stack Parameter: the economy tier was measured against the golden set on
+          # 2026-08-30 and graded a non-urgent RDS upgrade as critical, so it is not offered.
+          # Re-exposing it later is one Parameter and a `!Ref`; see inference.py _TIERS.
+          MODEL_TIER: balanced
+          REGIONS: !Ref Regions
+          ARTIFACT_VERSION: !Ref ArtifactVersion
+
+  SunsetScannerInvokeConfig:
+    Type: AWS::Lambda::EventInvokeConfig
+    Condition: CreateSunsetScanner
+    Properties:
+      FunctionName: !Ref SunsetScannerFunction
+      Qualifier: "$LATEST"
+      MaximumRetryAttempts: 0
+
+  SunsetScannerSchedule:
+    Type: AWS::Events::Rule
+    Condition: CreateSunsetScanner
+    Properties:
+      Name: !Sub "${ResourcePrefix}-sunset-scanner-weekly"
+      ScheduleExpression: "cron(0 15 ? * MON *)"
+      Targets:
+        - Id: lambda
+          Arn: !GetAtt SunsetScannerFunction.Arn
+          Input: "{}"
+
+  SunsetScannerPermission:
+    Type: AWS::Lambda::Permission
+    Condition: CreateSunsetScanner
+    Properties:
+      FunctionName: !Ref SunsetScannerFunction
+      Action: "lambda:InvokeFunction"
+      Principal: events.amazonaws.com
+      SourceArn: !GetAtt SunsetScannerSchedule.Arn
+
+  # ---- One-time first-run kickoff (best-effort, per enabled agent) ---------
+  FirstRunKickoffRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub "${ResourcePrefix}-first-run-kickoff"
+      PermissionsBoundary: !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref "AWS::NoValue"]
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: { Service: lambda.amazonaws.com }
+            Action: "sts:AssumeRole"
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole
+      Policies:
+        # The handler invokes whatever TargetFunctionArn its custom-resource payload names, so
+        # this grant is the only bound on what it can reach. Explicit per agent for the reason
+        # ManagerRole is (#397): a wildcard here also matched the bucket-emptying function.
+        - PolicyName: invoke-agents
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: "lambda:InvokeFunction"
+                Resource:
+                  - !Sub "arn:aws:lambda:*:${AWS::AccountId}:function:${ResourcePrefix}-cost-watchdog"
+                  - !Sub "arn:aws:lambda:*:${AWS::AccountId}:function:${ResourcePrefix}-iam-auditor"
+                  - !Sub "arn:aws:lambda:*:${AWS::AccountId}:function:${ResourcePrefix}-security-scanner"
+                  - !Sub "arn:aws:lambda:*:${AWS::AccountId}:function:${ResourcePrefix}-drift-watcher"
+                  - !Sub "arn:aws:lambda:*:${AWS::AccountId}:function:${ResourcePrefix}-reliability-scanner"
+                  - !Sub "arn:aws:lambda:*:${AWS::AccountId}:function:${ResourcePrefix}-performance-scanner"
+                  - !Sub "arn:aws:lambda:*:${AWS::AccountId}:function:${ResourcePrefix}-commitment-scanner"
+                  - !Sub "arn:aws:lambda:*:${AWS::AccountId}:function:${ResourcePrefix}-sunset-scanner"
+                  - !Sub "arn:aws:lambda:*:${AWS::AccountId}:function:${ResourcePrefix}-threat-scanner"
+
+  # Named off the default for the reason EmptyBucketLogGroup is.
+  FirstRunKickoffLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub "/aws/lambda/${ResourcePrefix}-first-run-kickoff/stack"
+      RetentionInDays: 30
+
+  FirstRunKickoffFunction:
+    Type: AWS::Lambda::Function
+    Properties:
+      FunctionName: !Sub "${ResourcePrefix}-first-run-kickoff"
+      Role: !GetAtt FirstRunKickoffRole.Arn
+      CodeSigningConfigArn: !GetAtt CodeSigningConfig.CodeSigningConfigArn
+      Runtime: python3.12
+      Handler: index.handler
+      Timeout: 30
+      LoggingConfig:
+        LogGroup: !Ref FirstRunKickoffLogGroup
+      Code:
+        S3Bucket: !If [UseDefaultArtifactBucket, !Sub "opsybots-artifacts-${AWS::Region}", !Ref ArtifactBucket]
+        S3Key: !Sub "functions/${ArtifactVersion}/first-run.zip"
+
+  CostWatchdogFirstRun:
+    Type: AWS::CloudFormation::CustomResource
+    Condition: CreateCostWatchdog
+    Properties:
+      ServiceToken: !GetAtt FirstRunKickoffFunction.Arn
+      TargetFunctionArn: !GetAtt CostWatchdogFunction.Arn
+
+  IamAuditorFirstRun:
+    Type: AWS::CloudFormation::CustomResource
+    Condition: CreateIamAuditor
+    Properties:
+      ServiceToken: !GetAtt FirstRunKickoffFunction.Arn
+      TargetFunctionArn: !GetAtt IamAuditorFunction.Arn
+
+  SecurityScannerFirstRun:
+    Type: AWS::CloudFormation::CustomResource
+    Condition: CreateSecurityScanner
+    Properties:
+      ServiceToken: !GetAtt FirstRunKickoffFunction.Arn
+      TargetFunctionArn: !GetAtt SecurityScannerFunction.Arn
+
+  DriftWatcherFirstRun:
+    Type: AWS::CloudFormation::CustomResource
+    Condition: CreateDriftWatcher
+    Properties:
+      ServiceToken: !GetAtt FirstRunKickoffFunction.Arn
+      TargetFunctionArn: !GetAtt DriftWatcherFunction.Arn
+
+  ReliabilityScannerFirstRun:
+    Type: AWS::CloudFormation::CustomResource
+    Condition: CreateReliabilityScanner
+    Properties:
+      ServiceToken: !GetAtt FirstRunKickoffFunction.Arn
+      TargetFunctionArn: !GetAtt ReliabilityScannerFunction.Arn
+
+  ThreatScannerFirstRun:
+    Type: AWS::CloudFormation::CustomResource
+    Condition: CreateThreatScanner
+    Properties:
+      ServiceToken: !GetAtt FirstRunKickoffFunction.Arn
+      TargetFunctionArn: !GetAtt ThreatScannerFunction.Arn
+
+  PerformanceScannerFirstRun:
+    Type: AWS::CloudFormation::CustomResource
+    Condition: CreatePerformanceScanner
+    Properties:
+      ServiceToken: !GetAtt FirstRunKickoffFunction.Arn
+      TargetFunctionArn: !GetAtt PerformanceScannerFunction.Arn
+
+  CommitmentScannerFirstRun:
+    Type: AWS::CloudFormation::CustomResource
+    Condition: CreateCommitmentScanner
+    Properties:
+      ServiceToken: !GetAtt FirstRunKickoffFunction.Arn
+      TargetFunctionArn: !GetAtt CommitmentScannerFunction.Arn
+
+  SunsetScannerFirstRun:
+    Type: AWS::CloudFormation::CustomResource
+    Condition: CreateSunsetScanner
+    Properties:
+      ServiceToken: !GetAtt FirstRunKickoffFunction.Arn
+      TargetFunctionArn: !GetAtt SunsetScannerFunction.Arn
+
+Outputs:
+  FindingsBucketName:
+    Description: In-account findings bucket the dashboard reads.
+    Value: !Ref FindingsBucket
+  ConnectAccountRoleArn:
+    Description: >-
+      The dashboard-reader role your Opsybots dashboard assumes to read findings and agent status,
+      save suppressions and reports, and call Bedrock for the weekly brief.
+    Value: !GetAtt ConnectAccountRole.Arn
+  FindingsKmsKeyArn:
+    Value: !GetAtt FindingsKey.Arn

@@ -1,0 +1,36 @@
+name: Bug report
+description: Something an agent did wrong, or a deploy that failed.
+labels: ["bug"]
+body:
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: The release tag you are running, from agents.manifest.json or the repo tags.
+      placeholder: v0.21.0
+    validations:
+      required: true
+  - type: input
+    id: agent
+    attributes:
+      label: Agent
+      description: Which agent, if it is specific to one.
+      placeholder: cost-watchdog
+  - type: input
+    id: region
+    attributes:
+      label: Region
+      placeholder: us-east-1
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: Include the finding or error text. Redact account ids and ARNs first.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected instead
+    validations:
+      required: true

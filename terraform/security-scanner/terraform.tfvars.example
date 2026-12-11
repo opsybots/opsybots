@@ -1,0 +1,20 @@
+# Copy to terraform.tfvars (gitignored). ARNs come from the shared stack:
+#   terraform -chdir=../shared output
+# (security-scanner creates its own ECR repo, so no ecr_repository_url is needed.)
+resource_prefix          = "opsybots"
+findings_kms_key_arn     = "arn:aws:kms:us-east-1:<account-id>:key/<key-id>"
+slack_webhook_secret_arn = "arn:aws:secretsmanager:us-east-1:<account-id>:secret:opsybots/slack/security-scanner-XXXXXX"
+
+# image_tag = "0.1.1"
+
+# Org context woven into the agent LLM prompts (shapes compliance-severity
+# reasoning). Generic default; a regulated deployment sets its own:
+# org_context = "Acme Health — a HIPAA-regulated telehealth platform"
+
+# Optional: IAM principals allowed to assume the agent role for local dev runs
+# (mirrors the Lambda's scoped policy). Empty/unset = Lambda-only.
+# dev_principal_arns = ["arn:aws:iam::<account-id>:user/<your-iam-username>"]
+
+# Optional. An IAM permissions boundary ARN applied to this agent's execution role.
+# Leave unset unless your organization requires one.
+# permissions_boundary_arn = "arn:aws:iam::123456789012:policy/YourBoundary"

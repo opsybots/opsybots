@@ -1,0 +1,41 @@
+lockfileVersion: '9.0'
+
+settings:
+  autoInstallPeers: true
+
+importers:
+
+  .:
+    dependencies:
+      pg:
+        specifier: 8.23.0
+        version: 8.23.0
+
+packages:
+
+  pg-cursor@2.0.0:
+    resolution: {integrity: sha512-MTuyXAtT5hsOTqpDHhCWn1yncnp9pxEZauoC/jUDZ15ayuxn3bdMlJPhprCtEqoMtQ1TSZ2UfVNcyvUC3VpdOg==}
+
+  pg-types@2.2.0:
+    resolution: {integrity: sha512-/EG+JTIfEadxe5ekpo30QoT4ovhMV8SeHLdi2/OuqZBsWgOo/fGEIEhIAe9H8zsAb5O1m+GUpbyWIwYNSf65qA==}
+
+  pg-types@3.0.0:
+    resolution: {integrity: sha512-H4bwSROffo15E3mBCSEAcoWGvFVI/JcIUrx6ZWYAS3tM0au7M2gVuuYFTfXgrER5mS0pvShV1QxvG4pvn46PJQ==}
+
+  pg@8.23.0:
+    resolution: {integrity: sha512-XyyeDvfFGbmAzVI9THZm1IObWXj9e2tdq4EX58dGSNTD5k+5RIT5y8b6xr9g21uj+v/mtXnnNy20HEopDhfeQg==}
+
+snapshots:
+
+  pg-cursor@2.0.0(pg@8.23.0):
+    dependencies:
+      pg: 8.23.0
+      pg-types: 3.0.0
+
+  pg-types@2.2.0: {}
+
+  pg-types@3.0.0: {}
+
+  pg@8.23.0:
+    dependencies:
+      pg-types: 2.2.0

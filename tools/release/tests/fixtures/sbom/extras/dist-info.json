@@ -1,0 +1,12 @@
+{
+  "schema": 1,
+  "distributions": [
+    {"name": "cffi", "version": "2.1.1", "licenseExpression": "MIT", "license": null, "licenseClassifiers": [], "requires": [], "wheelTags": ["py3-none-any"]},
+    {"name": "cryptography", "version": "50.0.0", "licenseExpression": null, "license": "Apache-2.0", "licenseClassifiers": ["License :: OSI Approved :: BSD License"], "requires": ["cffi"], "wheelTags": ["py3-none-any"]},
+    {"name": "httpx", "version": "0.29.0", "licenseExpression": null, "license": "Dual License", "licenseClassifiers": ["License :: OSI Approved :: Apache Software License", "License :: OSI Approved :: BSD License"], "requires": [], "wheelTags": ["py3-none-any"]},
+    {"name": "mcp", "version": "1.29.0", "licenseExpression": null, "license": "Custom Terms", "licenseClassifiers": [], "requires": ["pyjwt[crypto]"], "wheelTags": ["py3-none-any"]},
+    {"name": "pyjwt", "version": "2.13.0", "licenseExpression": "MIT", "license": null, "licenseClassifiers": [], "requires": [], "wheelTags": ["py3-none-any"]},
+    {"name": "sdist-only", "version": "0.5.0", "licenseExpression": null, "license": null, "licenseClassifiers": [], "requires": [], "wheelTags": []},
+    {"name": "socksio", "version": "1.0.0", "licenseExpression": "MIT", "license": null, "licenseClassifiers": [], "requires": [], "wheelTags": ["py3-none-any"]}
+  ]
+}

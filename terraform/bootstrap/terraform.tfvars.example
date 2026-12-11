@@ -1,0 +1,4 @@
+# Copy to terraform.tfvars (gitignored). Prefix for the remote-state bucket +
+# lock table. Use the SAME prefix in every stack's tfvars and in
+# terraform/backend.hcl (bucket/dynamodb_table = <prefix>-terraform-state/-locks).
+resource_prefix = "opsybots"

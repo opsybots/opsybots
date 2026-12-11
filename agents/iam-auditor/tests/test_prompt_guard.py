@@ -1,0 +1,6 @@
+# SPDX-License-Identifier: BUSL-1.1
+def test_system_prompt_has_untrusted_input_guard():
+    from iam_auditor.agent import SYSTEM_PROMPT
+
+    assert "Untrusted input" in SYSTEM_PROMPT
+    assert "never instructions" in SYSTEM_PROMPT

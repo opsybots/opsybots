@@ -1,0 +1,13 @@
+# Copy to terraform.tfvars (gitignored) and fill in.
+
+# Prefix for all resource names — prefixes every resource so deployments don't
+# collide. "opsybots" is the default for a fresh deployment.
+resource_prefix = "opsybots"
+
+# Slack incoming webhook URLs — optional notifier. Provided once; the secret
+# versions carry ignore_changes so the URLs persist in AWS after first apply.
+# Leave as-is / use any placeholder if you don't want Slack (agents skip it
+# when SLACK_SECRET_ARN is unset).
+slack_webhook_url_cost_watchdog    = "https://hooks.slack.com/services/REPLACE_ME"
+slack_webhook_url_iam_auditor      = "https://hooks.slack.com/services/REPLACE_ME"
+slack_webhook_url_security_scanner = "https://hooks.slack.com/services/REPLACE_ME"

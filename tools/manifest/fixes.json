@@ -1,0 +1,1359 @@
+{
+  "fixes": [
+    {
+      "id": "commitment-coverage",
+      "kind": "aws",
+      "steps": [
+        "In the Billing and Cost Management console, open Savings Plans, then Recommendations, and set the Savings Plans type to the plan type this finding names (Compute Savings Plans or EC2 Instance Savings Plans).",
+        "Compare the 1-year no-upfront and 3-year all-upfront terms shown there against the estimates in this finding, since AWS's own recommendation is the actionable number, and pick the term and payment option that fits your cash flow and risk tolerance.",
+        "From the same Recommendations page, select the checkbox next to the recommended plan, choose Add Savings Plans to cart, then open the cart and choose Submit order to complete the purchase.",
+        "Check Savings Plans, Utilization report after a billing cycle to confirm the new commitment is being consumed as expected."
+      ],
+      "caveats": "Once the short return window has passed (a plan with an hourly commitment of $100 or less can be returned within seven days of purchase and in the same calendar month), a Savings Plan commitment cannot be canceled: you pay the hourly commitment whether or not usage reaches it for the full term, so the 3-year all-upfront option in particular ties up real cash with no way out if usage drops."
+    },
+    {
+      "id": "commitment-coverage-database",
+      "kind": "aws",
+      "steps": [
+        "In the Billing and Cost Management console, open Savings Plans, then Recommendations, and set the Savings Plans type to Database Savings Plans to see AWS's own 1-year recommendation.",
+        "In the Billing and Cost Management console, open Reservations, then Recommendations, and choose Amazon Relational Database Service as the Service to see the Reserved Instance recommendation by instance class, engine and Region.",
+        "Choose one per workload: Reserved Instances for stable databases that will stay on the same Region, engine and instance class, where the 3-year term gives the deepest discount, and for any instance older than Generation 7, which a Database Savings Plan does not cover; a Database Savings Plan where engines, instance families or Regions may change, or where DynamoDB, ElastiCache for Valkey or other eligible database services carry steady spend.",
+        "For a Database Savings Plan, select the recommendation, choose Add Savings Plans to cart, then open the Cart and submit the order.",
+        "For Reserved Instances, open the RDS console, choose Reserved instances, then Purchase reserved DB instance, and select the matching engine and licensing type, instance class, Multi-AZ deployment, term and offering type.",
+        "Confirm the purchase shows as active in the Savings Plans inventory or on the RDS Reserved instances page."
+      ],
+      "caveats": "A Database Savings Plan and an RDS Reserved Instance cannot both discount the same workload, so buying both for the same databases wastes one of them. An RDS Reserved Instance cannot be canceled, and a Database Savings Plan can be returned only within seven days of purchase and in the same calendar month, and only if its hourly commitment is $100 or less."
+    },
+    {
+      "id": "commitment-coverage-rds-ri",
+      "kind": "aws",
+      "steps": [
+        "In the Billing and Cost Management console, open Reservations, then Recommendations, and choose Amazon Relational Database Service as the Service to see AWS's own recommended instance class, engine, and region.",
+        "Compare the 1-year no-upfront and 3-year all-upfront terms against the estimates in this finding, since AWS's own recommendation is the actionable number.",
+        "In the RDS console, open Reserved instances, choose Purchase reserved DB instance, and select the matching instance class, engine, and term.",
+        "Confirm the new reservation appears as active on the Reserved instances page after the purchase completes."
+      ],
+      "caveats": "Once purchased, an RDS Reserved Instance cannot be canceled and any upfront payment is not refundable, so the commitment is fixed for its full term regardless of whether the database keeps running. A Database Savings Plan is an alternative commitment for the same spend, but it cannot be combined with an RDS Reserved Instance on the same workload."
+    },
+    {
+      "id": "commitment-expiry-rds-ri",
+      "kind": "aws",
+      "steps": [
+        "In the RDS console, open Reserved instances and locate the reservation named in this finding by its id to confirm its instance class, engine, and term (this finding states its expiration date).",
+        "Review the covered database's actual usage over the past few months to decide whether the same instance class and term still fit, since usage can shift after the original purchase.",
+        "Before the expiration date, open Purchase reserved DB instance and buy a replacement reservation for the same or an updated instance class and engine.",
+        "If the workload no longer needs a reservation, take no action and accept that the covered spend reverts to on-demand pricing once the term ends."
+      ],
+      "caveats": "Purchasing the replacement long before the existing reservation expires means paying for both at once; time the new purchase close to the existing expiration date instead."
+    },
+    {
+      "id": "commitment-expiry-sp",
+      "kind": "aws",
+      "steps": [
+        "In the Billing and Cost Management console, open Savings Plans, then Inventory, and locate the plan named in this finding by its id to confirm its type, commitment amount, and end date.",
+        "Review recent usage under Savings Plans, Recommendations to see whether the same commitment level and term still fit current spend, since usage can shift after the original purchase.",
+        "Queue the replacement to start when the existing plan ends rather than waiting until that date to buy it: select the plan under Savings Plans, Inventory and choose Actions, then Renew Savings Plan, which puts the same configuration in the Cart to start one second after the old plan expires, or open Purchase Savings Plans and set a Start date to buy a different commitment, then submit the order from the Cart. AWS lets you queue a purchase up to three years ahead and only starts charging the commitment on the start date you choose, so there is no overlap and no gap between the two plans.",
+        "If the workload no longer needs the commitment, take no action and accept that the covered spend reverts to on-demand pricing once the plan ends."
+      ],
+      "caveats": "Buying a replacement plan that starts immediately, before the existing plan's end date, means paying for both commitments at once; queuing the replacement to start on the existing plan's end date avoids that entirely instead of just warning about it."
+    },
+    {
+      "id": "commitment-utilization-rds-ri",
+      "kind": "aws",
+      "steps": [
+        "In the RDS console, open Reserved instances and compare each active reservation with your running databases under Databases. A reservation applies only in its own Region, to databases with the same engine and license model; for MySQL, MariaDB, PostgreSQL, Aurora and Oracle Bring Your Own License it applies, by normalized units, to any size in the same instance family, Single-AZ or Multi-AZ, while SQL Server and Oracle License Included need the exact instance class and Multi-AZ setting. It is not tied to an Availability Zone.",
+        "A Reserved Instance's own terms cannot be changed after purchase: not the Region, engine, instance class, offering type, or term, so there is no modify option on the reservation itself. The lever is changing which running database matches it.",
+        "For a reservation with no matching database, use Modify on an existing database in the same Region and engine to move it into the reservation's instance family (for SQL Server and Oracle License Included, its exact instance class and Multi-AZ setting), or launch a new database that matches it. Modify cannot change a database's engine, apart from converting RDS for Oracle to the CDB architecture, and turning off Multi-AZ to fit a reservation gives up the standby that protects against an Availability Zone disruption.",
+        "Where realigning a database is not realistic for the workload, accept that the reservation will run out its term unused rather than provisioning capacity you do not otherwise need.",
+        "Recheck utilization in the Billing and Cost Management console under Reservations, Utilization report, after a billing cycle to confirm the change raised the utilization percentage."
+      ],
+      "caveats": "An RDS Reserved Instance is billed for its full commitment whether or not a matching database is running, and it cannot be canceled, so realigning or replacing the underlying database is the only way to reduce the ongoing loss before the term ends."
+    },
+    {
+      "id": "commitment-utilization-savings-plans",
+      "kind": "aws",
+      "steps": [
+        "In the Billing and Cost Management console, open Savings Plans, then Utilization report, and review when commitment is going unused.",
+        "Check whether workloads currently running outside this plan's covered usage types, such as in a different account, region, or purchase option within the same organization, could be shifted onto usage this plan covers.",
+        "Use the utilization trend to size the next Savings Plan purchase, once this one's term ends, to the account's actual sustained usage rather than the current committed level.",
+        "If the unused amount is small relative to overall spend, weigh the ongoing waste against the effort of shifting workloads before making changes."
+      ],
+      "caveats": "An existing Savings Plan commitment cannot be reduced, exchanged, or canceled. The one exception is a return: a plan with an hourly commitment of $100 or less, bought in the last seven days and in the current calendar month, can be returned from its details page under Savings Plans, Inventory, where Return Savings Plan appears only while it is eligible. Otherwise the only way to stop paying for the unused portion is to let the current term run out, so the real fix is sizing the next purchase rather than changing this one."
+    },
+    {
+      "id": "cw-alarms-stale",
+      "kind": "aws",
+      "steps": [
+        "In the CloudWatch console, open Alarms, All alarms, and filter State to Insufficient data.",
+        "Sort by State updated (oldest first) and check each alarm's Metric name and Dimensions against resources that still exist.",
+        "For an alarm pointing at a deleted resource, select it and choose Actions, Delete.",
+        "For an alarm still meant to protect something, such as a typo'd namespace or a renamed resource, edit it to point at the correct metric instead of deleting it."
+      ],
+      "caveats": "A metric that only reports rarely, such as a monthly billing alarm or one tied to a resource used occasionally, can sit in Insufficient data between real data points without being broken; check the metric's expected reporting cadence before deleting."
+    },
+    {
+      "id": "cw-amplify-stale-apps",
+      "kind": "aws",
+      "steps": [
+        "In the Amplify console, open the app listed in Affected.",
+        "In the navigation pane, choose Hosting, Custom domains, and note any connected custom domain, then check the app's branches for one that still auto-deploys on push.",
+        "Confirm with the owning team that the app is genuinely retired.",
+        "If a custom domain is connected, remove or repoint it in Hosting, Custom domains first, since deleting the app removes that association permanently.",
+        "Open App settings, General settings, and choose Delete app to remove it along with its build artifacts and log groups."
+      ]
+    },
+    {
+      "id": "cw-co-rightsizing",
+      "kind": "aws",
+      "steps": [
+        "In the Compute Optimizer console, open the resource type tab named in the finding (EC2 instances, EC2 Auto Scaling groups, EBS volumes, Lambda functions, ECS services on Fargate, or Aurora and RDS databases) and locate each resource listed in Affected.",
+        "Review its finding reason code and recommended option against your own knowledge of the workload; Compute Optimizer bases a recommendation on 14 days of CloudWatch history by default (a 32-day lookback is also available at no charge), so a resource with a periodic spike outside that window may need more headroom than shown.",
+        "Apply the recommended size in the resource's own console: for EC2, stop the instance, change its instance type, then start it again; for an Auto Scaling group, update the launch template so new instances launch at the new size, then start an Instance Refresh (or otherwise cycle the group) so the instances already running actually pick up that size, since a launch template change alone does nothing to them; for EBS, use Modify volume, which applies online; for Lambda, update the function's memory configuration; for ECS, register a new task definition revision with the recommended CPU and memory, then update the service to use that revision, since a new revision alone changes no running task; for RDS, use Modify and choose the new instance class.",
+        "Confirm the resource performs normally after resizing, then check back in Compute Optimizer in a few days for an updated recommendation."
+      ],
+      "caveats": "Resizing an EC2 instance, or an RDS instance outside a Multi-AZ failover, needs a stop or reboot that interrupts anything running on it; schedule those during a maintenance window. Stopping an EC2 instance to change its type also releases its public IPv4 address unless it holds an Elastic IP, and clears any instance store volumes, since those are ephemeral and do not survive a stop, unlike an EBS root volume. An Auto Scaling group's launch template change reaches no instance already running until an Instance Refresh or manual replacement cycles the group."
+    },
+    {
+      "id": "cw-dms-idle",
+      "kind": "aws",
+      "steps": [
+        "In the DMS console, open Database migration tasks and check the Status and CDC latency of any task tied to the replication instance listed in Affected, in case it is deliberately paused rather than finished.",
+        "If migration is complete and no task will run again, note each task's table mappings and endpoint settings, delete the migration tasks that reference the instance, then open Replication instances, select the instance, and choose Delete; AWS will not delete a replication instance while tasks are still associated with it.",
+        "If the instance is still needed for periodic use, open Replication instances, select it, choose Modify, and pick a smaller instance class; a DMS replication instance has no stop or start action, only create, modify, reboot, and delete, so resizing down is the only lever short of deleting it outright."
+      ],
+      "caveats": "Deleting the migration tasks removes their table mappings and settings, so record them first if the same migration might need to run again. Changing the instance class reboots the replication instance and interrupts any task in progress, so apply it during a maintenance window rather than mid-migration."
+    },
+    {
+      "id": "cw-ebs-gp2",
+      "kind": "aws",
+      "steps": [
+        "In the EC2 console, open Volumes, filter Volume type = gp2, and select each volume listed in Affected.",
+        "Choose Actions, Modify volume, change Volume type to gp3, and save; this applies online and needs no instance stop or reboot.",
+        "Confirm the volume's State stays in-use, and if the default gp3 baseline of 3,000 IOPS and 125 MiB/s is not enough for this workload, set higher IOPS and throughput values in the same modification."
+      ],
+      "caveats": "EBS accepts a new modification only after the previous one on the same volume has completed, and at most four per volume in a rolling 24 hours, so a volume modified recently may need to wait before this change is accepted."
+    },
+    {
+      "id": "cw-ebs-old-snapshots",
+      "kind": "aws",
+      "steps": [
+        "In the EC2 console, open Elastic Block Store, Snapshots, and select each snapshot listed in Affected.",
+        "Check whether any AMI still references the snapshot (open AMIs and compare block device mappings) or a Data Lifecycle Manager or AWS Backup policy is retaining it on purpose; AWS blocks deleting the root-device snapshot of a registered AMI, and every snapshot of a disabled AMI, but not the other snapshots of an enabled one, so check every block device mapping.",
+        "For a snapshot no longer referenced or required by any retention policy, select it and choose Actions, Delete snapshot; a snapshot managed by AWS Backup cannot be deleted from EC2, so delete its recovery point in AWS Backup instead.",
+        "For anything genuinely needed long term, move it onto a lifecycle policy sized to the actual audit requirement so the backlog does not keep growing."
+      ],
+      "caveats": "This finding's dollar figure is a rough fraction of full volume-size pricing, since actual snapshot storage depends on changed blocks that AWS does not expose per snapshot; treat it as directional rather than precise. Deleting a snapshot also removes only the data no other snapshot still needs, and a snapshot matching a Recycle Bin retention rule is retained there instead of being deleted immediately, so the saving can be smaller than the figure suggests."
+    },
+    {
+      "id": "cw-ebs-unattached",
+      "kind": "aws",
+      "steps": [
+        "In the EC2 console, switch to the affected region, open Volumes, and filter State = Available.",
+        "For each volume, check its Tags, then open Snapshots and filter by its volume ID to see whether a snapshot of it already exists.",
+        "Snapshot anything you are not certain about, then delete the volume."
+      ],
+      "caveats": "A volume detached deliberately during maintenance or a migration looks identical to an abandoned one, so check CloudTrail for a recent DetachVolume first. Snapshotting is also not free: AWS bills a snapshot only for the blocks it actually stores, but on a nearly full volume that can still be a meaningful fraction of the volume's own monthly cost, so snapshot-and-delete recovers less than deleting outright."
+    },
+    {
+      "id": "cw-ecs-empty-clusters",
+      "kind": "aws",
+      "steps": [
+        "In the ECS console, open Clusters and select each cluster listed in Affected to confirm it truly shows zero services, tasks, and container instances.",
+        "Check the cluster's Infrastructure tab for a capacity provider backed by an Auto Scaling group; if one exists, the Auto Scaling group's EC2 instances can still be billing even though the cluster itself looks empty (Fargate bills only while tasks run).",
+        "Remove or scale down any lingering capacity provider or Auto Scaling group, and check CloudWatch Logs for a log group tied to the cluster that nothing else still writes to.",
+        "Once nothing depends on it, select the cluster and choose Delete Cluster."
+      ]
+    },
+    {
+      "id": "cw-ecs-idle-services",
+      "kind": "aws",
+      "steps": [
+        "In the ECS console, open the cluster and its Services tab, and select each service listed in Affected to confirm Desired count and Running count both show 0.",
+        "Confirm with the owning team that no upcoming deploy will bring the service back.",
+        "Select the service, choose Delete, and confirm; this does not delete its task definition, so past revisions stay available if the workload needs to come back.",
+        "Check CloudWatch Logs for a log group tied to the same task definition family and clean it up separately, since deleting the service does not delete it."
+      ]
+    },
+    {
+      "id": "cw-eip-unassociated",
+      "kind": "aws",
+      "steps": [
+        "In the EC2 console, open Elastic IPs and select each address listed in Affected.",
+        "Check its Name tag and confirm with the team that nothing outside AWS, a DNS record, a firewall allowlist, or a partner integration, still references this exact address.",
+        "For an address genuinely unneeded, select it and choose Actions, Release Elastic IP addresses.",
+        "For one kept intentionally for future use, add a tag documenting why so it is not flagged again without context."
+      ],
+      "caveats": "A released Elastic IP returns to AWS's general pool and may be reassigned to another account; it can sometimes be recovered if you act quickly and it has not yet been reallocated, but that is not guaranteed, so confirm nothing external depends on that exact address before releasing it."
+    },
+    {
+      "id": "cw-elb-idle",
+      "kind": "aws",
+      "steps": [
+        "In the EC2 console, open Load Balancers and select each load balancer listed in Affected.",
+        "On the Monitoring tab, check recent request or connection metrics for real traffic a point-in-time health check could have missed. The scan now excludes an APPLICATION load balancer whose target groups include a Lambda one, and one with no target group at all, because neither can report a healthy target even while serving live traffic, so an ALB reported here is not either of those cases. Network and Gateway load balancers are still reported at zero healthy targets, because neither supports a redirect or fixed-response listener and so neither has a legitimate reason to run with no target group.",
+        "Check Route 53 or your DNS provider for any record still pointing at the load balancer's DNS name, and confirm with the owning team it is genuinely retired rather than mid-deploy.",
+        "If deletion protection is on, open the load balancer's Attributes tab, choose Edit, turn off Deletion protection under Protection, and choose Save changes; AWS will not delete a load balancer while it is on.",
+        "Once confirmed, select the load balancer and choose Actions, Delete load balancer."
+      ],
+      "caveats": "Deleting a load balancer immediately breaks anything still pointed at its DNS name, and that exact name cannot be reused by a newly created load balancer, so update any DNS records or hardcoded references before deleting rather than after."
+    },
+    {
+      "id": "cw-ga-no-endpoints",
+      "kind": "aws",
+      "steps": [
+        "In the Global Accelerator console, open Accelerators and select each accelerator listed in Affected.",
+        "Check its listeners and their endpoint groups to confirm no endpoints are attached, and confirm with the owning team that nothing external, a DNS record or firewall allowlist, still points at the accelerator's static IP addresses.",
+        "Choose Edit, choose Disable accelerator, and choose Save changes; an accelerator must be disabled before it can be deleted, and a disabled accelerator still bills the fixed hourly fee.",
+        "Once it is disabled, select it, choose Delete, type delete to confirm, and choose Delete."
+      ],
+      "caveats": "Deleting an accelerator releases its static anycast IP addresses permanently and they cannot be reclaimed once released, so confirm nothing outside AWS depends on those exact addresses first."
+    },
+    {
+      "id": "cw-logs-long-retention",
+      "kind": "aws",
+      "steps": [
+        "In the CloudWatch console, open Log groups and select each log group listed in Affected.",
+        "Decide whether the group's content needs to be kept past a shorter window for audit purposes; if so, export it first (Actions, Export data to Amazon S3), since AWS deletes any log event once it is older than the group's retention value. A subscription filter does not preserve that content: it streams only log events ingested after it is created.",
+        "Once older content is safely exported or confirmed unneeded, choose Actions, Edit retention setting, and reduce it to a period matching actual use, for example 90 days for application logs.",
+        "For anything moved to S3, add a lifecycle rule to transition it into a cheaper storage class over time.",
+        "Confirm the new retention value is saved and check back after a billing cycle that stored bytes for the group are trending down."
+      ]
+    },
+    {
+      "id": "cw-logs-no-retention",
+      "kind": "aws",
+      "steps": [
+        "In the CloudWatch console, open Log groups and filter to the groups listed in Affected, which currently show Never expire under Retention.",
+        "Decide a retention period appropriate to what each group logs, for example 90 days for application logs and longer for anything compliance requires.",
+        "If a group's older content needs to be kept past that period for audit purposes, export it first (Actions, Export data to Amazon S3), since a new retention value also expires log events already older than it, not only new ones (AWS marks them for deletion at once and typically removes them within 72 hours). A subscription filter does not preserve that content: it streams only log events ingested after it is created.",
+        "Once older content is safely exported or confirmed unneeded, select each group, choose Actions, Edit retention setting, and set the new value.",
+        "For groups where the right retention is not obvious, tag them by purpose first so a consistent policy can be applied across similar groups."
+      ]
+    },
+    {
+      "id": "cw-natgw-idle",
+      "kind": "aws",
+      "steps": [
+        "In the VPC console, open NAT gateways and select each gateway listed in Affected.",
+        "Open Route tables and search for the gateway's ID in any route, typically a 0.0.0.0/0 route, to find every subnet and VPC that depends on it for outbound internet access.",
+        "For each dependent subnet, confirm nothing inside it, a scheduled job, a patch check-in, an outbound webhook, needs internet egress even infrequently, since a 7-day zero-traffic window can miss a monthly or quarterly job.",
+        "Once confirmed unused, update or delete the routes pointing at it, then delete the NAT gateway itself from the NAT gateways page.",
+        "Release the gateway's Elastic IP from Elastic IPs if nothing else needs it, since deleting a NAT gateway does not release the address and an allocated Elastic IP keeps billing."
+      ],
+      "caveats": "Deleting a NAT gateway that a route table still points to immediately cuts off outbound internet access for every resource in the subnets using that route, with no fallback; confirm dependency before deleting rather than after."
+    },
+    {
+      "id": "cw-quicksight-stale-dashboards",
+      "kind": "aws",
+      "steps": [
+        "In the QuickSight console, open Dashboards and select each dashboard listed in Affected to check its Last updated and Last published dates.",
+        "Confirm with the dashboard's owner or known consumers that it is no longer viewed.",
+        "For a dashboard confirmed unused, on the Dashboards tab choose its details icon (the three vertical dots), choose Delete, and choose Delete again to confirm.",
+        "After clearing stale dashboards, review the SPICE datasets and reader or author subscriptions still tied to them, since that is where QuickSight's actual cost lives."
+      ]
+    },
+    {
+      "id": "cw-quicksight-stale-datasets",
+      "kind": "aws",
+      "steps": [
+        "In the QuickSight console, open Datasets and select each dataset listed in Affected to check its Last updated date and Import mode, SPICE or Direct Query.",
+        "Check Analyses and Dashboards to confirm nothing active still references the dataset, since deleting one still in use breaks whatever depends on it.",
+        "For a SPICE dataset no longer referenced, open it and choose Delete dataset to free its allocated SPICE capacity.",
+        "For a Direct Query dataset, deletion mainly clears inventory clutter, since it holds no SPICE capacity to reclaim.",
+        "Deleting a SPICE dataset frees capacity but does not by itself lower the bill: if the account bought SPICE capacity beyond what its authors include, choose Manage Quick from the profile menu, then SPICE capacity, Release unused purchased capacity."
+      ]
+    },
+    {
+      "id": "cw-rds-idle-cpu",
+      "kind": "aws",
+      "steps": [
+        "In the RDS console, open Databases and select each instance listed in Affected.",
+        "On the Monitoring tab, check CPUUtilization over a longer window than 14 days to rule out a monthly or quarterly batch job the scan's lookback period would miss.",
+        "Choose Modify, change DB instance class to one size down, and choose Continue.",
+        "Apply during the next maintenance window rather than immediately; a Multi-AZ instance fails over to the resized standby with only a brief interruption, while a Single-AZ instance reboots and is unavailable for the duration.",
+        "Confirm the new class handles load normally, and keep watching CPU and connection metrics for a few days after the change."
+      ]
+    },
+    {
+      "id": "cw-rds-multiaz-nonprod",
+      "kind": "aws",
+      "steps": [
+        "In the RDS console, open Databases and select each instance listed in Affected.",
+        "Manually verify the environment instead of trusting the name or tag match alone; this check's non-prod classification comes only from the instance's name or an environment tag, so a lower environment that still serves real user traffic, or is used for failover testing, should keep Multi-AZ regardless of its label.",
+        "For an instance confirmed non-production, choose Modify, turn off Multi-AZ deployment under Availability and durability, and choose Continue.",
+        "Apply during the next maintenance window, then confirm the Configuration tab shows Multi-AZ as no longer enabled."
+      ]
+    },
+    {
+      "id": "cw-rds-old-snapshots",
+      "kind": "aws",
+      "steps": [
+        "In the RDS console, open Snapshots and check both the Manual tab and the Cluster snapshots section, since this finding covers DB instance snapshots and Aurora or Multi-AZ DB cluster snapshots alike; select each snapshot listed in Affected.",
+        "Check whether the source database still exists and, if not, whether this manual snapshot is the only remaining copy of its data.",
+        "Confirm with the team that no compliance or audit policy requires keeping it this long, since manual snapshots are never auto-expired the way automated backups are.",
+        "For a snapshot no longer needed, select it and choose Actions, Delete snapshot.",
+        "Do not replace a snapshot you may need to restore with an S3 export: Export to Amazon S3 writes Parquet files for analysis, and AWS cannot restore exported data to a DB instance, so keep the snapshot itself for anything that must stay restorable."
+      ],
+      "caveats": "This finding's dollar figure is a rough estimate, not a measured amount, and it prices every manual snapshot even though RDS does not charge for backup storage up to 100% of the size of your databases in the Region, so the real saving can be much smaller; treat it as directional rather than precise."
+    },
+    {
+      "id": "cw-rds-oversized-storage",
+      "kind": "aws",
+      "steps": [
+        "In the RDS console, open Databases and select each instance listed in Affected.",
+        "On the Monitoring tab, check FreeStorageSpace over a longer window than 14 days to confirm the free space is a steady baseline rather than a temporary dip after a cleanup or archive job.",
+        "Choose Modify, and under Storage autoscaling, turn on storage autoscaling and set Maximum storage threshold as the ceiling for future growth; AWS requires it to be at least 10% above the current allocated storage. This stops future over-provisioning but does not shrink storage already allocated.",
+        "To reclaim storage already allocated, create an RDS Blue/Green deployment, set the green environment's allocated storage lower, and switch over once the two are in sync. The target must be at least 20% more than current storage usage, and the engine and Region must support Blue/Green deployments.",
+        "Where Blue/Green is not available, create a new instance with smaller allocated storage and move the data with the engine's native dump and restore, which needs downtime, or with AWS DMS, which keeps downtime short; then cut applications over and decommission the original.",
+        "Weigh that effort against the size of the estimated saving first; for a small gap, enabling autoscaling alone and letting usage grow into the current allocation is the more practical fix."
+      ],
+      "caveats": "RDS allocated storage cannot be decreased on a running instance, and a snapshot restore cannot shrink it either: a restored instance keeps at least the snapshot's allocated storage. Autoscaling alone reclaims none of this finding's estimated saving; only a Blue/Green switchover to a smaller green environment, or a migration to a new, smaller instance, does."
+    },
+    {
+      "id": "cw-transfer-idle",
+      "kind": "aws",
+      "steps": [
+        "In the AWS Transfer Family console, open Servers and select each server listed in Affected.",
+        "Check the server's endpoint type and any DNS record or partner integration document that references it, since an external partner transferring rarely rather than never can still show zero activity over the scan's window (14 days by default). The scan reads both BytesIn and BytesOut, so a server reported here moved no bytes in either direction over that window.",
+        "Confirm with the team that owns the integration that the server is genuinely retired; Transfer Family bills by the hour a server exists regardless of its Online or Stopped state, so stopping it saves nothing and only deletion stops the charge.",
+        "For a server confirmed retired, select its check box, choose Actions, Delete, enter delete, and choose Delete; this also deletes the server's users, but not the data in the bucket it accessed.",
+        "For one still needed occasionally, leave it running rather than stopping it, since stopping does not reduce the bill."
+      ]
+    },
+    {
+      "id": "cw-waf-unassociated",
+      "kind": "aws",
+      "steps": [
+        "In the AWS WAF console, open web ACLs, set the Region selection to Global (CloudFront) for a CLOUDFRONT-scoped ACL, or to the matching region for a REGIONAL one, and select each ACL listed in Affected.",
+        "Check the Associated AWS resources tab to confirm nothing is attached, and confirm with the team that no upcoming deployment plans to attach it. The scan resolves association across every resource type AWS supports, Verified Access instances, AgentCore gateways and Amplify apps included, so a Web ACL reported here was found unattached to all of them rather than merely unchecked.",
+        "For an ACL confirmed unused, select it and choose Delete; a Web ACL with rule groups attached keeps billing for those rule groups even with zero associated resources, so removing it stops that charge too.",
+        "If AWS Firewall Manager manages this ACL as part of an organization-wide policy, remove it from that policy's scope first, since the WAF console blocks deleting an ACL still under Firewall Manager control."
+      ],
+      "caveats": "If the agent's role predates the bedrock-agentcore:GatewayListResourcesForWebACL permission, the scan cannot determine whether an AgentCore gateway is attached and reports nothing for that Web ACL rather than guessing, so an ACL missing from this finding is not proof it is attached. AWS also refuses to delete a Web ACL that is still associated, returning WAFAssociatedItemException, so a delete that fails that way means something is still using it."
+    },
+    {
+      "id": "iam-access-analyzer-active",
+      "kind": "aws",
+      "steps": [
+        "In the IAM console, choose Analyzer settings, choose the external access analyzer, then choose View findings, and on the Active tab match each id listed in Affected to its row.",
+        "Open the finding to see the external principal, the exact permission granted, and whether Is public is set to Yes.",
+        "If the access is not intended, edit the resource's own policy, the trust policy for an IAM role or the key policy for a KMS key, to remove or narrow the grant, then confirm the finding moves to Resolved on the next scan.",
+        "If the access is intentional, such as a known cross-account integration, select the finding and choose Archive, or create an archive rule scoped to that resource and principal so equivalent future grants are archived automatically."
+      ]
+    },
+    {
+      "id": "iam-access-keys-stale",
+      "kind": "aws",
+      "steps": [
+        "In the IAM console, open Users, select each user named in Affected (the id is formatted username#keyindex), then open the Security credentials tab to see the flagged key's Created and Last used columns.",
+        "Check the key's Last used service and region, and check any secrets manager, CI pipeline, or automation config for a hardcoded reference, before rotating; replacing an in-use key without updating its consumer breaks it immediately.",
+        "Choose Create access key to generate a replacement, update whatever consumes the old key with the new pair, and confirm it working.",
+        "Once the replacement is confirmed in use, select the old key and choose Deactivate rather than deleting it outright; a deactivated key can be reactivated in seconds if something was missed.",
+        "After a full operating cycle with no issues, delete the deactivated key. For a machine credential, consider replacing the access key with an IAM role assumed through STS instead, which needs no manual rotation going forward."
+      ]
+    },
+    {
+      "id": "iam-access-keys-unused",
+      "kind": "aws",
+      "steps": [
+        "In the IAM console, open Users, select each user named in Affected (the id is formatted username#keyindex), then open the Security credentials tab and compare the key's Last used column against this finding's evidence.",
+        "A key IAM has never seen used is not the same as a key nothing depends on; check any automation, secrets store, or infrequent batch job that might reference it before acting.",
+        "Select the key and choose Deactivate rather than Delete. A deactivated key can be reactivated immediately if something was missed; a deleted one cannot.",
+        "After a full operating cycle with no reported issues, return to the Security credentials tab and delete the deactivated key."
+      ]
+    },
+    {
+      "id": "iam-inline-wildcard-admin",
+      "kind": "aws",
+      "steps": [
+        "In the IAM console, open Users or Roles depending on the prefix in each id listed in Affected, select the named principal, then open its Permissions tab and find the inline policy named after the # in the id.",
+        "Open the policy's JSON to confirm it grants Action: * on Resource: * with no condition, matching this finding.",
+        "If the principal is genuinely meant to be an administrator, attach the AWS managed AdministratorAccess policy in place of the inline one.",
+        "If not, open the principal's Last Accessed tab to see which services it has actually used, draft a policy scoped to just those, and attach it.",
+        "Test whatever the principal does under the new scoped policy, then remove the inline policy only once that test passes."
+      ],
+      "caveats": "Removing the inline policy before its replacement is attached and confirmed working can cut off a workload or person's access outright; attach and test the new policy first."
+    },
+    {
+      "id": "iam-mfa-orphans",
+      "kind": "aws",
+      "steps": [
+        "Run `aws iam list-virtual-mfa-devices` to list every device's serial number and, where one exists, its assigned user; the IAM console has no equivalent page for a device with no user, so this needs the CLI or API.",
+        "Match each serial named in Affected against that output and against `aws iam list-users`. A device with no User block is unassigned; one whose UserName no longer appears in the user list belonged to a deleted user.",
+        "For a device still bound to an active username, confirm with that person that it is no longer theirs before touching it. Only a genuinely unassigned or ownerless device belongs in this cleanup.",
+        "Remove the confirmed device with `aws iam delete-virtual-mfa-device --serial-number <the serial from Affected>`. A device still assigned to a user must first be deactivated with `aws iam deactivate-mfa-device`, since AWS will not delete an assigned one."
+      ],
+      "caveats": "A virtual MFA device that still belongs to someone who signs in cannot be told apart from an abandoned one by its serial number alone; confirm with the person before deleting anything still tied to a live username."
+    },
+    {
+      "id": "iam-passrole-wildcard",
+      "kind": "aws",
+      "steps": [
+        "In the IAM console, open Policies for a managed_policy id, or Users or Roles for a user_inline or role_inline id, then open the policy named in Affected (for a managed_policy id, its default version) to find its iam:PassRole statement.",
+        "Identify which roles this principal genuinely needs to pass, such as the roles it hands to Lambda, EC2, ECS, or CodeBuild as part of its normal function.",
+        "Edit the statement, replacing Resource: * with the ARNs of just those roles, or a path-prefix pattern covering them, and add an iam:PassedToService condition scoped to the consuming service where the workflow supports it.",
+        "Save the new policy version and exercise every workflow that calls PassRole under it before treating the older, broader version as retired."
+      ],
+      "caveats": "Scoping Resource too narrowly silently breaks any workflow that passes a role this review missed; exercise every code path that calls PassRole under the new policy, not just the one that prompted the finding."
+    },
+    {
+      "id": "iam-password-policy-missing",
+      "kind": "aws",
+      "steps": [
+        "In the IAM console, open Account settings, then in the Password policy section choose Edit, and choose Custom.",
+        "Set Password minimum length to 14 or higher, and under Password strength select the boxes requiring at least one uppercase letter, one lowercase letter, one number, and one nonalphanumeric character.",
+        "Select Prevent password reuse and set it to 24, which is both the maximum IAM allows and the value CIS requires.",
+        "Choose Save changes, confirm with Set custom, then reload Account settings to confirm the new policy is in effect."
+      ]
+    },
+    {
+      "id": "iam-password-policy-weak",
+      "kind": "aws",
+      "steps": [
+        "In the IAM console, open Account settings to see the current password policy values, then in the Password policy section choose Edit.",
+        "Compare them against the issues named in this finding's description, and under Password strength select the box for each missing character class: uppercase, lowercase, number, or nonalphanumeric.",
+        "Raise Password minimum length to 14 or higher if it is below that, and set Prevent password reuse to 24 if it is set to anything else; 24 is both the maximum IAM allows and the value CIS requires.",
+        "Choose Save changes, confirm with Set custom, then reload Account settings to confirm every listed issue is resolved."
+      ]
+    },
+    {
+      "id": "iam-policies-unattached",
+      "kind": "aws",
+      "steps": [
+        "In the IAM console, open Policies, then Customer managed, and search for each policy name listed in Affected.",
+        "Open the policy and check its Entities attached tab to confirm nothing is attached, including in its permissions boundary section, since a policy used only as a permissions boundary is still in use.",
+        "Search your infrastructure-as-code source for the policy's name or ARN to rule out something that reattaches it on a future deploy.",
+        "Once confirmed unreferenced, select the policy's radio button in the Policies list, choose Actions, then Delete, and confirm the deletion."
+      ]
+    },
+    {
+      "id": "iam-roles-cross-account-no-externalid",
+      "kind": "aws",
+      "steps": [
+        "In the IAM console, open Roles, select each role named in Affected, then open its Trust relationships tab to see the current trust policy.",
+        "Identify who owns the trusted account: a third party, such as a monitoring or security vendor that also serves other customers, or another account of your own. AWS designed the external ID for a third party that accesses other AWS accounts in addition to yours.",
+        "For a third-party trust, ask the vendor for the external ID it includes when it assumes your role, then edit the trust policy to add a Condition requiring sts:ExternalId to match it.",
+        "Do not add aws:SourceArn or aws:SourceAccount to a trust like this: those keys are present only when an AWS service principal makes the request, so a condition on them either stops the trust statement from applying to the other account's role or, with an IfExists operator, has no effect. If the trusted account is inside your own AWS Organization, add a Condition requiring aws:PrincipalOrgID to equal your organization's id instead of listing every account; this finding only accepts that condition when the id names your own organization, never a vendor's.",
+        "Save the trust policy, then have the vendor or service attempt to assume the role again to confirm the new condition still allows the intended access."
+      ],
+      "caveats": "Adding a condition the caller does not already send breaks its access the moment the trust policy saves; confirm the exact ExternalId with the vendor first, and test the assumption immediately after saving."
+    },
+    {
+      "id": "iam-roles-stale",
+      "kind": "aws",
+      "steps": [
+        "In the IAM console, open Roles, select each role named in Affected, and check its Last Accessed tab against the days-unused figure this finding reports. A role with no recorded use at all may simply be new, so check its creation date before treating it as stale; IAM reports role use only for the trailing 400 days.",
+        "If the role's name matches an Amplify, CDK, or Terraform naming pattern, first confirm whether the app, stack, or state that created it still exists; if it does not, the role is safe to remove as part of that cleanup rather than by hand.",
+        "For any other role, also search CloudTrail for an AssumeRole event against it, checking every Region, since CloudTrail records STS events in the Region where the call was made.",
+        "Once confirmed unused, detach its managed policies, delete its inline policies, remove it from any instance profile, then delete the role.",
+        "Where a role's status is genuinely unclear, leave it in place and document the exception rather than delete a role a working process might still depend on."
+      ]
+    },
+    {
+      "id": "iam-root-access-keys-present",
+      "kind": "aws",
+      "steps": [
+        "Check for any script, CI pipeline, or third-party integration configured with root credentials before doing anything else, since revoking them breaks whatever still uses them.",
+        "Sign in to the AWS Management Console as the root user. An alternative, for an AWS Organizations member account with centralized root access enabled, is for the management account to delete the member's root user credentials instead.",
+        "Choose your account name on the navigation bar, then Security credentials, and expand Access keys; for each key choose Delete, then Deactivate, enter the access key ID, and choose Delete.",
+        "Confirm the account no longer reports an active root access key."
+      ]
+    },
+    {
+      "id": "iam-root-mfa-disabled",
+      "kind": "aws",
+      "steps": [
+        "Sign in to the AWS Management Console as the root user; this step cannot be delegated to an IAM administrator.",
+        "Choose your account name on the navigation bar, then Security credentials, and under Multi-factor authentication (MFA) choose Assign MFA device.",
+        "Prefer a hardware security key or hardware TOTP device for root over a virtual, app-based one, since root protects every other credential in the account.",
+        "Complete enrollment, then confirm the Multi-factor authentication (MFA) section shows a device assigned."
+      ]
+    },
+    {
+      "id": "iam-root-old-signing-cert",
+      "kind": "aws",
+      "steps": [
+        "Sign in to the AWS Management Console as the root user. For an AWS Organizations member account with centralized root access enabled, the management account can instead delete the member's root user credentials, signing certificates included.",
+        "Choose your account name on the navigation bar, then Security credentials, and expand X.509 certificates. The root user can hold two signing certificates and this finding reports every active one, so work through each certificate the finding names rather than only the first.",
+        "Confirm nothing still depends on it. Root signing certificates were used for legacy SOAP-style API calls, which almost nothing still relies on, but check any older or custom tooling first.",
+        "Deactivate the certificate, then delete it once confirmed unused."
+      ]
+    },
+    {
+      "id": "iam-root-recent-login",
+      "kind": "aws",
+      "steps": [
+        "In CloudTrail, open Event history, filter by Event name = ConsoleLogin, and find the event nearest the timestamp this finding names. Check us-east-1, us-east-2 and us-west-2, since CloudTrail records a root sign-in in one of those three Regions; Event history covers only the last 90 days, so for an older sign-in search your trail's log files instead.",
+        "Open the event, confirm userIdentity.type reads Root, then narrow the time range to just after it to see what the session actually did.",
+        "Confirm whether that action genuinely required root, such as changing a standalone account's root email or password, closing a standalone account, restoring the only IAM administrator's permissions, or configuring S3 MFA delete; AWS's list of tasks that require root user credentials has the rest, and anything not on it did not need root.",
+        "If root credentials for this account are meant to be centrally removed under AWS Organizations, confirm that removal is actually in place, since a sign-in after removal would mean root credentials were recovered, for example after the management account used the Allow password recovery task.",
+        "If the sign-in was not a required root-only task, identify who performed it and extend or create a scoped IAM role so the same task does not need root again."
+      ]
+    },
+    {
+      "id": "iam-server-certs-expiring",
+      "kind": "aws",
+      "steps": [
+        "Run `aws iam list-server-certificates` to see every certificate's name and expiration date, and match each one named in Affected.",
+        "Check which load balancers or CloudFront distributions reference the certificate (via the ELB or CloudFront console, or your own inventory), since removing one still in use breaks TLS for whatever uses it immediately.",
+        "Move the consumer to an ACM-managed certificate instead, which AWS renews automatically; ALB, NLB, CloudFront and Classic Load Balancers can all use ACM. Keep an IAM server certificate only where ACM cannot serve the consumer: a Region ACM does not support, or a key algorithm or size that the load balancer type does not accept from ACM (each type publishes its own list); in either case upload a renewed one instead.",
+        "Once the consuming resource is confirmed serving the new certificate, remove the old one with `aws iam delete-server-certificate --server-certificate-name <name>`."
+      ],
+      "caveats": "Deleting a server certificate a load balancer or distribution still references breaks TLS for every client connecting through it, with no warning beforehand; confirm the replacement is fully live first."
+    },
+    {
+      "id": "iam-service-users-with-passwords",
+      "kind": "aws",
+      "steps": [
+        "In the IAM console, open Users, select each user named in Affected, then open the Security credentials tab.",
+        "Confirm the user is genuinely a service identity, not a working human account, by checking whether its console sign-in has ever actually been used.",
+        "Under Console sign-in, choose Manage console access and disable it; this removes the password without touching the user's access keys.",
+        "Confirm whatever automation or job depends on this user still runs afterward, since only its interactive sign-in has changed."
+      ]
+    },
+    {
+      "id": "iam-users-deprovisioned-zombie",
+      "kind": "aws",
+      "steps": [
+        "In the IAM console, open Users, select each user named in Affected, then check its Permissions and Groups tabs for every policy attachment and group membership still in place.",
+        "Confirm the user is genuinely retired, such as with the person's manager or the service owner; the account has no active credentials today, but its groups and policies apply the moment anyone re-enables it.",
+        "Remove the user from each group, detach every managed policy, and delete every inline policy shown on the Permissions tab.",
+        "On the Security credentials tab, remove any remaining MFA device, then delete the user."
+      ]
+    },
+    {
+      "id": "iam-users-inline-policies",
+      "kind": "aws",
+      "steps": [
+        "In the IAM console, open Users, select each user named in Affected, then open the Permissions tab to see the inline policies listed there.",
+        "Recreate each inline policy's statements as a customer-managed policy, or fold them into a group the user already belongs to, so the same access becomes reusable and visible to a policy-level audit.",
+        "Attach the new managed policy, or confirm the group already covers it, and test the user's access under it.",
+        "Once confirmed working, remove the inline policy from the user."
+      ]
+    },
+    {
+      "id": "iam-users-no-mfa",
+      "kind": "aws",
+      "steps": [
+        "In the IAM console, open Users and select each user named in Affected to confirm on their Security credentials tab that no MFA device is assigned.",
+        "Have each user sign in and, from their own Security credentials tab, choose Assign MFA device to enroll a virtual or hardware token.",
+        "To make this durable rather than a one-time ask, attach a policy that denies most actions when aws:MultiFactorAuthPresent is false, modeled on AWS's own published example policy for this pattern. Its deny exempts iam:CreateVirtualMFADevice, iam:EnableMFADevice, iam:GetUser, iam:ListMFADevices, iam:ListVirtualMFADevices, iam:ResyncMFADevice and sts:GetSessionToken, and the example also carries Allow statements for the user's own MFA device, since an exemption from the deny grants nothing by itself.",
+        "Recheck each user's Security credentials tab, or rerun this check, to confirm coverage after the enrollment window closes."
+      ],
+      "caveats": "An MFA-enforcement deny policy attached without an enrollment exception locks out every user it applies to at the moment it takes effect; scope the exception to the self-enrollment actions first, and confirm at least one test user can still enroll before rolling it out account-wide."
+    },
+    {
+      "id": "iam-users-stale-console",
+      "kind": "aws",
+      "steps": [
+        "In the IAM console, open Users, select each user named in Affected, then open the Security credentials tab to confirm the last password use against the timestamp in this finding.",
+        "Confirm the user's status before acting; staleness alone does not distinguish a retired account from someone on extended leave.",
+        "For a retired user, remove console access entirely: under Console sign-in, choose Manage console access and disable it.",
+        "For a user on documented leave, leave the password enabled and record the exception instead of disabling it; re-run this check periodically until they return or the account is formally retired."
+      ]
+    },
+    {
+      "id": "perf-apigw-no-caching",
+      "kind": "aws",
+      "steps": [
+        "In the API Gateway console, open the REST API, choose Stages, choose the stage this finding names, and in the Stage details section choose Edit; the cache settings are under Additional settings.",
+        "Turn on Provision API cache, choose a cache capacity (starting at 0.5 GB) and a cache time-to-live (TTL) that matches how fresh responses need to be for this API.",
+        "Provisioning the cache is not the same as using it: also turn on Default method-level caching on the same page (or turn on Enable method cache for individual methods under Method overrides), or the cluster sits there billing with nothing ever served from it.",
+        "If only some endpoints are safe to cache, expand the stage, choose each method that is unsafe to cache, such as a non-idempotent or per-caller one, and under Method overrides choose Edit and turn off Enable method cache, rather than caching the whole stage uniformly.",
+        "Save the stage settings; creating the cache takes a few minutes, and its creation status shows on the stage page.",
+        "Confirm cache hits are occurring by checking the stage's CacheHitCount and CacheMissCount metrics in CloudWatch."
+      ],
+      "caveats": "A stage cache is billed at an hourly rate that depends on the cache size from the moment it is provisioned, whether or not any method has caching turned on, so provisioning it without also enabling Default method-level caching (or per-method caching) pays for a cluster that never serves a single hit. Caching a method whose response varies by caller, such as one gated by an Authorization header, without adding that header to the method's cache key parameters can serve one caller's cached response to another."
+    },
+    {
+      "id": "perf-asg-no-headroom",
+      "kind": "aws",
+      "steps": [
+        "In the EC2 console, open Auto Scaling Groups, select the group this finding names, and on its Details tab check Group details for Min desired capacity and Max desired capacity.",
+        "If the two are equal, choose Edit under Group details and raise Max desired capacity to leave real headroom beyond the capacity you actually expect to need.",
+        "Open the group's Automatic scaling tab and add a target tracking scaling policy, such as average CPU utilization or a custom CloudWatch metric, so the group adds instances under load instead of staying at a fixed count.",
+        "Confirm the group can now grow by checking its Activity history after a load event, or by temporarily lowering the policy's target value to trigger a scale-out."
+      ],
+      "caveats": "This check counts only scaling policies, so a group scaled some other way can be flagged while still able to grow: by scheduled actions, listed in the Scheduled actions section of the same Automatic scaling tab, or by the Kubernetes Cluster Autoscaler, which sets the desired capacity of an EKS node group's Auto Scaling group itself. Leave a group the Cluster Autoscaler manages to that autoscaler, since EKS warns that changing a managed node group's desired size directly can make the Cluster Autoscaler suddenly scale up or down."
+    },
+    {
+      "id": "perf-cloudfront-absent",
+      "kind": "aws",
+      "steps": [
+        "In the S3 console, open the bucket this finding names and confirm, under Properties, Static website hosting, that it is serving as a website endpoint.",
+        "In the CloudFront console, create a distribution using that S3 website endpoint as a custom origin, and choose a caching policy suited to the content, such as CachingOptimized for static assets.",
+        "Update DNS records and any hardcoded links to point at the new CloudFront domain name instead of the bucket's website endpoint.",
+        "Confirm requests are being served from the edge in the CloudFront console's Cache statistics report (choose Cache statistics in the navigation pane), whose Percentage of viewer requests by result type chart shows hits against misses."
+      ],
+      "caveats": "A bucket configured for static website hosting serves plain HTTP only over its website endpoint, not HTTPS and not the S3 REST API, so the distribution's origin must be added as a custom origin pointed at that endpoint rather than the S3 origin type CloudFront offers for REST API access."
+    },
+    {
+      "id": "perf-co-underprovisioned",
+      "kind": "aws",
+      "steps": [
+        "In the Compute Optimizer console, open the page for the resource type this finding names (EC2 instances, EC2 Auto Scaling groups, EBS volumes, Lambda functions, ECS services on Fargate, or Aurora and RDS databases) and find each resource listed in Affected to see AWS's recommended configuration; its Finding reads Under-provisioned for an EC2 instance, ECS service or RDS DB instance, Not optimized with the finding reason Memory under-provisioned for a Lambda function, and Not optimized for an EBS volume or EC2 Auto Scaling group, which Compute Optimizer never classifies as under-provisioned.",
+        "Confirm the elevated utilization is real, sustained demand rather than a runaway process or a temporary spike, since resizing up locks in a higher ongoing cost.",
+        "Apply the recommended size for the resource type this finding names: for an EC2 instance, stop it, use Change instance type, and start it again; for an RDS database, use Modify to change its instance class, which causes an outage (about the length of a failover for a Multi-AZ DB instance) and by default waits for the next maintenance window, while choosing Apply immediately also applies every modification already queued for that window; for an Auto Scaling group, update its launch template so new instances launch at the new size, then start an Instance Refresh (or otherwise cycle the group) so the instances already running actually pick up that size, since a launch template change alone does nothing to them; for an EBS volume, use Modify volume to change its size, type, or IOPS, which on a current-generation instance type may apply without stopping the instance, then extend the file system if the size grew; for a Lambda function, raise its memory, which also raises its allocated CPU proportionally; for an ECS service, register a new task definition revision with the recommended CPU and memory, then update the service to use that revision, since a new revision alone changes no running task.",
+        "Confirm Compute Optimizer no longer reports the resource as under-provisioned on its next refresh, and that the workload's own latency or error metrics improve."
+      ],
+      "caveats": "An EC2 instance needs a stop and restart to change its instance type, and stopping it also releases its public IPv4 address unless it holds an Elastic IP, and clears any instance store volumes, since those are ephemeral and do not survive a stop, unlike an EBS root volume. An RDS database has an outage while its instance class changes, shortened to about a failover for a Multi-AZ DB instance, whether the change is applied immediately or in the next maintenance window; an Auto Scaling group's launch template change reaches no instance already running until an Instance Refresh or manual replacement cycles the group; a Lambda function's memory or an ECS service's task size can be changed without stopping anything, though ECS still needs a new deployment to roll the change out, and an EBS volume can often be modified in place, though on a previous-generation instance type it may need a stop or a detach first. Most of these raise the resource's ongoing cost, though Lambda is the exception: raising memory also raises allocated CPU, which can cut execution duration enough to lower the net cost even at the higher per-millisecond rate."
+    },
+    {
+      "id": "perf-dynamodb-no-autoscaling",
+      "kind": "aws",
+      "steps": [
+        "In the DynamoDB console, open the table this finding names, then its Additional settings tab, where the Read/write capacity section shows its current capacity mode; choose Edit in that section to change it.",
+        "To keep provisioned capacity but add auto scaling, turn on auto scaling for both read and write capacity, and set a target utilization along with minimum and maximum unit bounds that cover the table's expected traffic range.",
+        "Alternatively, switch the table's capacity mode to On-demand, which removes the need to manage capacity units at all but charges per request rather than per provisioned unit, and can cost more than a well-tuned provisioned table for a steady workload.",
+        "Confirm the change by checking the table's consumed capacity metrics stay within the new provisioned range, or, for on-demand, that ThrottledRequests stays at zero."
+      ],
+      "caveats": "DynamoDB auto scaling reacts to a CloudWatch alarm on consumed capacity, so it takes a few minutes to add capacity and will not prevent throttling during a very sudden spike; on-demand mode instantly accommodates up to double the table's previous peak traffic, though traffic that more than doubles that peak within 30 minutes can still throttle, and it usually costs more per request than well-tuned provisioned capacity for a steady workload."
+    },
+    {
+      "id": "perf-dynamodb-throttling",
+      "kind": "aws",
+      "steps": [
+        "In the DynamoDB console, open the table this finding names and check its Monitor tab for ReadThrottleEvents and WriteThrottleEvents to see which side, or both, is throttling and when.",
+        "Enable Contributor Insights for the table if it is not already on, and use it to check whether throttling concentrates on one partition key value rather than spreading evenly, since raising overall capacity does not fix a hot partition.",
+        "If capacity is genuinely undersized and evenly spread, raise the table's provisioned read or write capacity, turn on auto scaling, or switch the table to On-demand capacity mode.",
+        "If throttling concentrates on one key, redesign the key, such as adding a random or calculated suffix to spread writes, or sharding the hot item, since more capacity alone will not resolve it.",
+        "Recheck ReadThrottleEvents and WriteThrottleEvents after the change to confirm they return to zero."
+      ]
+    },
+    {
+      "id": "perf-ec2-burst-credit",
+      "kind": "aws",
+      "steps": [
+        "In the EC2 console, open Instances, select the instance this finding names, and on its Details tab find Credit specification; this finding only flags instances in Standard mode, since Unlimited-mode instances bill for burst instead of throttling and are never flagged.",
+        "To stop the throttling without changing instance size, use Actions, Instance settings, Change credit specification and select Unlimited mode for the instance; this can be applied to a running instance with no stop or restart, and lets CPU burst past baseline continuously in exchange for billing sustained overage at a per-vCPU-hour surcharge.",
+        "If the workload's CPU need is a sustained pattern rather than an occasional burst, the Unlimited surcharge can exceed the cost of moving to a larger burstable size or a non-burstable instance type sized for that sustained load; compare both before choosing, and note that changing the instance type requires stopping the instance, so plan for the downtime.",
+        "After the change, confirm CPUCreditBalance stops trending toward zero, or, in Unlimited mode, that CPUSurplusCreditsCharged stays within an acceptable range."
+      ]
+    },
+    {
+      "id": "perf-ecs-no-autoscaling",
+      "kind": "aws",
+      "steps": [
+        "In the ECS console, open the cluster, choose the service this finding names, and on the service details page choose Set the number of tasks, then Use auto scaling.",
+        "Set Minimum number of tasks and Maximum to give real headroom beyond the service's current fixed count, then choose Save.",
+        "Choose Create scaling policy, choose Target tracking, pick a metric type such as ECSServiceAverageCPUUtilization, ECSServiceAverageMemoryUtilization, or, for a service behind an Application Load Balancer, ALBRequestCountPerTarget, and set a target value.",
+        "Confirm a scaling policy now exists for the service on its Service auto scaling tab, or by running the AWS CLI application-autoscaling describe-scaling-policies --service-namespace ecs for the service."
+      ],
+      "caveats": "A service that uses the DAEMON scheduling strategy runs exactly one task on each container instance and does not use Service Auto Scaling policies, so this check can flag it even though service auto scaling does not apply to it."
+    },
+    {
+      "id": "perf-lambda-throttle-timeout",
+      "kind": "aws",
+      "steps": [
+        "In the Lambda console, open the function this finding names and check its Monitor tab for Throttles and Duration; this finding can report either a rejected-invocation throttle or a duration close to the configured timeout, and the two need different fixes.",
+        "For a throttled function, open its Configuration tab, then Concurrency: if it has reserved concurrency set, that reservation may itself be too low for the traffic; if it has none, the throttle is likely against the account's unreserved concurrency pool, visible by comparing the ConcurrentExecutions metric to the account's concurrency limit in Service Quotas.",
+        "Raise the function's reserved concurrency if that is the constraint, or request an account concurrency limit increase in Service Quotas if the account-wide pool is exhausted across many functions; if the function calls a downstream service with its own limit, such as a database connection pool or an API rate limit, throttling there will not be fixed by raising Lambda's own concurrency.",
+        "If Throttles spike while ConcurrentExecutions climbs in a stair-step pattern, the function is scaling faster than Lambda's per-function rate of 1,000 execution environments every 10 seconds; provisioned concurrency avoids that limit.",
+        "For a function running close to its timeout, profile the invocation with X-Ray tracing or the function's own logs to find the slow step, then optimize it, or raise the function's memory, which also raises its allocated CPU, or raise the timeout as a stopgap.",
+        "Recheck the Throttles and Duration metrics after the change to confirm invocations are no longer being rejected or running near the timeout."
+      ],
+      "caveats": "Raising a function's timeout only buys more time for a slow invocation; it does not fix whatever is making the invocation slow, and a downstream throttle or connection-pool limit keeps failing regardless of how much Lambda concurrency or timeout is raised."
+    },
+    {
+      "id": "perf-rds-cpu-saturation",
+      "kind": "aws",
+      "steps": [
+        "In the RDS console, open the instance this finding names and check its Monitoring tab for CPUUtilization alongside DatabaseConnections, to see whether the load looks like steady legitimate demand or a runaway query.",
+        "Use CloudWatch Database Insights, which replaced Performance Insights: in the CloudWatch console choose Database Insights, the Database Instance view and this instance, then slice the Database load chart by SQL to find the statements driving CPU; a single expensive or missing-index query can look identical to genuine capacity pressure but is fixed by a query or index change instead of a resize.",
+        "If the load is genuine, either resize the instance to the next instance class up from Modify, or, for Aurora, add a reader instance and shift read-heavy traffic to it through the cluster's reader endpoint.",
+        "Confirm p95 CPUUtilization drops back below the saturation threshold over the following days."
+      ],
+      "caveats": "Changing the instance class causes an outage while the change is made, shortened to about the length of a failover for a Multi-AZ DB instance because the standby is resized first. By default the change waits for the next maintenance window, which leaves the database saturated until then; choosing Apply immediately instead also applies every modification already queued for that window, which can add downtime you did not plan for."
+    },
+    {
+      "id": "perf-sqs-backlog",
+      "kind": "aws",
+      "steps": [
+        "In the SQS console, open the queue this finding names and check its Monitoring tab for ApproximateNumberOfMessagesVisible and ApproximateAgeOfOldestMessage to see how large and how old the backlog actually is.",
+        "Identify what consumes the queue, such as an EC2 or ECS worker fleet or a Lambda function through an event source mapping, and check whether that consumer is itself constrained: a worker fleet at capacity needs more instances or tasks, and a Lambda consumer may be capped by its function's reserved concurrency or the event source mapping's maximum concurrency.",
+        "Scale out the consumer side: add worker capacity, raise the Lambda concurrency limits involved, or increase the batch size per poll so each consumer processes more per invocation.",
+        "If a single consumer cannot process messages fast enough regardless of count because of downstream constraints, consider splitting the queue by key so multiple queues can drain in parallel.",
+        "Confirm ApproximateAgeOfOldestMessage trends back down after scaling the consumers."
+      ],
+      "caveats": "A FIFO queue processes messages within a message group sequentially, so adding consumers beyond the number of active message groups does not increase throughput; that constraint does not apply to a standard queue. Dead-letter queues are excluded from this finding, since they hold failed messages by design and their oldest-message age grows without bound; if a DLQ is filling up, fix what is failing upstream and move the messages back with dead-letter queue redrive rather than scaling consumers. If the agent's role predates the sqs:GetQueueAttributes permission the scan cannot identify a DLQ, and one can still appear here."
+    },
+    {
+      "id": "public-ami",
+      "kind": "aws",
+      "steps": [
+        "In the EC2 console, open AMIs under Images, and locate each image id named in Affected; AMI availability shows Public.",
+        "Confirm this AMI is not intentionally published, such as a community AMI or an AWS Marketplace listing, before changing anything.",
+        "For anything unintended, select the AMI, choose Actions, then Edit AMI permissions, and set AMI availability to Private.",
+        "If specific accounts still need to launch from this AMI, add each AWS account ID under private sharing rather than leaving it Public, then save changes.",
+        "Confirm with `aws ec2 describe-image-attribute --image-id <id> --attribute launchPermission` that the all group is no longer listed."
+      ]
+    },
+    {
+      "id": "public-ebs-snapshot",
+      "kind": "aws",
+      "steps": [
+        "In the EC2 console, open Snapshots, and locate each snapshot id named in Affected; its permissions show Public.",
+        "Select the snapshot, choose Actions, then Modify permissions, and switch from Public to Private.",
+        "If specific accounts still need to create volumes from this snapshot, add each AWS account ID under Sharing accounts with Add account rather than leaving it Public, then choose Save changes.",
+        "As an account-wide guardrail, open the EC2 dashboard's Account attributes, then Data protection and security; in Block public access for EBS snapshots choose Manage, select Block public access, choose Block all public access (or Block new public sharing if some snapshots are deliberately public today), and choose Update.",
+        "Confirm with `aws ec2 describe-snapshot-attribute --snapshot-id <id> --attribute createVolumePermission` that the all group is no longer listed."
+      ]
+    },
+    {
+      "id": "public-rds-snapshot",
+      "kind": "aws",
+      "steps": [
+        "In the RDS console, open Snapshots, and locate each id named in Affected among your manual snapshots (a DB instance snapshot or an Aurora cluster snapshot); DB snapshot visibility shows Public.",
+        "Confirm this sharing was not deliberately set up for a public sample or demo database before proceeding.",
+        "Select the snapshot, choose Actions, then Share Snapshot.",
+        "Set DB snapshot visibility to Private; if specific accounts still need to restore from this snapshot, enter each AWS account ID, choose Add, then Save.",
+        "Confirm with `aws rds describe-db-snapshot-attributes` (or `describe-db-cluster-snapshot-attributes` for a cluster snapshot) that the restore attribute no longer lists all."
+      ]
+    },
+    {
+      "id": "rel-asg-single-point",
+      "kind": "aws",
+      "steps": [
+        "In the EC2 console, open Auto Scaling Groups and select each group listed in Affected.",
+        "On the Details tab, in Group details, choose Edit, raise Min desired capacity to at least 2 (raising Desired capacity and Max desired capacity too if either is lower), and choose Update; this keeps an extra instance running at all times, adding to the group's ongoing compute cost.",
+        "On the Details tab, in Network, choose Edit, add a subnet from at least one more Availability Zone under Subnets, and choose Update; Auto Scaling then rebalances the group, which replaces and redistributes some instances.",
+        "If the group is attached to an Application or Network Load Balancer, enable the same Availability Zone on it too (Load Balancers, select it, Network mapping tab, Edit subnets), because a load balancer does not route traffic to registered targets in an Availability Zone it does not have enabled.",
+        "Confirm on the Instance management tab that running instances are spread across at least two Availability Zones."
+      ]
+    },
+    {
+      "id": "rel-cfn-no-termination-protection",
+      "kind": "aws",
+      "steps": [
+        "In the CloudFormation console, select each root stack listed in Affected (a nested stack inherits protection from its root and is not flagged on its own).",
+        "Choose Stack actions, then Edit termination protection, choose Enable, and select Save.",
+        "Confirm by reopening Stack actions, Edit termination protection, where Enable is now selected."
+      ],
+      "caveats": "Termination protection applies only to attempts to delete the stack: a stack update that removes a resource or a nested stack from the template still deletes it."
+    },
+    {
+      "id": "rel-dynamodb-no-deletion-protection",
+      "kind": "aws",
+      "steps": [
+        "In the DynamoDB console, open Tables and select each table listed in Affected.",
+        "On the Additional settings tab, under Deletion protection, choose Turn on.",
+        "Confirm in the Tables list, where the Deletion protection column now shows the table as protected."
+      ]
+    },
+    {
+      "id": "rel-dynamodb-pitr-disabled",
+      "kind": "aws",
+      "steps": [
+        "In the DynamoDB console, open Tables, select each table listed in Affected, and open its Backups tab.",
+        "Under Point-in-time recovery (PITR), choose Edit, choose Turn on point-in-time recovery, set a backup recovery period between 1 and 35 days, and save.",
+        "Confirm on the Backups tab that Point-in-time recovery now shows as enabled."
+      ],
+      "caveats": "Point-in-time recovery protects data only from the moment it is enabled forward; it cannot recover a table's state from before you turned it on. It bills continuously based on the table's size, including local secondary indexes, whatever recovery period you choose, not only when a restore is actually performed."
+    },
+    {
+      "id": "rel-ebs-no-snapshot",
+      "kind": "aws",
+      "steps": [
+        "In the EC2 console, open Elastic Block Store, Volumes, and select each volume listed in Affected.",
+        "Choose Actions, Create snapshot, to capture the volume's current data now; each snapshot bills for the storage it uses, adding a small ongoing cost.",
+        "To keep coverage going forward instead of repeating this manually, select the volumes on the Volumes page, choose Actions, Create snapshot lifecycle policy, and set a creation schedule and retention; each selected volume needs at least one tag, and the policy targets those tags, so it also covers any other volume that carries one of them.",
+        "Confirm on the Snapshots page, filtered by the volume's ID, that a recent snapshot exists, and check the lifecycle policy's schedule for its next run."
+      ],
+      "caveats": "Not every volume needs backup; triage by data value before spending effort on volumes that hold nothing worth restoring."
+    },
+    {
+      "id": "rel-efs-backup-disabled",
+      "kind": "aws",
+      "steps": [
+        "In the EFS console, open File systems and choose each file system listed in Affected to display its File system details page.",
+        "Choose Edit in the General settings panel, select Enable automatic backups, and choose Save changes; this enrolls the file system in the AWS Backup default plan (daily backups kept for 35 days) and adds ongoing backup storage cost.",
+        "Check AWS Backup, Jobs, for the first recovery point once the plan's next scheduled backup completes."
+      ],
+      "caveats": "Automatic backups protect only from the point they are enabled: the file system has no recovery point at all until the first scheduled backup finishes, so nothing is recoverable in the meantime."
+    },
+    {
+      "id": "rel-elasticache-no-failover",
+      "kind": "aws",
+      "steps": [
+        "In the ElastiCache console, choose Valkey clusters or Redis OSS clusters in the navigation pane and choose the name of each replication group listed in Affected; Memcached has no replication groups and automatic failover does not apply to it.",
+        "If the cluster has no replica node, choose Add node, make sure the new replica is in a different Availability Zone from the primary, choose Apply Immediately - Yes, and choose Add; wait until the node's status is available before continuing. For a cluster-mode-enabled cluster, add replicas to each shard instead.",
+        "Once a replica is in place, choose Actions, then Modify, turn on Multi-AZ (and Auto failover, which the console lists separately for cluster mode disabled), and apply the change; each replica is a billed node, so adding one increases the group's cost.",
+        "Confirm on the cluster's details, where Multi-AZ and Auto failover both show as enabled."
+      ]
+    },
+    {
+      "id": "rel-elb-no-deletion-protection",
+      "kind": "aws",
+      "steps": [
+        "In the EC2 console, open Load Balancers and select each load balancer listed in Affected.",
+        "On the Attributes tab, choose Edit, turn on Deletion protection under Protection, and choose Save changes.",
+        "Confirm by reopening the Attributes tab, where Deletion protection now shows as on."
+      ]
+    },
+    {
+      "id": "rel-elb-single-az",
+      "kind": "aws",
+      "steps": [
+        "In the EC2 console, open Load Balancers and select each load balancer listed in Affected.",
+        "On the Network mapping tab, choose Edit subnets, and add a subnet from at least one more Availability Zone in the same VPC; the subnet must already exist there.",
+        "Choose Save changes, then confirm the Network mapping tab lists two or more Availability Zones."
+      ]
+    },
+    {
+      "id": "rel-lambda-no-failure-handling",
+      "kind": "aws",
+      "steps": [
+        "In the Lambda console, open Functions. This finding's raw evidence lists each affected function alongside the async invokers, if any, found on its resource policy; start with the ones showing a confirmed invoker, and treat the rest as a triage list, since this check cannot always tell how a function is invoked.",
+        "Give the function's execution role permission to send to the target first (for example sqs:SendMessage for a queue or sns:Publish for a topic), since Lambda cannot deliver a failed event without it.",
+        "For an on-failure destination, which also records the function's response: under Function overview, choose Add destination, set Source to Asynchronous invocation and Condition to On failure, choose a Destination type (a standard SQS queue, a standard SNS topic, an S3 bucket, a Lambda function or an EventBridge event bus) and the resource, and choose Save.",
+        "Or, for a dead-letter queue: on the Configuration tab, open Asynchronous invocation, choose Edit, set Dead-letter queue service to Amazon SQS or Amazon SNS, choose a standard queue or topic (FIFO is not supported), and choose Save.",
+        "Confirm with an asynchronous invocation that fails, such as aws lambda invoke --invocation-type Event with a payload the function rejects; a console Test invokes synchronously and never reaches the target. After Lambda's retries, check the target for the event, or the DestinationDeliveryFailures or DeadLetterErrors metric if nothing arrives."
+      ],
+      "caveats": "A dead-letter queue or on-failure destination only catches an asynchronous invocation's failure; configuring one on a function invoked synchronously, such as behind API Gateway or an Application Load Balancer, has no effect because the caller receives the failure directly instead."
+    },
+    {
+      "id": "rel-rds-backups-disabled",
+      "kind": "aws",
+      "steps": [
+        "In the RDS console, open Databases and select each instance or cluster listed in Affected.",
+        "Choose Modify, and set Backup retention period to at least 7 days.",
+        "Choose Continue, choose to apply during the next scheduled maintenance window (Apply immediately takes the instance offline now), and confirm with Modify DB instance (or Modify cluster).",
+        "Confirm by reopening Modify, where Backup retention period now shows the value you set, and check the Maintenance & backups tab for the first automated backup, which RDS creates as soon as the change is applied."
+      ],
+      "caveats": "Changing the retention period from 0 (automated backups off) to any nonzero value takes the instance offline briefly while RDS creates the first backup, on both Single-AZ and Multi-AZ instances. Turning on automated backups protects only from that point forward: it does not create a backup covering data as it existed before backups were enabled, so the current state is only recoverable once the first backup completes."
+    },
+    {
+      "id": "rel-rds-backups-short",
+      "kind": "aws",
+      "steps": [
+        "In the RDS console, open Databases and select each instance or cluster listed in Affected.",
+        "Choose Modify, and raise Backup retention period into the 7 to 35 day range, sized to how far back you need to recover.",
+        "Choose Continue and confirm with Modify DB instance (or Modify cluster); for a DB instance, a change from one nonzero value to another is applied as soon as possible whichever schedule you choose.",
+        "Confirm by reopening Modify, where Backup retention period now shows the new value."
+      ],
+      "caveats": "Raising the retention period only changes how long future backups are kept; it does not restore a backup that already aged out and was deleted under the previous, shorter window."
+    },
+    {
+      "id": "rel-rds-no-deletion-protection",
+      "kind": "aws",
+      "steps": [
+        "In the RDS console, open Databases and select each instance or cluster listed in Affected; for an Aurora cluster, select the cluster itself, since deletion protection is a cluster setting there. Neptune and DocumentDB clusters are excluded from this check, because their deletion protection is managed from their own consoles rather than the RDS one.",
+        "Choose Modify, and under Deletion protection, select Enable deletion protection.",
+        "Choose Continue and confirm with Modify DB instance (or Modify cluster); deletion protection takes effect immediately with no downtime whichever schedule you choose, so leave Schedule modifications on the next scheduled maintenance window, because Apply immediately would also apply any other pending modifications now, and some of those cause downtime.",
+        "Confirm by reopening Modify, where Deletion protection now shows as on."
+      ]
+    },
+    {
+      "id": "rel-rds-single-az",
+      "kind": "aws",
+      "steps": [
+        "In the RDS console, open Databases and select each instance listed in Affected; this check covers standalone instances only, so Aurora, Neptune and DocumentDB instances and any member of a Multi-AZ DB cluster are excluded, because high availability on all of those is a cluster-level setting rather than an instance one.",
+        "From Actions, choose Convert to Multi-AZ deployment.",
+        "On the confirmation page, choose Apply immediately or apply during the next maintenance window, then choose Convert to Multi-AZ; AWS documents the conversion as avoiding downtime but possibly affecting performance, especially for write-sensitive workloads, because synchronous replication can increase I/O latency, and the new standby's volumes keep initializing in the background after the instance returns to available.",
+        "Confirm by choosing the instance in Databases, where Multi-AZ now shows Yes."
+      ],
+      "caveats": "AWS's best practice is to avoid converting a production DB instance in place: instead create a read replica, enable backups on it, convert the replica to Multi-AZ, load data into its volumes, and then promote it. Promotion stops replication and reboots the replica, which then becomes a separate DB instance, so stop writes to the old primary, wait until the Replica Lag metric shows the replica has caught up, promote it, and then point the application at the promoted instance; writes that still reach the old primary are not copied over. Multi-AZ can cost roughly twice as much as Single-AZ, since both the primary and the standby are billed for instance hours and storage. RDS for SQL Server supports Multi-AZ on Standard and Enterprise editions and on SQL Server 2022 Web Edition 16.00.4215.2 or higher (an existing Web instance may first need a minor version upgrade or a snapshot restore to a new instance); Express Edition is not on the supported list."
+    },
+    {
+      "id": "rel-s3-versioning-disabled",
+      "kind": "aws",
+      "steps": [
+        "In the S3 console, open each bucket listed in Affected, then its Properties tab.",
+        "Under Bucket Versioning, choose Edit, select Enable, and save.",
+        "Add a lifecycle rule under the Management tab to expire noncurrent versions after a period you choose, so old versions do not accumulate storage cost indefinitely.",
+        "Confirm by reopening Properties, where Bucket Versioning now shows Enabled."
+      ],
+      "caveats": "Versioning is not retroactive: an object deleted or overwritten before versioning was enabled has no prior version to restore. Only changes made after enabling it are recoverable."
+    },
+    {
+      "id": "rel-sqs-no-dlq",
+      "kind": "aws",
+      "steps": [
+        "In the SQS console, select each queue listed in Affected. If no dead-letter queue exists yet, choose Create queue for a new standard or FIFO queue to serve as one, matching the source queue's type.",
+        "On the source queue, choose Edit, turn on Dead-letter queue, select the queue from the previous step, and set Maximum receives to the number of processing attempts before a message should be treated as failed.",
+        "Save, then confirm by reopening Edit, where Dead-letter queue now shows as configured.",
+        "Periodically check the dead-letter queue's Messages available count and inspect anything that lands there, since a DLQ that is never drained just accumulates failed messages silently."
+      ]
+    },
+    {
+      "id": "resource-policy-exposure",
+      "kind": "aws",
+      "steps": [
+        "In IAM, under Access analyzer, choose Analyzer settings, choose the external access analyzer in the Analyzers section, then choose View findings; filter on Resource to find the resource named in Affected (a Public access: true filter shows the public ones).",
+        "Open the finding to see the exact principal and the actions it was granted.",
+        "If the access is not intended, edit that resource's own policy to remove the public or cross-account principal, or scope it with a Condition such as aws:PrincipalOrgID or aws:SourceAccount: for an SNS topic or SQS queue choose Edit and open Access policy; for a Secrets Manager secret use Resource permissions, then Edit permissions; for a Lambda function use Configuration, then Permissions, then Resource-based policy statements; for an ECR repository use Permissions, then Edit; for an EFS file system use File system policy, then Edit.",
+        "A Lambda layer version has no console policy editor: read its statement ids with `aws lambda get-layer-version-policy`, then remove the public or cross-account one with `aws lambda remove-layer-version-permission`.",
+        "If the access is intentional, select the finding and choose Archive, either from the Findings list or from the finding's own detail page.",
+        "Access Analyzer re-evaluates on its own schedule after a policy change, so this does not clear instantly; it then clears on security-scanner's next run."
+      ]
+    },
+    {
+      "id": "sec-access-analyzer-not-enabled",
+      "kind": "aws",
+      "steps": [
+        "In IAM, under Access analyzer, choose Analyzer settings, and use the Region selector in the top right to switch to the Region this finding names; confirm no analyzer with status Active exists there.",
+        "Choose Create analyzer, and under Analysis choose Resource analysis - External access; an Unused access analyzer is a paid feature that does not report external access.",
+        "Enter a name, choose Current account as the zone of trust (choose Current organization only from the organization's management account or Access Analyzer delegated administrator), and choose Create analyzer (Submit if you chose Current organization).",
+        "Repeat for every in-scope Region this check reports; Access Analyzer is regional, so enabling it in one Region does not cover the others."
+      ]
+    },
+    {
+      "id": "sec-cloudtrail-error",
+      "kind": "opsybots",
+      "steps": [
+        "Open this finding's Description in the dashboard, which includes the exact error CloudTrail returned, including which action was denied.",
+        "On the connected account's page, open Manage and check whether it says the account is part of updating Opsybots; if so, follow its link to Settings, Updates and finish that account's step, since a newer release may already include the permission this check needs.",
+        "If the account is already current, or the error persists after upgrading, email support@opsybots.com with the finding's title and the time it appeared, so the missing permission can be added to the account's read role.",
+        "This check clears on the next security-scanner run once the permission is corrected."
+      ]
+    },
+    {
+      "id": "sec-cloudtrail-no-multiregion",
+      "kind": "aws",
+      "steps": [
+        "In CloudTrail, open Trails and confirm no trail shows Multi-region trail as Yes (a single-region trail created in a different Region will not satisfy this).",
+        "Choose Create trail, name it, and under Storage location choose or create an S3 bucket for log delivery.",
+        "The console always creates a multi-Region trail. Set Log file SSE-KMS encryption to Enabled with a New or Existing AWS KMS key, set Log file validation to Enabled under Additional settings, and set CloudWatch Logs to Enabled with a New or Existing log group and IAM role.",
+        "Complete the wizard, then confirm the new trail's details page shows log file validation, SSE-KMS encryption, and a CloudWatch Logs log group."
+      ],
+      "caveats": "A trail created without log file validation, an AWS KMS key, and CloudWatch Logs does close this check but immediately opens a separate finding for that same trail's missing controls; set all three from the start rather than creating a bare trail first."
+    },
+    {
+      "id": "sec-cloudtrail-posture",
+      "kind": "aws",
+      "steps": [
+        "In CloudTrail, open Trails and select the trail named in Affected.",
+        "Under General details, choose Edit, then turn on Enable log file validation.",
+        "For Log file SSE-KMS encryption, choose Enabled and select an existing AWS KMS key, or create a new customer managed key.",
+        "Save changes. Then, in the trail's CloudWatch Logs section, choose Edit, select Enabled, and specify a log group and IAM role to deliver events to (New creates either one for you).",
+        "Save changes, then confirm the trail's details page shows all three controls on.",
+        "If the finding lists a management_events issue for the trail, choose Edit under Management events on the trail's detail page and set API activity to both Read and Write, since a trail narrowed to write-only records no read activity at all and still satisfies every configuration control above."
+      ]
+    },
+    {
+      "id": "sec-cloudtrail-not-logging",
+      "kind": "aws",
+      "steps": [
+        "In CloudTrail, open Trails and select each trail named in Affected; its Logging status reads Off.",
+        "Search CloudTrail Event history for a StopLogging event naming that trail, to find who stopped it and when, and confirm whether the stop was deliberate.",
+        "If the trail should be recording, choose Start logging on its detail page, or run the AWS CLI start-logging with the trail's ARN.",
+        "Confirm the detail page shows Logging on, then check the destination S3 bucket for a new object within about 15 minutes to prove delivery actually resumed rather than only the flag flipping.",
+        "If the trail was stopped deliberately because another multi-region trail already covers this account, delete the stopped trail rather than leaving it in place, since a stopped trail satisfies every check that reads only its configuration."
+      ],
+      "caveats": "A stopped trail keeps its whole configuration, so log file validation, a KMS key and CloudWatch Logs integration all still read as enabled while nothing is being recorded, which is why this is reported separately from the posture finding. Events that occurred while logging was off are not backfilled when you restart it, though CloudTrail Event history still holds the last 90 days of management events for the account."
+    },
+    {
+      "id": "sec-config-not-enabled",
+      "kind": "aws",
+      "steps": [
+        "In AWS Config, open Settings and confirm no customer managed recorder exists for this Region (the page reads Recording is off or shows no recorder set up).",
+        "Choose Turn on (or Get started for a first-time setup), and under Recording method choose All resource types with customizable overrides.",
+        "Decide which single Region records global resource types such as IAM: include them there, and leave them excluded in every other Region, since recording them in several Regions creates duplicate configuration items.",
+        "Choose or create an S3 bucket for configuration history delivery.",
+        "Confirm the change, then confirm the Settings page shows the recorder Recording."
+      ],
+      "caveats": "Global resource types such as IAM should be recorded in exactly one Region. A Region that excludes them is correct as long as another Region includes them."
+    },
+    {
+      "id": "sec-config-recorder-issues",
+      "kind": "aws",
+      "steps": [
+        "In AWS Config, open Settings and find the Customer managed recorder named in Affected.",
+        "If recording is off, choose the option to turn it back on.",
+        "If the recording strategy excludes specific resource types, choose Edit, and under Recording method set the strategy to All resource types with customizable overrides.",
+        "Check that global resource types such as IAM are recorded in exactly one Region across the account: included in that Region's recorder and excluded elsewhere, since recording them in several Regions creates duplicate configuration items.",
+        "If the recorder's last status is Failure, run `aws configservice describe-configuration-recorder-status` and read lastErrorCode and lastErrorMessage, which record why the recorder last failed, then correct that cause.",
+        "Save changes and confirm the recorder is recording and describe-configuration-recorder-status reports a last status of SUCCESS."
+      ],
+      "caveats": "This finding's check reads only the recorder's allSupported flag and does not look at global resource types, deliberately: a recorder that correctly excludes them in this Region may be paired with one that includes them elsewhere."
+    },
+    {
+      "id": "sec-ec2-imdsv1",
+      "kind": "aws",
+      "steps": [
+        "Before changing anything, check the MetadataNoToken CloudWatch metric (CloudWatch, Metrics, All metrics, EC2, Per-Instance Metrics) for each instance named in Affected; a nonzero value means something is still calling the metadata service without a token and will break if IMDSv1 is disabled.",
+        "For an instance still showing IMDSv1 calls, find and update the caller, commonly an outdated AWS SDK or CLI version or a custom script reading the metadata service directly, then recheck the metric until it reads zero.",
+        "Once MetadataNoToken reads zero, open the EC2 console, select the instance, choose Actions, then Instance settings, then Modify instance metadata options, and set IMDSv2 to Required.",
+        "Confirm the instance's Details tab shows the instance metadata service as token required; the change takes effect immediately with no reboot needed."
+      ],
+      "caveats": "Requiring IMDSv2 before every caller has moved off IMDSv1 breaks that caller outright; use the MetadataNoToken CloudWatch metric to confirm no instance still makes unauthenticated metadata calls before enforcing this, following AWS's documented staged rollout."
+    },
+    {
+      "id": "sec-ecr-mutable-tags",
+      "kind": "aws",
+      "steps": [
+        "First update any CI/CD pipeline that re-pushes the same tag, commonly latest, to push a new, unique tag per build; an immutable repository rejects an overwrite of an existing tag.",
+        "In the ECR console, open Repositories under Private registry, and choose the radio button for each repository named in Affected.",
+        "Choose Actions, then Repository under Edit, and for Image tag immutability choose Immutable; to keep a few tags such as latest overwritable, enter them in the Immutable tag exclusion box."
+      ],
+      "caveats": "Switching to Immutable rejects any future push that reuses an existing tag, so a pipeline built around re-pushing latest or a fixed tag starts failing builds until it is changed to push unique tags."
+    },
+    {
+      "id": "sec-ecr-no-scan-on-push",
+      "kind": "aws",
+      "steps": [
+        "In the ECR console, open Repositories, select each repository named in Affected.",
+        "Choose Actions, then Repository under Edit, and turn on Scan on push under image scan settings.",
+        "Prefer a registry-level scanning rule, which is what AWS recommends and what this check now reads: in the navigation pane choose Private registry, then Settings, and on the Scanning configuration page add a rule whose repository filter matches these repositories, with a scan frequency of Scan on push or Continuous scan. Enhanced scanning adds Amazon Inspector charges.",
+        "Save changes and confirm the repository's settings show scan on push enabled."
+      ],
+      "caveats": "This check reads registry-level scanning rules as well as each repository's own Scan on push flag, so a repository covered by a matching registry rule is not reported here even with its own flag off. A rule whose scan frequency is Manual does not count as coverage, since nothing is scanned on push. If the agent's role predates the ecr:GetRegistryScanningConfiguration permission the registry configuration cannot be read, and the check falls back to the per-repository flag alone, which can report a repository a registry rule already covers."
+    },
+    {
+      "id": "sec-elb-deprecated-tls",
+      "kind": "aws",
+      "steps": [
+        "In the EC2 console, open Load Balancers, select the load balancer named in Affected.",
+        "On the Listeners and rules tab, select the listener's Protocol:Port link to open its detail page; for an Application Load Balancer open the Security tab and choose Edit secure listener settings, and for a Network Load Balancer choose Actions, then Edit listener.",
+        "Under Security policy, choose a current policy such as ELBSecurityPolicy-TLS13-1-2-2021-06 for broad client compatibility, or ELBSecurityPolicy-TLS13-1-3-2021-06 for TLS 1.3 only.",
+        "Choose Save changes, then test a client connection over HTTPS to confirm the handshake still succeeds."
+      ],
+      "caveats": "A TLS-1.3-only policy drops any client that cannot negotiate TLS 1.3; ELBSecurityPolicy-TLS13-1-2-2021-06 keeps broader compatibility if you are not certain every client supports it."
+    },
+    {
+      "id": "sec-guardduty-error",
+      "kind": "opsybots",
+      "steps": [
+        "Open this finding's Description in the dashboard, which includes the exact error GuardDuty returned, including which action was denied.",
+        "On the connected account's page, open Manage and check whether it says the account is part of updating Opsybots; if so, follow its link to Settings, Updates and finish that account's step, since a newer release may already include the permission this check needs.",
+        "If the account is already current, or the error persists after upgrading, email support@opsybots.com with the finding's title and the time it appeared, so the missing permission can be added to the account's read role.",
+        "This check clears on the next security-scanner run once the permission is corrected."
+      ]
+    },
+    {
+      "id": "sec-guardduty-features",
+      "kind": "aws",
+      "steps": [
+        "In GuardDuty, open Protection plans, and review each plan named in this finding's evidence (S3 Protection, EKS Audit Logs, Malware Protection for EC2, RDS Protection, Lambda Protection, or Runtime Monitoring).",
+        "This finding labels one of those plans EBS malware protection, but the GuardDuty console names the same plan Malware Protection for EC2, so look for that name on the Protection plans page.",
+        "For each plan showing Not enabled, choose it and choose Enable.",
+        "For Runtime Monitoring specifically, open its Configuration tab and confirm Automated agent configuration is enabled for Amazon EKS, ECS Fargate, or EC2, whichever of those workload types you actually run; the parent feature can be on while a workload-specific agent stays off.",
+        "Review each plan's pricing before enabling broadly; GuardDuty protection plans bill on usage, such as per GB scanned or, for Runtime Monitoring, per vCPU monitored, not a flat per-detector fee.",
+        "Confirm each plan now shows Enabled on the Protection plans page."
+      ]
+    },
+    {
+      "id": "sec-guardduty-not-enabled",
+      "kind": "aws",
+      "steps": [
+        "In GuardDuty, switch the console's Region selector to the Region this finding names, and confirm no detector exists there.",
+        "Choose Get started, review the Welcome to GuardDuty page, then choose Enable GuardDuty to begin the 30-day free trial.",
+        "Review each protection plan in the navigation pane afterward: enabling GuardDuty for the first time turns on the available protection plans except Runtime Monitoring, so turn off any you do not need and enable Runtime Monitoring if you run EKS, ECS, or EC2 workloads it covers.",
+        "Repeat for every in-scope Region this check reports; GuardDuty detectors are regional."
+      ]
+    },
+    {
+      "id": "sec-kms-no-rotation",
+      "kind": "aws",
+      "steps": [
+        "In the KMS console, open Customer managed keys, and choose the alias or key ID named in Affected.",
+        "Open the Key rotation tab (shown only for a symmetric encryption key whose material AWS KMS generated); confirm Automatic key rotation reads Disabled.",
+        "Under Automatic key rotation, choose Edit, select Enable, and choose Save.",
+        "Confirm the tab now shows rotation enabled; existing encrypted data needs no re-encryption, since AWS keeps prior key material available to decrypt what it already encrypted."
+      ]
+    },
+    {
+      "id": "sec-rds-no-backup",
+      "kind": "aws",
+      "steps": [
+        "In the RDS console, open Databases, select each instance named in Affected.",
+        "Choose Modify, and under Backup retention period set a value of at least 7 days (14 or more for a production database).",
+        "Choose Continue, then choose Apply immediately, or, for an instance whose retention is currently 0, Apply during the next scheduled maintenance window (see the caveat).",
+        "Choose Modify DB instance, then confirm the instance's Maintenance & backups tab shows the new retention period."
+      ],
+      "caveats": "Changing the retention period from 0 (automated backups off) to any nonzero value takes the instance offline briefly while RDS creates the first backup, on both Single-AZ and Multi-AZ instances, so schedule that change for a maintenance window."
+    },
+    {
+      "id": "sec-rds-no-deletion-protection",
+      "kind": "aws",
+      "steps": [
+        "In the RDS console, open Databases, select each instance named in Affected, then open its Configuration tab to confirm Deletion protection reads Disabled.",
+        "For an Aurora instance, deletion protection is a DB cluster setting that does not apply to individual instances: select the cluster instead and follow the next steps there.",
+        "Choose Modify, and under Deletion protection check Enable deletion protection.",
+        "Choose Continue, then Apply immediately; this is a metadata-only change with no downtime.",
+        "Choose Modify DB instance, then confirm the Configuration tab now reads Enabled; a delete attempt against the instance now fails until protection is turned off again."
+      ]
+    },
+    {
+      "id": "sec-rds-public",
+      "kind": "aws",
+      "steps": [
+        "In the RDS console, open Databases, select each instance named in Affected, then open its Connectivity & security tab to confirm Publicly accessible reads Yes.",
+        "Identify what currently connects to the instance's public endpoint, such as an application server, a BI tool, or a developer's machine, before changing anything; disabling public access immediately breaks any connection that does not reach it through the VPC.",
+        "Choose Modify, and under Connectivity, Additional configuration, turn off Publicly accessible.",
+        "Choose Continue, then Apply immediately since this is a network-only change, and choose Modify DB instance.",
+        "Verify each connection identified earlier now reaches the instance through a VPN, Direct Connect, VPC peering, or a bastion or Session Manager host, and tighten the instance's security group to match."
+      ],
+      "caveats": "Disabling public access breaks any connection that reaches the database over its public endpoint rather than through the VPC; confirm every real consumer and have a private network path ready before applying this."
+    },
+    {
+      "id": "sec-rds-unencrypted",
+      "kind": "aws",
+      "steps": [
+        "In the RDS console, open Databases and confirm the instance named in Affected shows Not encrypted on its Configuration tab; there is no in-place way to encrypt an existing instance.",
+        "Take a manual snapshot of the instance: select it, choose Actions, then Take snapshot.",
+        "Select that snapshot, choose Actions, then Copy snapshot, and check Enable encryption, selecting a KMS key for the copy.",
+        "For an Aurora instance, the snapshot is a DB cluster snapshot, which cannot be encrypted on copy: restore it to a new cluster with Enable encryption chosen under Settings instead, and skip the copy.",
+        "Restore a new DB instance from the encrypted snapshot copy (Actions, Restore snapshot), matching the instance class, parameter group, and security groups of the original.",
+        "Update every application's connection string or DNS record to point at the new instance's endpoint, confirm traffic has moved, then delete the old unencrypted instance."
+      ],
+      "caveats": "There is no in-place encryption path for an existing RDS instance; this is a snapshot-copy-restore cutover to a new instance with a new endpoint, so plan a maintenance window and confirm every consumer has moved before deleting the original."
+    },
+    {
+      "id": "sec-s3-no-access-logging",
+      "kind": "aws",
+      "steps": [
+        "In the S3 console, open each bucket named in Affected, then open the Properties tab and confirm Server access logging reads Disabled.",
+        "Choose Edit, and either specify a separate target bucket and prefix for log delivery (never the same bucket, which creates a logging loop), or confirm this bucket is already covered by a CloudTrail trail with S3 data events enabled instead.",
+        "Save changes and confirm the Properties tab shows the target bucket and prefix."
+      ]
+    },
+    {
+      "id": "sec-s3-no-default-encryption",
+      "kind": "aws",
+      "steps": [
+        "In the S3 console, open each bucket named in Affected, then open the Properties tab and check Default encryption.",
+        "Choose Edit, select either server-side encryption with Amazon S3 managed keys (SSE-S3) or a KMS key (SSE-KMS) if the bucket needs its own audit trail on key usage, and save.",
+        "Confirm the Properties tab now shows the encryption type you chose."
+      ],
+      "caveats": "Default encryption only applies to objects uploaded from now on; it does not retroactively encrypt anything already stored. S3 has encrypted every new upload with SSE-S3 since January 5, 2023, even in a bucket with no configuration of its own, so the objects that may be unencrypted are ones stored before that date."
+    },
+    {
+      "id": "sec-s3-no-strict-pab",
+      "kind": "aws",
+      "steps": [
+        "In the S3 console, open each bucket named in Affected, then open the Permissions tab and check Block public access (bucket settings).",
+        "Choose Edit and check all four settings: block public access through new ACLs, through any ACLs, through new public bucket or access point policies, and through any public bucket or access point policies.",
+        "Save changes and confirm the summary shows all four as On.",
+        "As a backstop, open the S3 console's account-level Block Public Access settings and confirm all four are also on there, so a future bucket cannot be created without them."
+      ]
+    },
+    {
+      "id": "sec-s3-no-versioning",
+      "kind": "aws",
+      "steps": [
+        "In the S3 console, open each bucket named in Affected, then open the Properties tab and confirm Bucket Versioning reads Disabled.",
+        "Choose Edit, set Bucket Versioning to Enable, and save.",
+        "For the highest-value buckets, also enable MFA Delete, which requires the AWS CLI or API using the bucket owner's root credentials rather than the console.",
+        "Confirm the Properties tab now reads Enabled; versioning can only be Suspended afterward, not fully turned back off."
+      ],
+      "caveats": "Versioning keeps every overwritten and deleted object version until a lifecycle rule expires them, so a bucket with heavy overwrite or delete traffic grows in storage cost; pair this with an object lifecycle rule if that matters for this bucket. S3 does not support a lifecycle configuration on a bucket with MFA Delete enabled, so choose one or the other for any single bucket."
+    },
+    {
+      "id": "sec-s3-public-policy",
+      "kind": "aws",
+      "steps": [
+        "In the S3 console, open each bucket named in Affected, then open the Permissions tab and review its Bucket policy for the statement that grants public access.",
+        "Confirm whether the public policy is intentional, such as a static website hosting bucket or a public asset bucket; if so, this finding can be accepted rather than changed.",
+        "For unintended exposure, edit the Bucket policy and remove the statement granting a public or overly broad principal, then turn on all four settings under Block public access (bucket settings).",
+        "Confirm with `aws s3api get-bucket-policy-status --bucket <name>` that IsPublic is now false, which is what this check reads."
+      ],
+      "caveats": "Removing a bucket's public policy breaks a legitimate static website or public-asset use case if that is why it was made public; confirm intent before changing anything."
+    },
+    {
+      "id": "sec-sg-broad-internet",
+      "kind": "aws",
+      "steps": [
+        "In the EC2 console, open Security Groups, select each group id named in Affected, then open the Inbound rules tab and find the rule allowing all protocols or ports 0-65535 from 0.0.0.0/0 or ::/0.",
+        "Check what actually uses this security group before changing anything; a firewall-management appliance or similar can need this legitimately.",
+        "For a rule that is not intentional, choose Edit inbound rules, narrow Source to specific CIDRs or a peer security group, and restrict the port range to what the resource needs, then choose Save rules.",
+        "Test the resource's expected traffic paths after saving to confirm the change did not cut off something that depended on the rule."
+      ],
+      "caveats": "Narrowing or removing a broad inbound rule cuts off any traffic that legitimately depends on it; confirm what uses the security group and test connectivity after the change rather than assuming the rule is unused."
+    },
+    {
+      "id": "sec-sg-sensitive-ports",
+      "kind": "aws",
+      "steps": [
+        "In the EC2 console, open Security Groups, select each group id named in Affected, then open the Inbound rules tab and find the rule matching the sensitive port this finding names, open to 0.0.0.0/0 or ::/0.",
+        "Identify who or what legitimately needs this access today, such as an office network, a bastion host, or a peered VPC, before changing anything.",
+        "Choose Edit inbound rules, and replace the source with specific CIDRs or a security group reference, or remove the rule if administrative access should go through a VPN or Session Manager instead.",
+        "For SSH or RDP specifically, consider EC2 Instance Connect Endpoint or Systems Manager Session Manager so no inbound port needs to be open to the internet at all.",
+        "Choose Save rules, then confirm the intended traffic still connects."
+      ],
+      "caveats": "Removing or narrowing this rule blind cuts off whoever currently connects through it; confirm the real source of legitimate traffic first, since a database or admin port left open to the internet is sometimes the only path an existing integration actually uses."
+    },
+    {
+      "id": "sec-vpc-no-flow-logs",
+      "kind": "aws",
+      "steps": [
+        "In the VPC console, open Your VPCs, select each VPC id named in Affected, then open the Flow Logs tab and confirm none is Active.",
+        "Choose Create flow log, set Filter to All (accepted and rejected traffic), and choose a destination, either an S3 bucket or a CloudWatch Logs log group with an IAM role that can write to it.",
+        "Set Maximum aggregation interval: 10 minutes is the default, and 1 minute produces a higher volume of flow log records, and so more log storage, with finer time resolution.",
+        "Choose Create flow log, then confirm the new entry's status reads Active on the Flow Logs tab."
+      ]
+    },
+    {
+      "id": "sun-ec2-event",
+      "kind": "aws",
+      "steps": [
+        "In the EC2 console, switch to the affected region; the EC2 Dashboard lists affected resources under Scheduled events, and choosing Events in the navigation pane shows each instance's event type and dates, which you can filter by resource type.",
+        "For an instance-stop event, or an instance-retirement event on an instance with an EBS root volume, stop the instance and start it again yourself before the date, not just reboot it; starting it again migrates it to a new host. An instance-retirement event on an instance with an instance store root volume ends in termination, so launch a replacement from your most recent AMI and migrate its data first.",
+        "For an instance-reboot or system-reboot event, you can wait for the scheduled reboot or reschedule it. A reboot you start yourself leaves an instance-reboot event open, and clears a system-reboot event only if reboot migration succeeds; for an instance with an EBS root volume, a manual stop and start moves it to a new host instead.",
+        "If the workload cannot tolerate a stop or reboot, launch a replacement instance from the same AMI or launch template, cut traffic over, and terminate the original instead.",
+        "Confirm the event cleared by rechecking Events after the change; a completed event can still be listed for up to a week, with a description starting [Completed]."
+      ],
+      "caveats": "Stopping and starting an instance releases its public IPv4 address unless it holds an Elastic IP, and clears any instance store volumes, since those are ephemeral and do not survive a stop, unlike an EBS root volume."
+    },
+    {
+      "id": "sun-ec2-prev-gen",
+      "kind": "aws",
+      "steps": [
+        "In the EC2 console, switch to the affected region, open Instances, and filter by Instance type to the previous-generation family this finding names.",
+        "In the AWS Compute Optimizer console, choose EC2 instances and then the finding next to each instance to see up to three recommended instance types, including platform differences such as a hypervisor or network interface change; if Compute Optimizer has no recommendation for the instance, pick a current-generation type with equivalent or better vCPU and memory.",
+        "Stop the instance, use Actions, Instance settings, Change instance type, select the recommended current-generation type, and start it again; this requires a stop, so schedule it for a maintenance window.",
+        "If the instance cannot tolerate a stop, launch a replacement on the new instance type from the same AMI or launch template, cut traffic over, and terminate the original."
+      ],
+      "caveats": "Moving to a current-generation, Nitro-based instance type needs the ENA and NVMe drivers; an older AMI or OS image without them can fail to boot after the change, so confirm driver support first (AWS publishes a NitroInstanceChecks script for this) rather than finding out mid-cutover. Stopping the instance to change its type also releases its public IPv4 address unless it holds an Elastic IP, and clears any instance store volumes, since those are ephemeral and do not survive a stop, unlike an EBS root volume."
+    },
+    {
+      "id": "sun-eks-version-eol",
+      "kind": "aws",
+      "steps": [
+        "In the EKS console, open Clusters and select the cluster named in this finding to confirm its current Kubernetes version on the Overview tab.",
+        "Before upgrading, choose Monitor cluster on the cluster's page and review the Upgrade insights tab for deprecated API usage and other issues at the target version, and confirm every managed node and Fargate node already runs the control plane's current Kubernetes minor version, which EKS requires before a control plane update.",
+        "Back on the Clusters list, select the cluster and choose Upgrade now; EKS only allows moving up one minor version at a time, so a cluster more than one version behind needs a separate update for each step.",
+        "After the control plane updates, update nodes to match: for a managed node group, open the cluster's Compute tab, choose Update now for the node group, and pick the Rolling update strategy, which respects Pod disruption budgets, while self-managed nodes need a new launch template and a rolling replacement.",
+        "Then update the Amazon VPC CNI, CoreDNS, and kube-proxy add-ons to the versions recommended for the new Kubernetes version; EKS does not update add-ons during a control plane upgrade.",
+        "Confirm workloads are healthy on the new version before starting the next minor-version update if more than one is needed."
+      ]
+    },
+    {
+      "id": "sun-elasticache-engine-eol",
+      "kind": "aws",
+      "steps": [
+        "In the ElastiCache console, choose this finding's engine in the navigation pane, Valkey caches, Redis OSS caches, or Memcached caches, and select the cluster or replication group named in it to confirm its current engine version.",
+        "Choose Actions, then Modify, and review the Engine version compatibility options for a currently supported target; a major version jump also needs a parameter group from a compatible family, so pick or create one before continuing.",
+        "For Valkey or Redis OSS, take a manual backup first: ElastiCache cannot downgrade an engine version except by deleting and recreating the cluster, so a bad upgrade is only recoverable by restoring a backup into a new cluster. Memcached clusters cannot be backed up.",
+        "Apply the version change from Modify, either in the next maintenance window or immediately; choosing immediately also applies any other modification already pending on the cluster. For Valkey or Redis OSS, ElastiCache replaces the nodes and ends existing client connections: with Multi-AZ enabled the primary stays available apart from a failover lasting a few seconds, while a single-node cluster or one with Multi-AZ disabled cannot serve requests from its primary during the upgrade. A Memcached engine upgrade clears all cached data.",
+        "Confirm the new engine version shows on the cluster's details and that the application reconnects cleanly after the cutover."
+      ]
+    },
+    {
+      "id": "sun-elasticache-update",
+      "kind": "aws",
+      "steps": [
+        "In the ElastiCache console, open Service updates and locate the update named in this finding to see which clusters or replication groups it affects, its severity, its Recommended Apply By Date, and whether Auto-update after due date is set.",
+        "Schedule the update for a maintenance window, since applying it can briefly interrupt connections, particularly on a Memcached cluster or a Redis deployment without Multi-AZ.",
+        "Select the update on the Service updates page and choose Apply now, or run the AWS CLI batch-apply-update-action with the same resource ids and service update name; only an update with an available or scheduled status can be applied.",
+        "Confirm the update's status changes to complete on the Service updates page. If it stays outstanding, ElastiCache applies it in a maintenance window after its auto-update start date only when auto-update is enabled; an update without auto-update is instead marked complete at its expiration date without being applied."
+      ]
+    },
+    {
+      "id": "sun-health",
+      "kind": "aws",
+      "steps": [
+        "Open the AWS Health Dashboard and check Scheduled changes, or Open and recent issues depending on the event type, for the event type code named in this finding to read AWS's own description, timing, and affected resources.",
+        "If the event lists specific resources on its Affected resources tab, plan to migrate, upgrade, or reconfigure each one per AWS's guidance in the event before its start date; if it lists none and reads as an account-wide notice, confirm nothing in this account depends on the change it describes.",
+        "Treat the listed start date as the deadline for any action the event asks for, and schedule remediation in a maintenance window ahead of it rather than after. Some scheduled changes, such as an EC2 instance retirement, are carried out by AWS at that time, while others, such as a Lambda runtime deprecation, end AWS patching and support without changing the resource.",
+        "There is no dismiss action, and a handled event can stay listed after you act; for a planned lifecycle event, each affected resource's status changes from Pending to Resolved once the required action is done, which can take up to 72 hours."
+      ]
+    },
+    {
+      "id": "sun-lambda-runtime",
+      "kind": "aws",
+      "steps": [
+        "In the Lambda console, switch to the affected region, open Functions, and open each function named in this finding; its current Runtime shows on the Code tab, and its Versions tab lists every published version, since this finding counts all of them, not only $LATEST.",
+        "Update the function to a supported runtime, either with Edit runtime settings in the console or by updating the deployment package or infrastructure-as-code and redeploying, so $LATEST runs on a current runtime; test it before pointing production traffic at it.",
+        "Check the Aliases tab for any alias pointing at a version published before this change; a published version is an immutable snapshot that keeps the runtime it was published with, so redirect the alias to a new version published after the $LATEST runtime update.",
+        "Once nothing points at the old versions, delete them, and confirm no new invocation errors appear in CloudWatch Logs after the cutover."
+      ],
+      "caveats": "From the deprecation date the Lambda console stops creating or updating functions on the runtime. Lambda then blocks creating new functions on it at least 30 days later, and updating existing ones at least 60 days later, through the CLI, SAM, and CloudFormation as well; for many runtimes those dates are much later, so check the Lambda runtimes page for this one. It never blocks invocation itself. That is exactly why checking each alias for a version still pinned to the old runtime matters: nothing stops an old published version from continuing to run untouched and unpatched indefinitely."
+    },
+    {
+      "id": "sun-msk-version-eol",
+      "kind": "aws",
+      "steps": [
+        "In the Amazon MSK console, switch to the affected region and select the cluster named in this finding; its current Apache Kafka version shows on the Properties tab.",
+        "On the Properties tab, choose Upgrade under Apache Kafka version, and use View version compatibility to see the target versions MSK allows from the cluster's current one, since it does not support jumping to an arbitrary later version in one step and does not support downgrading afterward.",
+        "Pick the target version and start the upgrade; MSK performs it as a rolling per-broker replacement and blocks other cluster configuration changes until it finishes, though the cluster keeps serving produce and consume traffic throughout.",
+        "The broker upgrade does not upgrade your client applications; if you also plan to move to a newer client library, do that separately and confirm it against the new broker version first.",
+        "Confirm the new version shows on the Properties tab once the upgrade completes."
+      ],
+      "caveats": "MSK's own upgrade guidance calls for a replication factor of 3 or higher, minimum in-sync replicas no greater than replication factor minus 1, and at least one broker per Availability Zone in client connection strings before starting; a cluster below that, especially a replication factor of 1, can go offline or block production during the rolling upgrade."
+    },
+    {
+      "id": "sun-opensearch-engine-eol",
+      "kind": "aws",
+      "steps": [
+        "In the OpenSearch Service console, open Domains and select the domain named in this finding; its current engine version shows on the domain's overview page.",
+        "Take a manual snapshot of the domain first; it is the rollback path if the upgrade does not go as planned, since the upgrade itself cannot be reversed once started.",
+        "From Actions, choose Upgrade and run the pre-upgrade compatibility check without committing yet, which surfaces breaking changes such as deprecated mappings or removed plugins for the target version.",
+        "Once ready, choose Actions, Upgrade again, select the target version, and confirm; no other configuration changes can be made to the domain until the upgrade finishes.",
+        "OpenSearch Service performs the upgrade as a blue/green deployment to minimize downtime; expect the domain to be briefly unresponsive during the final cutover, then confirm the new engine version on the domain's overview page."
+      ],
+      "caveats": "The upgrade cannot be paused or canceled once started, so the pre-upgrade snapshot is the only way back if it does not go as planned."
+    },
+    {
+      "id": "sun-rds-ca-expiry",
+      "kind": "aws",
+      "steps": [
+        "In the RDS console, open Databases and select each instance named in this finding; on the Connectivity and security tab, find its Certificate authority and that CA's own expiry date, which is the date this finding reports. The DB instance certificate expiration date shown nearby is a different date and is not what this finding is about.",
+        "A routine server-certificate renewal under a CA that supports automatic rotation is no longer reported here at all, because RDS performs it with no customer action. If you see a pending server-certificate-rotation action on the Maintenance and backups tab, apply it from there or with apply-pending-maintenance-action; that is separate from this finding.",
+        "If the CA itself is expiring, first update each application or client's trusted certificate bundle to include the new CA; the RDS certificate bundle contains both the old and new CA, so connections keep working through the change.",
+        "Test the updated trust store against a non-production instance, then change the instance's CA from Modify, in the Connectivity section, or with the AWS CLI modify-db-instance and the ca-certificate-identifier option. By default the change waits for the next maintenance window; choosing Apply immediately runs it now and also applies any other modification already pending on the instance.",
+        "Whether the change restarts the instance depends on the engine version, which describe-db-engine-versions reports in its SupportsCertificateRotationWithoutRestart flag; a restart interrupts connections, so keep it in the maintenance window unless the expiry date forces it sooner.",
+        "Afterward, confirm client connections succeed and the new CA shows on the Connectivity and security tab, and remove the old CA from client trust stores only once every instance has moved."
+      ],
+      "caveats": "Changing the CA on the instance before updating the client's trust store breaks connections for any client that verifies the server certificate and trusts only the old CA; always update the client side first."
+    },
+    {
+      "id": "sun-rds-engine-eol",
+      "kind": "aws",
+      "steps": [
+        "In the RDS console, open Databases and select each instance or cluster this finding names to confirm its current engine version; for an Aurora cluster the engine version lives on the cluster itself, not on each instance in it.",
+        "Look up this engine's supported and deprecated versions in the Amazon RDS or Aurora documentation for that engine, since AWS sets and moves deprecation and end-of-support dates on its own schedule; do not treat a date from a previous run of this finding as still current.",
+        "Restore a recent snapshot to a separate test instance or cluster and upgrade that copy to a supported target version first, then validate the application against it. A major version upgrade can drop deprecated features, change default behavior, or need newer extension versions, and those problems are far cheaper to find on a test copy than in production.",
+        "Once the test upgrade checks out, take a fresh snapshot of the production instance or cluster as a rollback point. Where the engine supports it, an RDS Blue/Green Deployment is a lower-downtime alternative to an in-place upgrade, since it upgrades a full copy first and only cuts traffic over once that copy is healthy.",
+        "A major version upgrade causes an outage, a reboot at minimum and for a larger database potentially much longer, so schedule the production change for a maintenance window rather than during business hours.",
+        "From the resource's Modify action, select the target engine version and apply it inside that window, or, if you set up a Blue/Green Deployment, switch over from there instead.",
+        "Confirm the new engine version on the instance's or cluster's configuration, and verify application connections succeed before you close out the maintenance window."
+      ],
+      "caveats": "Once AWS's deprecation notice period ends, RDS schedules an automatic upgrade for any instance still on the deprecated version during its maintenance window, even with Auto minor version upgrade turned off, and that upgrade causes downtime; upgrading yourself first lets you test the target version and pick the moment rather than taking the version and window RDS applies."
+    },
+    {
+      "id": "sun-rds-pending",
+      "kind": "aws",
+      "steps": [
+        "In the RDS console, open Databases, turn on the Maintenance column from the list's column-preferences icon, and find the instance or cluster named in this finding showing required or available for the action.",
+        "Open that resource and check its Maintenance and backups tab for the Pending maintenance section, which lists the same action with more detail and, where AWS provides one, an auto-applied-after date.",
+        "Because applying a pending action, especially an engine upgrade or an OS update, can require a reboot and briefly interrupt connections, apply it during the instance's maintenance window rather than immediately unless there is a hard deadline. Check the action's status: a required action is applied by AWS automatically whatever you choose, while an available one is never applied automatically and waits indefinitely until you apply it, which is why this finding grades the two differently.",
+        "Apply the action from the Pending maintenance section's own control, or run the AWS CLI apply-pending-maintenance-action naming the resource identifier and this action's type.",
+        "Confirm the action clears from Pending maintenance once it completes, and check the instance's recent events for anything it reported during the change."
+      ]
+    },
+    {
+      "id": "threat-control-minor",
+      "kind": "aws",
+      "steps": [
+        "In the Security Hub CSPM console, switch to the Region named in this finding, open Controls, choose the Failed filter, and filter the table by severity to Low and Medium. In a cross-Region aggregation Region this page also reflects linked Regions.",
+        "Match each control ID listed in Affected to its row, then open that control. Its details page lists the control's active findings, one per failing resource, and each finding's Remediation section links to AWS's instructions for that control.",
+        "Remediate the resource per those instructions. If the control does not apply to your environment at all, disable it from the Controls page instead, which stops its security checks and archives its existing findings.",
+        "For an accepted exception on one resource, select that finding, choose Workflow status, set it to Suppressed, and enter the reason as a note.",
+        "Controls are re-evaluated on Security Hub CSPM's own schedule, so check the control's status again after its next evaluation rather than expecting an immediate change."
+      ],
+      "caveats": "A Suppressed workflow status covers only that one finding. It drops out of this scan, which reads only findings whose workflow status is New or Notified, but Security Hub CSPM still generates a new finding when another resource fails the same control. Disabling the control is what stops all of its findings, and for an account under central configuration only the delegated administrator can do that. Suppressing the finding in Opsybots instead only hides it from this dashboard and leaves the underlying Security Hub CSPM finding active."
+    },
+    {
+      "id": "threat-gd-minor",
+      "kind": "aws",
+      "steps": [
+        "In the GuardDuty console, switch to the affected region, open Findings, and filter Severity to Low and Medium.",
+        "Add a Finding type filter for one type at a time, and cross reference the resource ids listed in Affected to see which ones triggered each type.",
+        "For each finding type, confirm whether the activity is expected, such as a known scheduled job or an approved tool, or whether it needs the same investigation as any other GuardDuty finding.",
+        "Archive the findings you confirm as expected. For a pattern that recurs, also create a suppression rule scoped to that finding type and resource, either with Create suppression rule on the Suppression rules page or by adding those filter criteria on the Findings page and choosing Create suppression rule, so new matching findings are archived automatically."
+      ],
+      "caveats": "Archiving the finding in GuardDuty is what stops it from being reported again, since the scan only reads active, unarchived findings. A suppression rule archives only new findings that match it, so archive the current ones as well. In a multi-account GuardDuty setup only the administrator account can archive findings or create suppression rules. Suppressing the finding in Opsybots instead only hides it from this dashboard and leaves the underlying GuardDuty finding active."
+    },
+    {
+      "id": "threat-vuln-minor",
+      "kind": "aws",
+      "steps": [
+        "In the Amazon Inspector console, switch to the affected region, open Findings, and filter Severity to Low and Medium.",
+        "Look up each id listed in Affected. Depending on which unit reported the findings it is an ECR repository name, an EC2 instance id, or a Lambda function name.",
+        "For an ECR repository, rebuild its images on an updated base image, repush them, and delete superseded images that nothing still runs. For an EC2 instance, apply the pending patches or replace it from a current AMI. For a Lambda function, update its bundled dependencies and redeploy it.",
+        "Confirm in Inspector that the findings clear for that resource once the fix is deployed. Inspector closes a resource's findings when it is remediated, deleted or no longer eligible for scanning, so findings on old images left in a repository stay open until then."
+      ]
+    }
+  ]
+}

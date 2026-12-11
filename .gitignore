@@ -1,0 +1,68 @@
+# --- OS / editor ---
+.DS_Store
+*.swp
+# LibreOffice/Excel lock files
+.~lock.*#
+
+# --- Claude Code (per-user, not shared) ---
+.claude/settings.local.json
+
+# --- Python ---
+.venv/
+# cfn-lint's own virtual environment (make cfn-lint), apart from the agents' .venv
+.venv-cfn-lint/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+*.egg-info/
+dist/
+build/
+# uv.lock is COMMITTED and load-bearing: it is the single resolution both build tracks
+# install from (#254). Do not ignore it.
+
+# --- Node / Next.js (dashboard) ---
+node_modules/
+.next/
+*.tsbuildinfo
+next-env.d.ts
+
+# --- Secrets / env ---
+.env
+.env.*
+!.env.example
+# Multi-account: account→id:profile map is instance-specific; commit only the example.
+accounts.env
+!accounts.env.example
+# Dashboard registry: real file (.env.accounts.local) is ignored by .env.* above; keep the example.
+!.env.accounts.example
+*.pem
+# local scratch dir for webhook tfvars etc. — never commit
+secrets/
+
+# --- Terraform ---
+# State lives in the S3 backend; never commit local state, backups, plans, or the provider cache.
+**/.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+# Also catch plan files written without the .tfplan extension (e.g. `terraform plan -out tfplan-a`),
+# which embed the full state — including live secrets — and must never be committed.
+tfplan*
+**/tfplan*
+*.tfvars
+*.tfvars.json
+!*.tfvars.example
+# Keep the provider lockfile — it pins versions and SHOULD be committed.
+!.terraform.lock.hcl
+# Partial backend config is instance-specific; commit only backend.hcl.example.
+backend*.hcl
+
+# --- Agent local run output ---
+out/
+
+tools/ci-iam/baseline/*
+!tools/ci-iam/baseline/.gitkeep
+
+# release.yml's mirror job checks the public mirror out here; stage-tree.sh must not stage it.
+.mirror/

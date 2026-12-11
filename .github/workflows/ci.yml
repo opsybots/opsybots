@@ -1,0 +1,96 @@
+name: ci
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+# Every job only reads the repository; a push to main must not hand the jobs a token that can write.
+permissions:
+  contents: read
+
+jobs:
+  # The agent list is derived from agents.manifest.json rather than hardcoded, so a new agent
+  # cannot reach this repo without its tests running.
+  matrix:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      ids: ${{ steps.ids.outputs.ids }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: "3.12"
+      - id: ids
+        run: |
+          ids=$(python3 tools/manifest/manifest.py ids | tr ' ' '\n' | jq -R 'select(length>0)' | jq -sc .)
+          echo "ids=$ids" >> "$GITHUB_OUTPUT"
+
+  agents:
+    needs: matrix
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      # One broken agent must not mask the state of the others.
+      fail-fast: false
+      matrix:
+        agent: ${{ fromJson(needs.matrix.outputs.ids) }}
+    defaults:
+      run:
+        working-directory: agents/${{ matrix.agent }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: "3.12"
+      # A full version, not a floating major: setup-uv stopped publishing `@v8`/`@v9`/`@v10` tags
+      # at v8.0.0 on supply-chain grounds, so only full versions such as `@v10.3.0` exist.
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          enable-cache: false
+      # Pulls the shared lib as a path dependency via [tool.uv.sources], so the whole-repo
+      # checkout above is load-bearing.
+      - run: uv venv
+      - run: uv pip install -e ".[dev]"
+      - run: .venv/bin/pytest tests/ -q
+      - run: .venv/bin/ruff check .
+
+  terraform:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4
+      # Every stack is validated even after one fails, for the same reason the agent matrix
+      # above sets fail-fast: false. This runs under bash -eo pipefail, so without collecting
+      # the failures the first broken stack would abort the job and leave the rest unchecked,
+      # and you would find them one push at a time.
+      - name: Validate every stack
+        run: |
+          failed=""
+          for d in terraform/*/; do
+            compgen -G "$d"'*.tf' >/dev/null 2>&1 || continue
+            echo "== $d =="
+            if ! ( cd "$d" && terraform init -backend=false -input=false >/dev/null && terraform validate ); then
+              failed="$failed $d"
+            fi
+          done
+          if [ -n "$failed" ]; then
+            echo "::error::terraform validate failed for:$failed"
+            exit 1
+          fi
+
+  # The release tooling ships too, and its tests run here because anyone can rebuild the agents' and the
+  # template functions' zips of a release with it (the dashboard's source is not in this tree).
+  release-tools:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: "3.12"
+      - run: pip install "pytest==$(python3 tools/manifest/uv_lock.py version pytest)" "botocore==$(python3 tools/manifest/uv_lock.py version botocore)" "pyyaml==$(python3 tools/manifest/uv_lock.py version pyyaml)"
+      - run: pip install "jsonschema==$(python3 tools/manifest/uv_lock.py version jsonschema)" "jsonschema-specifications==$(python3 tools/manifest/uv_lock.py version jsonschema-specifications)" "referencing==$(python3 tools/manifest/uv_lock.py version referencing)" "rpds-py==$(python3 tools/manifest/uv_lock.py version rpds-py)" "attrs==$(python3 tools/manifest/uv_lock.py version attrs)" "typing-extensions==$(python3 tools/manifest/uv_lock.py version typing-extensions)"
+      - run: python -m pytest tools/release/tests tools/build-artifacts/test_dist_info.py tools/build-artifacts/test_prune_unused.py tools/build-artifacts/test_license_file.py -q

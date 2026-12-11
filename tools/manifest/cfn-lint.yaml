@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: BUSL-1.1
+# cfn-lint's settings for every customer template (customer-edition install package decision 18):
+# every template, linted against each home region's resource specifications, so a resource type one
+# region lacks fails here rather than in a customer's stack.
+templates:
+  - cloudformation/*.yaml
+regions:
+  - us-east-1
+  - us-west-2
+  - eu-west-1
+  - eu-central-1
+  - ap-southeast-2
+  - ap-northeast-1

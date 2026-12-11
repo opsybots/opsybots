@@ -1,0 +1,439 @@
+{
+  "practices": [
+    {
+      "id": "cloudtrail-all-regions",
+      "label": "CloudTrail is recording in every region, with log file validation, KMS encryption and CloudWatch Logs integration",
+      "why": "Without a complete, tamper-evident trail there is no trustworthy record of who changed what in the account.",
+      "pillar": "security",
+      "checks": [
+        { "agent": "security-scanner", "check": "cloudtrail_posture" }
+      ],
+      "references": [
+        { "framework": "cis-aws-3.0", "id": "3.1" },
+        { "framework": "fsbp", "id": "CloudTrail.1" }
+      ]
+    },
+    {
+      "id": "guardduty-threat-detection",
+      "label": "GuardDuty is enabled with every detection source switched on",
+      "why": "Without it, credential misuse, crypto mining and malware run in the account until somebody outside reports them.",
+      "pillar": "security",
+      "checks": [
+        { "agent": "security-scanner", "check": "guardduty_enabled" },
+        { "agent": "security-scanner", "check": "guardduty_feature_coverage" }
+      ],
+      "references": [
+        { "framework": "fsbp", "id": "GuardDuty.1" }
+      ]
+    },
+    {
+      "id": "vpc-flow-logs",
+      "label": "Every VPC records flow logs",
+      "why": "Without flow logs there is no record of what talked to what, so a network investigation has nothing to read.",
+      "pillar": "security",
+      "checks": [
+        { "agent": "security-scanner", "check": "vpc_flow_logs_coverage" }
+      ],
+      "references": [
+        { "framework": "fsbp", "id": "EC2.6" }
+      ]
+    },
+    {
+      "id": "config-recording",
+      "label": "AWS Config is recording configuration changes",
+      "why": "Without a configuration history nobody can say what a resource looked like before it changed, or when it changed.",
+      "pillar": "security",
+      "checks": [
+        { "agent": "security-scanner", "check": "config_recorder_status" }
+      ],
+      "references": [
+        { "framework": "fsbp", "id": "Config.1" }
+      ]
+    },
+    {
+      "id": "external-access-analyzed",
+      "label": "IAM Access Analyzer is enabled and nothing is shared outside the account unintentionally",
+      "why": "Resource policies drift open quietly, and with no analyzer running the share is found by whoever uses it first.",
+      "pillar": "security",
+      "checks": [
+        { "agent": "security-scanner", "check": "access_analyzer_enabled" },
+        { "agent": "security-scanner", "check": "resource_policy_exposure" },
+        { "agent": "iam-auditor", "check": "access_analyzer" }
+      ],
+      "references": []
+    },
+    {
+      "id": "no-open-sensitive-ports",
+      "label": "No security group opens a sensitive or wide-open port range to the internet",
+      "why": "An administrative or database port reachable from 0.0.0.0/0 is found and attacked by automated scanners within minutes.",
+      "pillar": "security",
+      "checks": [
+        { "agent": "security-scanner", "check": "sg_internet_exposure" }
+      ],
+      "references": []
+    },
+    {
+      "id": "no-public-snapshots-or-images",
+      "label": "No snapshot or machine image is shared publicly",
+      "why": "A public snapshot or AMI can be copied by anyone, taking its data and any baked-in credentials with it.",
+      "pillar": "security",
+      "checks": [
+        { "agent": "security-scanner", "check": "public_ebs_snapshots" },
+        { "agent": "security-scanner", "check": "public_rds_snapshots" },
+        { "agent": "security-scanner", "check": "public_amis" }
+      ],
+      "references": []
+    },
+    {
+      "id": "imdsv2-required",
+      "label": "EC2 instances require IMDSv2",
+      "why": "With IMDSv1 still allowed, one server-side request forgery bug is enough to read an instance's role credentials.",
+      "pillar": "security",
+      "checks": [
+        { "agent": "security-scanner", "check": "ec2_imdsv1" }
+      ],
+      "references": [
+        { "framework": "fsbp", "id": "EC2.8" }
+      ]
+    },
+    {
+      "id": "rds-security-posture",
+      "label": "RDS databases are encrypted, unreachable from the internet, deletion protected, and keeping at least 7 days of backups",
+      "why": "An unencrypted or publicly reachable database puts its whole contents one mistake away from disclosure, and one with no deletion protection and barely any backup window is a single command from being gone for good. Encryption, deletion protection and backup retention are checked on standalone RDS instances only: on Aurora all three live on the DB cluster rather than the instance, and this check does not read cluster settings, so an Aurora estate is covered here for public accessibility alone.",
+      "pillar": "security",
+      "checks": [
+        { "agent": "security-scanner", "check": "rds_security_posture" }
+      ],
+      "references": []
+    },
+    {
+      "id": "kms-key-rotation",
+      "label": "Customer-managed KMS keys rotate automatically",
+      "why": "A key that never rotates leaves everything it has ever encrypted protected by the same key material.",
+      "pillar": "security",
+      "checks": [
+        { "agent": "security-scanner", "check": "kms_no_rotation" }
+      ],
+      "references": [
+        { "framework": "fsbp", "id": "KMS.4" }
+      ]
+    },
+    {
+      "id": "ecr-image-hygiene",
+      "label": "ECR repositories scan images on push and keep their tags immutable",
+      "why": "Without a scan on push a known-vulnerable image ships, and with mutable tags the image behind a reviewed tag can be swapped afterwards.",
+      "pillar": "security",
+      "checks": [
+        { "agent": "security-scanner", "check": "ecr_posture" }
+      ],
+      "references": []
+    },
+    {
+      "id": "elb-modern-tls",
+      "label": "No internet-facing Application or Network Load Balancer listener uses a TLS 1.0 or 1.1 era security policy",
+      "why": "A policy from that era keeps TLS 1.0 and its weak ciphers on offer to any client that asks for them.",
+      "pillar": "security",
+      "checks": [
+        { "agent": "security-scanner", "check": "elb_tls_policies" }
+      ],
+      "references": []
+    },
+    {
+      "id": "s3-bucket-posture",
+      "label": "S3 buckets block public access and are encrypted, versioned and access logged",
+      "why": "A bucket that is public, unencrypted or unlogged turns one mistake into a disclosure nobody can reconstruct afterwards.",
+      "pillar": "security",
+      "checks": [
+        { "agent": "security-scanner", "check": "s3_posture" }
+      ],
+      "references": []
+    },
+    {
+      "id": "root-user-protected",
+      "label": "The root user has no access keys, has MFA, and is not used day to day",
+      "why": "Root cannot be restrained by any policy, so whoever holds a root credential owns the entire account.",
+      "pillar": "security",
+      "checks": [
+        { "agent": "iam-auditor", "check": "root_account" }
+      ],
+      "references": [
+        { "framework": "cis-aws-3.0", "id": "1.4" },
+        { "framework": "cis-aws-3.0", "id": "1.5" },
+        { "framework": "fsbp", "id": "IAM.4" },
+        { "framework": "fsbp", "id": "IAM.9" }
+      ]
+    },
+    {
+      "id": "console-mfa",
+      "label": "Every IAM user with a console password has MFA",
+      "why": "A password on its own is one phishing email away from an interactive session inside the account.",
+      "pillar": "security",
+      "checks": [
+        { "agent": "iam-auditor", "check": "users_no_mfa" }
+      ],
+      "references": [
+        { "framework": "cis-aws-3.0", "id": "1.10" },
+        { "framework": "fsbp", "id": "IAM.5" }
+      ]
+    },
+    {
+      "id": "unused-identities-removed",
+      "label": "Users, roles and access keys that have gone unused are removed",
+      "why": "A credential nobody uses is a credential nobody notices being used.",
+      "pillar": "security",
+      "checks": [
+        { "agent": "iam-auditor", "check": "users_stale" },
+        { "agent": "iam-auditor", "check": "users_deprovisioned_zombie" },
+        { "agent": "iam-auditor", "check": "access_keys_unused" },
+        { "agent": "iam-auditor", "check": "roles_unused" }
+      ],
+      "references": []
+    },
+    {
+      "id": "credentials-rotated",
+      "label": "Access keys and console passwords are rotated",
+      "why": "The longer a credential lives the more places it has been copied to, and the longer a leaked copy keeps working.",
+      "pillar": "security",
+      "checks": [
+        { "agent": "iam-auditor", "check": "access_keys_stale" },
+        { "agent": "iam-auditor", "check": "passwords_old" }
+      ],
+      "references": []
+    },
+    {
+      "id": "cross-account-external-id",
+      "label": "Roles trusted by other AWS accounts require an external ID",
+      "why": "Without one, anyone who learns the role ARN can have the trusted third party assume it on their behalf.",
+      "pillar": "security",
+      "checks": [
+        { "agent": "iam-auditor", "check": "cross_account_trust_no_extid" }
+      ],
+      "references": []
+    },
+    {
+      "id": "no-inline-wildcard-admin",
+      "label": "No user or role carries an inline policy granting full administrative access",
+      "why": "Admin granted inline is easy to miss in a policy review and cannot be revoked across principals in one move.",
+      "pillar": "security",
+      "checks": [
+        { "agent": "iam-auditor", "check": "inline_wildcard_admin" }
+      ],
+      "references": []
+    },
+    {
+      "id": "scoped-passrole",
+      "label": "iam:PassRole is granted on named roles, never on every role",
+      "why": "PassRole on Resource:* lets a low-privilege caller hand a service any role in the account, including an administrative one.",
+      "pillar": "security",
+      "checks": [
+        { "agent": "iam-auditor", "check": "passrole_wildcard" }
+      ],
+      "references": []
+    },
+    {
+      "id": "permissions-through-groups-and-roles",
+      "label": "IAM users take their permissions from groups and roles, not from inline policies",
+      "why": "Inline policies on users grant access that no single place shows and no single change revokes.",
+      "pillar": "security",
+      "checks": [
+        { "agent": "iam-auditor", "check": "users_inline_policies" }
+      ],
+      "references": []
+    },
+    {
+      "id": "iam-certificates-current",
+      "label": "No expired or expiring certificate is left in the IAM certificate store",
+      "why": "A certificate that lapses while it is still attached takes its endpoint down on the day it expires.",
+      "pillar": "security",
+      "checks": [
+        { "agent": "iam-auditor", "check": "server_certs" }
+      ],
+      "references": []
+    },
+    {
+      "id": "strong-password-policy",
+      "label": "The account enforces a strong IAM password policy",
+      "why": "With no account policy in place a user can choose a short password and keep reusing it.",
+      "pillar": "security",
+      "checks": [
+        { "agent": "iam-auditor", "check": "password_policy" }
+      ],
+      "references": []
+    },
+    {
+      "id": "lambda-supported-runtime",
+      "label": "Lambda functions run on a supported runtime",
+      "why": "AWS stops patching a deprecated runtime and then blocks creating and updating the function, so the code is frozen on an unpatched runtime. Existing functions keep being invoked, so the risk is unpatched code rather than an outage.",
+      "pillar": "operations",
+      "checks": [
+        { "agent": "sunset-scanner", "check": "lambda_runtimes" }
+      ],
+      "references": []
+    },
+    {
+      "id": "managed-engines-supported",
+      "label": "Managed database, cache, search and streaming engines run on a supported version",
+      "why": "Past end of support an engine stops getting the fixes a supported version gets, and AWS eventually moves it for you. How and when differs by service: MSK auto-upgrades a past-EOL cluster at any time with no notification, while RDS, ElastiCache, OpenSearch and EKS sell paid extended support first and act at the end of it.",
+      "pillar": "operations",
+      "checks": [
+        { "agent": "sunset-scanner", "check": "rds_engine_eol" },
+        { "agent": "sunset-scanner", "check": "elasticache_engine_eol" },
+        { "agent": "sunset-scanner", "check": "eks_version_eol" },
+        { "agent": "sunset-scanner", "check": "opensearch_engine_eol" },
+        { "agent": "sunset-scanner", "check": "msk_version_eol" }
+      ],
+      "references": []
+    },
+    {
+      "id": "rds-certificate-current",
+      "label": "No RDS instance is using a certificate authority that is about to expire",
+      "why": "When the CA lapses every client that verifies the server certificate stops being able to connect.",
+      "pillar": "operations",
+      "checks": [
+        { "agent": "sunset-scanner", "check": "rds_ca_expiry" }
+      ],
+      "references": []
+    },
+    {
+      "id": "maintenance-applied",
+      "label": "Maintenance AWS has scheduled or required is applied before its deadline",
+      "why": "Required maintenance is applied for you in the end, during AWS's window rather than one you picked. An optional action is different: AWS does not apply it automatically and it simply expires, so it needs a decision either way.",
+      "pillar": "operations",
+      "checks": [
+        { "agent": "sunset-scanner", "check": "rds_pending_maintenance" },
+        { "agent": "sunset-scanner", "check": "ec2_scheduled_events" },
+        { "agent": "sunset-scanner", "check": "elasticache_required_updates" },
+        { "agent": "sunset-scanner", "check": "aws_health_deprecations" }
+      ],
+      "references": []
+    },
+    {
+      "id": "databases-backed-up",
+      "label": "Databases and file systems have automated backups",
+      "why": "With no automatic recovery point, an accidental delete or a corrupt write is permanent.",
+      "pillar": "availability",
+      "checks": [
+        { "agent": "reliability-scanner", "check": "rds_backups" },
+        { "agent": "reliability-scanner", "check": "dynamodb_pitr" },
+        { "agent": "reliability-scanner", "check": "efs_backup" }
+      ],
+      "references": []
+    },
+    {
+      "id": "storage-restorable",
+      "label": "Volumes and buckets keep a restorable earlier copy",
+      "why": "An overwritten object or a lost volume has nothing to restore from unless a snapshot or a previous version exists.",
+      "pillar": "availability",
+      "checks": [
+        { "agent": "reliability-scanner", "check": "ebs_snapshot_coverage" },
+        { "agent": "reliability-scanner", "check": "s3_versioning" }
+      ],
+      "references": []
+    },
+    {
+      "id": "survives-one-az",
+      "label": "Workloads survive the loss of a single instance or Availability Zone",
+      "why": "A single-AZ database, cache, load balancer or scaling group turns one zone's bad day into your outage.",
+      "pillar": "availability",
+      "checks": [
+        { "agent": "reliability-scanner", "check": "rds_multi_az" },
+        { "agent": "reliability-scanner", "check": "elasticache_failover" },
+        { "agent": "reliability-scanner", "check": "asg_resilience" },
+        { "agent": "reliability-scanner", "check": "elb_single_az" }
+      ],
+      "references": []
+    },
+    {
+      "id": "failed-work-captured",
+      "label": "Failed asynchronous work lands in a dead-letter target",
+      "why": "A message or event that keeps failing is retried until it expires and is then gone, with nothing left to inspect.",
+      "pillar": "availability",
+      "checks": [
+        { "agent": "reliability-scanner", "check": "sqs_dlq" },
+        { "agent": "reliability-scanner", "check": "lambda_dlq" }
+      ],
+      "references": []
+    },
+    {
+      "id": "deletion-protection",
+      "label": "Stateful resources and the stacks that own them are protected from deletion",
+      "why": "One mistaken command or stack update can remove a database, a table or a load balancer that nothing puts back.",
+      "pillar": "availability",
+      "checks": [
+        { "agent": "reliability-scanner", "check": "rds_deletion_protection" },
+        { "agent": "reliability-scanner", "check": "elb_deletion_protection" },
+        { "agent": "reliability-scanner", "check": "dynamodb_deletion_protection" },
+        { "agent": "reliability-scanner", "check": "cfn_termination_protection" }
+      ],
+      "references": []
+    },
+    {
+      "id": "log-retention-set",
+      "label": "Every CloudWatch log group has an explicit retention period",
+      "why": "Logs kept forever by default cost more every month and leave no documented lifecycle to show an auditor.",
+      "pillar": "cost",
+      "checks": [
+        { "agent": "cost-watchdog", "check": "logs_no_retention" }
+      ],
+      "references": []
+    },
+    {
+      "id": "commitment-coverage",
+      "label": "Steady-state compute and database usage is covered by a commitment",
+      "why": "Predictable usage left on demand pays the full hourly list price for every hour it runs.",
+      "pillar": "cost",
+      "checks": [
+        { "agent": "commitment-scanner", "check": "savings_plans_coverage" },
+        { "agent": "commitment-scanner", "check": "database_coverage" }
+      ],
+      "references": []
+    },
+    {
+      "id": "commitments-used",
+      "label": "The Savings Plans and Reserved Instances already bought are being used, not left idle",
+      "why": "An unused commitment is paid for in full whether or not anything runs underneath it.",
+      "pillar": "cost",
+      "checks": [
+        { "agent": "commitment-scanner", "check": "savings_plans_utilization" },
+        { "agent": "commitment-scanner", "check": "rds_ri_utilization" }
+      ],
+      "references": []
+    },
+    {
+      "id": "capacity-keeps-up",
+      "label": "No RDS instance, DynamoDB table, Lambda function, burstable EC2 instance or SQS queue is running at its limit",
+      "why": "A saturated database, function, instance or queue turns extra load into latency and then into dropped work.",
+      "pillar": "performance",
+      "checks": [
+        { "agent": "performance-scanner", "check": "rds_cpu_saturation" },
+        { "agent": "performance-scanner", "check": "dynamodb_throttling" },
+        { "agent": "performance-scanner", "check": "lambda_throttle_and_timeout" },
+        { "agent": "performance-scanner", "check": "ec2_burst_credit_exhaustion" },
+        { "agent": "performance-scanner", "check": "sqs_backlog" }
+      ],
+      "references": []
+    },
+    {
+      "id": "scaling-configured",
+      "label": "Auto Scaling groups, ECS services and provisioned DynamoDB tables are configured to scale",
+      "why": "A fixed-size group, service or table cannot add capacity when the traffic arrives, however much room the account has.",
+      "pillar": "performance",
+      "checks": [
+        { "agent": "performance-scanner", "check": "asg_no_headroom" },
+        { "agent": "performance-scanner", "check": "ecs_no_autoscaling" },
+        { "agent": "performance-scanner", "check": "dynamodb_provisioned_no_autoscaling" }
+      ],
+      "references": []
+    },
+    {
+      "id": "cloudfront-in-front",
+      "label": "Public S3 website content is served through CloudFront",
+      "why": "Serving a website bucket directly sends every request to the origin region, with no edge cache in front of it.",
+      "pillar": "performance",
+      "checks": [
+        { "agent": "performance-scanner", "check": "cloudfront_absent" }
+      ],
+      "references": []
+    }
+  ]
+}

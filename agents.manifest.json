@@ -1,0 +1,16 @@
+{
+  "artifactVersion": "v1.0.0",
+  "homeRegions": ["us-east-1", "us-west-2", "eu-west-1", "eu-central-1", "ap-southeast-2", "ap-northeast-1"],
+  "signedTemplates": ["cloudformation/opsybots-dashboard.yaml", "cloudformation/opsybots-onboarding.yaml"],
+  "agents": [
+    { "id": "cost-watchdog", "package": "cost_watchdog", "label": "Cost Watchdog", "pillar": "cost", "cfnParam": "DeployCostWatchdog", "usesBedrock": true, "onboardable": true },
+    { "id": "iam-auditor", "package": "iam_auditor", "label": "IAM Auditor", "pillar": "security", "cfnParam": "DeployIamAuditor", "usesBedrock": true, "onboardable": true },
+    { "id": "security-scanner", "package": "security_scanner", "label": "Guardrail Auditor", "pillar": "security", "cfnParam": "DeploySecurityScanner", "usesBedrock": true, "onboardable": true },
+    { "id": "drift-watcher", "package": "drift_watcher", "label": "Drift Watcher", "pillar": "operations", "cfnParam": "DeployDriftWatcher", "usesBedrock": false, "onboardable": true },
+    { "id": "reliability-scanner", "package": "reliability_scanner", "label": "Reliability Scanner", "pillar": "availability", "cfnParam": "DeployReliabilityScanner", "usesBedrock": true, "onboardable": true },
+    { "id": "performance-scanner", "package": "performance_scanner", "label": "Performance Scanner", "pillar": "performance", "cfnParam": "DeployPerformanceScanner", "usesBedrock": true, "onboardable": true },
+    { "id": "commitment-scanner", "package": "commitment_scanner", "label": "Commitment Scanner", "pillar": "cost", "cfnParam": "DeployCommitmentScanner", "usesBedrock": true, "onboardable": true },
+    { "id": "sunset-scanner", "package": "sunset_scanner", "label": "Sunset Scanner", "pillar": "operations", "cfnParam": "DeploySunsetScanner", "usesBedrock": true, "onboardable": true },
+    { "id": "threat-scanner", "package": "threat_scanner", "label": "Threat Digest", "pillar": "security", "cfnParam": "DeployThreatScanner", "usesBedrock": true, "onboardable": true }
+  ]
+}

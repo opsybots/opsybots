@@ -1,0 +1,36 @@
+[project]
+name = "opsybots-agents"
+version = "0.1.0"
+description = "Shared building blocks for Opsybots DevOps agents (schema, S3, Slack, suppressions, severity)"
+license = "BUSL-1.1"
+requires-python = ">=3.12"
+dependencies = [
+    "boto3>=1.44.11",
+    "pydantic>=2.9.0",
+    "python-ulid>=3.0.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0.0",
+    "ruff>=0.7.0",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/opsybots_agents"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+# Pin the RULE SET, not the tool. Without this, `ruff>=0.7.0` lints against whatever the latest
+# ruff defaults to, so an upstream default change turns CI red with no repo change: ruff 0.16.0
+# expanded its defaults and broke agents-check on every PR (#212). These four are ruff's historical
+# default. Adopting further rules (DTZ and UP017 are genuinely worth it here) is a deliberate,
+# separate change.
+select = ["E4", "E7", "E9", "F"]
