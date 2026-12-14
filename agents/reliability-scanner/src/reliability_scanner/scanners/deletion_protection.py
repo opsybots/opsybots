@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from botocore.exceptions import ClientError
 
+from opsybots_agents.refusals import skip_if_refused
 from opsybots_agents.schema import Finding
 
 from ..severity import (
@@ -84,8 +85,10 @@ def scan_elb_deletion_protection(region: str, elbv2) -> list[Finding]:
     try:
         for page in elbv2.get_paginator("describe_load_balancers").paginate():
             lbs.extend(page.get("LoadBalancers", []))
-    except ClientError:
-        return []
+    except ClientError as e:
+        if skip_if_refused(e, "elasticloadbalancing:DescribeLoadBalancers"):
+            return []
+        raise
     unprotected: list[str] = []
     for lb in lbs:
         arn = lb["LoadBalancerArn"]
@@ -93,8 +96,12 @@ def scan_elb_deletion_protection(region: str, elbv2) -> list[Finding]:
             attrs = elbv2.describe_load_balancer_attributes(LoadBalancerArn=arn).get(
                 "Attributes", []
             )
-        except ClientError:
-            continue
+        except ClientError as e:
+            if e.response.get("Error", {}).get("Code") == "LoadBalancerNotFound":
+                continue  # deleted between the list and this read
+            if skip_if_refused(e, "elasticloadbalancing:DescribeLoadBalancerAttributes"):
+                continue
+            raise
         enabled = next(
             (a.get("Value") for a in attrs if a.get("Key") == "deletion_protection.enabled"),
             "false",
@@ -133,8 +140,12 @@ def scan_dynamodb_deletion_protection(region: str, dynamodb) -> list[Finding]:
     for name in names:
         try:
             desc = dynamodb.describe_table(TableName=name)
-        except ClientError:
-            continue
+        except ClientError as e:
+            if e.response.get("Error", {}).get("Code") == "ResourceNotFoundException":
+                continue  # deleted between the list and this read
+            if skip_if_refused(e, "dynamodb:DescribeTable"):
+                continue
+            raise
         if not desc.get("Table", {}).get("DeletionProtectionEnabled", False):
             unprotected.append(name)
     if not unprotected:
@@ -181,8 +192,15 @@ def scan_cfn_termination_protection(region: str, cfn) -> list[Finding]:
                     for page in cfn.get_paginator("describe_stacks").paginate(StackName=name)
                     for s in page.get("Stacks", [])
                 ]
-            except ClientError:
-                continue
+            except ClientError as e:
+                err = e.response.get("Error", {})
+                if err.get("Code") == "ValidationError" and "does not exist" in err.get(
+                    "Message", ""
+                ):
+                    continue  # the stack was deleted between the list and this read
+                if skip_if_refused(e, "cloudformation:DescribeStacks"):
+                    continue
+                raise
             prot = detail[0].get("EnableTerminationProtection", False) if detail else False
         if not prot:
             unprotected.append(name)

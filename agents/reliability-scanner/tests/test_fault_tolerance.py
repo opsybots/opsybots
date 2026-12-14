@@ -195,10 +195,39 @@ def test_a_denied_get_policy_fails_soft():
     # A customer whose CloudFormation stack predates the lambda:GetPolicy grant. The finding must
     # survive at its pre-#322 severity rather than the scanner dying and reporting zero findings
     # for every other check in the run.
+    from opsybots_agents.refusals import capture_refusals
+
     lam = _FakeLambda([{"FunctionName": "worker"}], {}, {"worker": "AccessDeniedException"})
-    findings = scan_lambda_dlq("us-east-1", lam)
+    with capture_refusals() as rec:
+        findings = scan_lambda_dlq("us-east-1", lam)
     assert len(findings) == 1 and findings[0].severity == "low"
     assert findings[0].resource.ids == ["worker"]
+    assert rec == {"lambda:GetPolicy": 1}
+
+
+def test_a_denied_get_policy_among_readable_ones_records_only_the_denied():
+    from opsybots_agents.refusals import capture_refusals
+    from reliability_scanner.scanners import scan_lambda_dlq
+
+    lam = _FakeLambda(
+        [{"FunctionName": "a"}, {"FunctionName": "b"}],
+        {},
+        {"a": "AccessDeniedException", "b": json.dumps({"Statement": []})},
+    )
+    with capture_refusals() as rec:
+        findings = scan_lambda_dlq("us-east-1", lam)
+    assert len(findings) == 1 and set(findings[0].resource.ids) == {"a", "b"}
+    assert rec == {"lambda:GetPolicy": 1}
+
+
+def test_a_function_with_no_policy_records_no_refusal():
+    from opsybots_agents.refusals import capture_refusals
+    from reliability_scanner.scanners import scan_lambda_dlq
+
+    lam = _FakeLambda([{"FunctionName": "worker"}], {}, {})
+    with capture_refusals() as rec:
+        scan_lambda_dlq("us-east-1", lam)
+    assert rec == {}
 
 
 def test_a_real_api_failure_still_raises():

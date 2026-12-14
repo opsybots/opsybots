@@ -3,6 +3,8 @@ from datetime import date, datetime, timezone
 
 from botocore.exceptions import ClientError
 
+from opsybots_agents.refusals import capture_refusals
+
 from sunset_scanner.scanners.maintenance import scan_aws_health_deprecations
 from sunset_scanner.scanners.maintenance import (
     scan_ec2_scheduled_events,
@@ -311,8 +313,23 @@ def test_an_unreadable_service_update_list_keeps_the_cautious_answer():
             {"Error": {"Code": "AccessDeniedException"}}, "DescribeServiceUpdates"
         ),
     )
-    findings = scan_elasticache_required_updates("us-east-1", ec, now=date(2026, 1, 1))
+    with capture_refusals() as rec:
+        findings = scan_elasticache_required_updates("us-east-1", ec, now=date(2026, 1, 1))
     assert findings[0].metadata["forced"] is True
+    assert rec == {"elasticache:DescribeServiceUpdates": 1}
+
+
+def test_a_throttled_service_update_list_raises():
+    import pytest
+
+    ec = _FakeElastiCacheWithServiceUpdates(
+        [_update_action()],
+        service_updates_error=ClientError(
+            {"Error": {"Code": "ThrottlingException"}}, "DescribeServiceUpdates"
+        ),
+    )
+    with capture_refusals(), pytest.raises(ClientError):
+        scan_elasticache_required_updates("us-east-1", ec, now=date(2026, 1, 1))
 
 
 def test_an_update_absent_from_the_service_update_list_keeps_the_cautious_answer():
@@ -379,7 +396,21 @@ class _FakeHealthNoSub:
 
 def test_health_subscription_required_returns_empty():
     # No Business/Enterprise support: must skip cleanly, not raise.
-    assert scan_aws_health_deprecations(_FakeHealthNoSub(), now=date(2026, 1, 1)) == []
+    # It is an ANSWER (no permission fixes it), so nothing is recorded as refused.
+    with capture_refusals() as rec:
+        assert scan_aws_health_deprecations(_FakeHealthNoSub(), now=date(2026, 1, 1)) == []
+    assert rec == {}
+
+
+def test_health_describe_events_refusal_is_recorded_by_run_scan_not_swallowed():
+    class _Denied:
+        def get_paginator(self, name):
+            raise ClientError({"Error": {"Code": "AccessDeniedException"}}, "DescribeEvents")
+
+    import pytest
+
+    with pytest.raises(ClientError):
+        scan_aws_health_deprecations(_Denied(), now=date(2026, 1, 1))
 
 
 class _FakeHealthOtherError:
@@ -427,7 +458,7 @@ class _FakeHealthEntities:
         assert name == "describe_affected_entities"
         if self._fail:
             raise ClientError(
-                {"Error": {"Code": "ThrottlingException"}}, "DescribeAffectedEntities"
+                {"Error": {"Code": "AccessDeniedException"}}, "DescribeAffectedEntities"
             )
         return _EntityPaginator(self._by_arn, self.entity_chunk_sizes)
 
@@ -479,11 +510,78 @@ def test_fetch_affected_entities_chunks_at_ten_arns():
     assert len(resolved) == 25 and unresolved == set()
 
 
-def test_fetch_affected_entities_reports_failures_instead_of_raising():
-    health = _FakeHealthEntities({"a1": ["e1"]}, fail_entities=True)
-    resolved, unresolved = _fetch_affected_entities(health, ["a1"])
-    assert unresolved == {"a1"}
+def test_fetch_affected_entities_records_a_refusal_and_reports_it_unresolved():
+    health = _FakeHealthEntities({"a1": ["e1"], "a2": ["e2"]}, fail_entities=True)
+    with capture_refusals() as rec:
+        resolved, unresolved = _fetch_affected_entities(health, ["a1", "a2"])
+    assert unresolved == {"a1", "a2"}
     assert resolved["a1"] == []
+    assert rec == {"health:DescribeAffectedEntities": 2}
+
+
+def test_fetch_affected_entities_throttling_raises():
+    import pytest
+
+    class _Throttled:
+        def get_paginator(self, name):
+            raise ClientError(
+                {"Error": {"Code": "ThrottlingException"}}, "DescribeAffectedEntities"
+            )
+
+    with capture_refusals(), pytest.raises(ClientError):
+        _fetch_affected_entities(_Throttled(), ["a1"])
+
+
+class _RefusingDetails:
+    def __init__(self, code):
+        self._code = code
+
+    def describe_event_details(self, eventArns):
+        raise ClientError({"Error": {"Code": self._code, "Message": "x"}}, "DescribeEventDetails")
+
+
+def test_fetch_event_details_whole_refusal_records_the_action():
+    with capture_refusals() as rec:
+        assert _fetch_event_details(_RefusingDetails("AccessDeniedException"), ["a", "b"]) == {}
+    assert rec == {"health:DescribeEventDetails": 2}
+
+
+def test_fetch_event_details_one_chunk_refused_among_readable():
+    class _Mixed(_FakeHealthEntities):
+        def describe_event_details(self, eventArns):
+            if "a0" in eventArns:
+                raise ClientError(
+                    {"Error": {"Code": "AccessDeniedException"}}, "DescribeEventDetails"
+                )
+            return super().describe_event_details(eventArns)
+
+    arns = [f"a{i}" for i in range(12)]
+    health = _Mixed({}, details={a: f"d {a}" for a in arns})
+    with capture_refusals() as rec:
+        got = _fetch_event_details(health, arns)
+    assert set(got) == {"a10", "a11"}
+    assert rec == {"health:DescribeEventDetails": 10}
+
+
+def test_fetch_event_details_throttling_raises():
+    import pytest
+
+    with capture_refusals(), pytest.raises(ClientError):
+        _fetch_event_details(_RefusingDetails("ThrottlingException"), ["a"])
+
+
+def test_a_refused_health_event_details_read_is_recorded_by_the_full_scan():
+    class _H(_FakeHealthFull):
+        def describe_event_details(self, eventArns):
+            raise ClientError({"Error": {"Code": "AccessDeniedException"}}, "DescribeEventDetails")
+
+    health = _H(
+        events=[_event("arn:x", "AWS_LAMBDA_PLANNED_LIFECYCLE_EVENT", _dt(2026, 8, 5))],
+        entities={"arn:x": ["arn:aws:lambda:x"]},
+    )
+    with capture_refusals() as rec:
+        scan_aws_health_deprecations(health, now=date(2026, 8, 3))
+    assert rec == {"health:DescribeEventDetails": 1}
 
 
 def test_fetch_event_details_chunks_at_ten_arns():
@@ -509,7 +607,7 @@ class _FakeHealthFull:
         assert name == "describe_affected_entities"
         if self._fail:
             raise ClientError(
-                {"Error": {"Code": "ThrottlingException"}}, "DescribeAffectedEntities"
+                {"Error": {"Code": "AccessDeniedException"}}, "DescribeAffectedEntities"
             )
         return _EntityPaginator(self._entities, [])
 
@@ -627,7 +725,9 @@ def test_unresolved_entities_keep_the_finding_and_disclose_the_gap():
         events=[_event("arn:x", "AWS_LAMBDA_PLANNED_LIFECYCLE_EVENT", _dt(2026, 8, 5))],
         fail_entities=True,
     )
-    findings = scan_aws_health_deprecations(health, now=date(2026, 8, 3))
+    with capture_refusals() as rec:
+        findings = scan_aws_health_deprecations(health, now=date(2026, 8, 3))
+    assert rec == {"health:DescribeAffectedEntities": 1}
     f = findings[0]
     assert "entities-unresolved" in f.tags
     assert f.resource.ids == ["arn:x"]

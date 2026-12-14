@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from botocore.exceptions import ClientError
 
+from opsybots_agents.refusals import skip_if_refused
 from opsybots_agents.schema import Finding
 
 from ..severity import (
@@ -80,8 +81,10 @@ def scan_elasticache_failover(region: str, elasticache) -> list[Finding]:
     try:
         for page in elasticache.get_paginator("describe_replication_groups").paginate():
             groups.extend(page.get("ReplicationGroups", []))
-    except ClientError:
-        return []
+    except ClientError as e:
+        if skip_if_refused(e, "elasticache:DescribeReplicationGroups"):
+            return []
+        raise
     no_failover = [
         g["ReplicationGroupId"]
         for g in groups
@@ -162,8 +165,10 @@ def scan_elb_single_az(region: str, elbv2) -> list[Finding]:
     try:
         for page in elbv2.get_paginator("describe_load_balancers").paginate():
             lbs.extend(page.get("LoadBalancers", []))
-    except ClientError:
-        return []
+    except ClientError as e:
+        if skip_if_refused(e, "elasticloadbalancing:DescribeLoadBalancers"):
+            return []
+        raise
     single: list[str] = []
     raw: list[dict] = []
     for lb in lbs:

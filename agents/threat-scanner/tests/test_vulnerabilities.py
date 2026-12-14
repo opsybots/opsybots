@@ -2,6 +2,7 @@
 import pytest
 from botocore.exceptions import ClientError, ReadTimeoutError
 
+from opsybots_agents.refusals import capture_refusals
 from threat_scanner.scanners.vulnerabilities import scan_inspector_vulnerabilities
 
 
@@ -420,9 +421,55 @@ def test_account_aggregation_failure_is_not_fatal():
             ]
         }
     )
-    out = scan_inspector_vulnerabilities("us-east-1", inspector)
+    with capture_refusals() as rec:
+        out = scan_inspector_vulnerabilities("us-east-1", inspector)
     assert [f for f in out if "repository" in f.tags]
     assert not [f for f in out if "reconciliation" in f.tags]
+    # The refusal is recorded (the reconciliation could not run), and the unit findings stay.
+    assert rec == {"inspector2:ListFindingAggregations": 1}
+
+
+def test_a_refused_code_repository_read_is_recorded_and_the_gap_still_reports():
+    class _NoCode(_FakeInspector):
+        def list_finding_aggregations(self, **kwargs):
+            if kwargs["aggregationType"] == "CODE_REPOSITORY":
+                raise ClientError(
+                    {"Error": {"Code": "AccessDeniedException"}}, "ListFindingAggregations"
+                )
+            return super().list_finding_aggregations(**kwargs)
+
+    inspector = _NoCode(
+        by_type={
+            "REPOSITORY": [
+                {"repository": "ui", "affectedImages": 1, "severityCounts": _counts(critical=5)}
+            ],
+            "ACCOUNT": [{"severityCounts": _counts(critical=900)}],
+        }
+    )
+    with capture_refusals() as rec:
+        out = scan_inspector_vulnerabilities("us-east-1", inspector)
+    assert len([f for f in out if "reconciliation" in f.tags]) == 1
+    assert rec == {"inspector2:ListFindingAggregations": 1}
+
+
+def test_a_refused_account_status_read_is_recorded_not_passed():
+    class _Denied(_FakeInspector):
+        def batch_get_account_status(self):
+            raise ClientError({"Error": {"Code": "AccessDeniedException"}}, "BatchGetAccountStatus")
+
+    with capture_refusals() as rec:
+        assert scan_inspector_vulnerabilities("us-east-1", _Denied()) == []
+    assert rec == {"inspector2:BatchGetAccountStatus": 1}
+
+
+def test_throttling_on_the_account_status_read_raises():
+    class _Throttled(_FakeInspector):
+        def batch_get_account_status(self):
+            raise ClientError({"Error": {"Code": "ThrottlingException"}}, "BatchGetAccountStatus")
+
+    with capture_refusals() as rec, pytest.raises(ClientError):
+        scan_inspector_vulnerabilities("us-east-1", _Throttled())
+    assert rec == {}
 
 
 def test_layer_rows_are_not_added_to_the_reconciliation_total():

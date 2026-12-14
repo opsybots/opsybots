@@ -5,10 +5,11 @@ import json
 
 from botocore.exceptions import ClientError
 
+from opsybots_agents.refusals import skip_if_refused
 from opsybots_agents.schema import Finding
 
 from ..severity import LAMBDA_NO_FAILURE_HANDLING, SQS_NO_DLQ
-from ._common import _candidate, is_access_denied, signals_for
+from ._common import _candidate, signals_for
 
 _DLQ_NAME_HINTS = ("-dlq", "_dlq", "-dead-letter", "-deadletter", "dead-letter")
 
@@ -79,8 +80,9 @@ def _resource_policy(lambda_client, name: str) -> str:
     except ClientError as e:
         if e.response.get("Error", {}).get("Code") == "ResourceNotFoundException":
             return ""  # no resource policy attached
-        if is_access_denied(e):
-            # A customer whose stack predates the lambda:GetPolicy grant. Fail SOFT: the finding
+        if skip_if_refused(e, "lambda:GetPolicy"):
+            # A customer whose stack predates the lambda:GetPolicy grant. The refusal is recorded
+            # so the check reads "not verified", and the finding fails SOFT: the finding
             # still reports every function, it just cannot confirm which are async, which is
             # exactly the pre-#322 behaviour. Raising here would lose the whole scanner over a
             # permission gap and report zero findings for every other check it runs.

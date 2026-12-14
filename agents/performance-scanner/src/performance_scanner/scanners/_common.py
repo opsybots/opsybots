@@ -6,6 +6,7 @@ from typing import Any
 
 from botocore.exceptions import ClientError
 
+from opsybots_agents.refusals import skip_if_refused
 from opsybots_agents.schema import Evidence, Finding, Recommendation, Resource, Severity
 
 # Name substrings / env-tag values that mark a resource as production. The LLM does the real
@@ -13,23 +14,6 @@ from opsybots_agents.schema import Evidence, Finding, Recommendation, Resource, 
 _PROD_TOKENS = ("prod", "production", "prd", "live")
 _ENV_TAG_KEYS = ("environment", "env", "stage", "tier")
 _PROD_TAG_VALUES = ("prod", "production", "prd")
-
-# The three shapes AWS uses to say "you may not read this resource". S3 answers AccessDenied,
-# most modern JSON services AccessDeniedException, EC2-family APIs UnauthorizedOperation.
-_ACCESS_DENIED_CODES = frozenset({"AccessDenied", "AccessDeniedException", "UnauthorizedOperation"})
-
-
-def is_access_denied(err: ClientError) -> bool:
-    """True when the caller is not permitted to read THIS resource.
-
-    A scanner that enumerates a service account-wide and then calls a per-resource API will
-    meet resources it may not read: an explicit Deny in a permissions boundary, a restrictive
-    resource policy, a bucket owned by another team. Callers skip those and keep scanning; any
-    other ClientError (throttling, a genuine API failure) is re-raised so a real problem still
-    surfaces as a scanner error. Losing the whole scanner to one denied resource is the false
-    all-clear shape, since it reports zero findings for every OTHER resource too.
-    """
-    return err.response.get("Error", {}).get("Code", "") in _ACCESS_DENIED_CODES
 
 
 def _tag_value(tags: list[dict] | None, key: str) -> str | None:
@@ -93,8 +77,11 @@ def metric_stat(
         kwargs["Statistics"] = [stat]
     try:
         resp = cloudwatch.get_metric_statistics(**kwargs)
-    except ClientError:
-        return None
+    except ClientError as e:
+        # One helper feeds five checks; the refusal is recorded under whichever scan is running.
+        if skip_if_refused(e, "cloudwatch:GetMetricStatistics"):
+            return None
+        raise  # throttling / genuine API failure: per-scanner error (partial run)
     pts = resp.get("Datapoints") or []
     if not pts:
         return None

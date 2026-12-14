@@ -1,6 +1,10 @@
 # SPDX-License-Identifier: BUSL-1.1
 from datetime import date, datetime, timezone
 
+import pytest
+from botocore.exceptions import ClientError
+
+from opsybots_agents.refusals import capture_refusals
 from sunset_scanner.scanners.certificate import scan_rds_ca_expiry
 
 
@@ -151,11 +155,9 @@ def test_a_ca_expiring_beyond_the_horizon_is_silent():
     assert scan_rds_ca_expiry("us-east-1", rds, now=date(2026, 1, 1)) == []
 
 
-def test_an_unreadable_certificate_list_reports_nothing_rather_than_guessing():
-    """Fails soft in the SAFE direction: with no CA data the check cannot claim a forced
-    deadline, so it drops to the unforced band rather than keeping the old false urgency."""
-    from botocore.exceptions import ClientError
-
+def test_a_refused_certificate_list_reports_nothing_and_records_the_refusal():
+    """Whole refusal: with no CA data the check cannot claim a deadline, so it reports nothing,
+    and the refused read is recorded so the check reads "not verified" instead of passing."""
     rds = _FakeRDS(
         [
             {
@@ -165,5 +167,19 @@ def test_an_unreadable_certificate_list_reports_nothing_rather_than_guessing():
         ],
         certificates_error=ClientError({"Error": {"Code": "AccessDenied"}}, "DescribeCertificates"),
     )
-    findings = scan_rds_ca_expiry("us-east-1", rds, now=date(2026, 1, 1))
+    with capture_refusals() as rec:
+        findings = scan_rds_ca_expiry("us-east-1", rds, now=date(2026, 1, 1))
     assert findings == []
+    assert rec == {"rds:DescribeCertificates": 1}
+
+
+def test_a_throttled_certificate_list_raises():
+    rds = _FakeRDS(
+        [],
+        certificates_error=ClientError(
+            {"Error": {"Code": "ThrottlingException", "Message": "slow"}}, "DescribeCertificates"
+        ),
+    )
+    with capture_refusals() as rec, pytest.raises(ClientError):
+        scan_rds_ca_expiry("us-east-1", rds, now=date(2026, 1, 1))
+    assert rec == {}

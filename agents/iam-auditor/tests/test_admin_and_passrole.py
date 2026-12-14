@@ -3,6 +3,7 @@ from botocore.exceptions import ClientError
 
 from iam_auditor import scanners
 from iam_auditor.scanners import IamContext
+from opsybots_agents.refusals import capture_refusals
 
 _ADMIN_DOC = {
     "Version": "2012-10-17",
@@ -237,12 +238,18 @@ def test_a_user_with_only_inactive_extra_credentials_is_still_a_zombie():
     assert [f.finding_id for f in findings] == ["iam-users-deprovisioned-zombie"]
 
 
-def test_a_denied_extra_credential_read_keeps_the_pre_fix_behaviour():
-    """Fails soft. The added calls are an enrichment, and losing the whole scanner over one
-    denied read would be far worse than the undercount being fixed."""
-    ctx = _zombie_ctx(_zombie_row(), _FakeIamCreds(errors=("ssh", "service")))
-    findings = scanners.scan_deprovisioned_users(ctx)
-    assert [f.finding_id for f in findings] == ["iam-users-deprovisioned-zombie"]
+def test_a_denied_extra_credential_read_is_recorded_and_the_user_is_not_called_a_zombie():
+    """A refused read means the user is not provably dormant, so the scanner records the refusal
+    (the check reads "not verified") instead of saying "safe to delete outright". Whole-refusal
+    and one-among-many shapes live in test_refused_reads."""
+    for errors, action in (
+        (("ssh",), "iam:ListSSHPublicKeys"),
+        (("service",), "iam:ListServiceSpecificCredentials"),
+    ):
+        ctx = _zombie_ctx(_zombie_row(), _FakeIamCreds(errors=errors))
+        with capture_refusals() as rec:
+            assert scanners.scan_deprovisioned_users(ctx) == []
+        assert rec == {action: 1}
 
 
 def test_no_iam_client_skips_the_extra_credential_check():

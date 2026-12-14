@@ -3073,7 +3073,225 @@ def run_checks(repo_root: Path, *, online: bool = False, head_status=_http_head_
                     f"`{CFN_ARTIFACT_BUCKET_IF}`, so a pre-release build cannot be deployed to it"
                 )
 
+    # Check 26: every IAM action an agent records as refused is granted by that agent's role.
+    # A scanner that reports "not verified" for a refused read is only honest if the role it
+    # runs under is meant to have that read: the action named in skip_if_refused / record_refusal
+    # is the action the template should grant, so a typo or a never-granted action would make a
+    # check read "not verified" forever on a perfectly configured account. Literal actions only;
+    # a computed one is unreviewable, so it fails unless _REFUSAL_ACTION_EXEMPT names it.
+    refusal_exemptions_used: set[tuple[str, str]] = set()
+    refusal_files_seen: set[str] = set()
+    if agents_src.exists():
+        for py in sorted(agents_src.glob("*/src/**/*.py")):
+            if "test" in py.parts:
+                continue
+            rel = py.relative_to(repo_root)
+            agent_id = py.relative_to(agents_src).parts[0]
+            try:
+                tree = ast.parse(py.read_text())
+            except SyntaxError as e:
+                errors.append(f"check 26: could not parse {rel}: {e}")
+                continue
+            refusal_files_seen.add(rel.as_posix())
+            role_block = _cfn_role_block(cfn, agent_id)
+            granted = (
+                {a.lower() for a in _iam_actions(_strip_yaml_comments(role_block))}
+                if role_block is not None
+                else None
+            )
+            for lineno, func, arg in _refusal_call_sites(tree):
+                if isinstance(arg, ast.Constant) and isinstance(arg.value, str):
+                    if granted is None:
+                        continue  # Check 3 reports the missing role
+                    action = arg.value.lower()
+                    if not any(fnmatch.fnmatchcase(action, g) for g in granted):
+                        errors.append(
+                            f"check 26: agent {agent_id}: {rel}:{lineno} records a refusal of "
+                            f"{arg.value}, which the CFN {agent_id} role does not grant. Grant it "
+                            "in the template (and terraform), or correct the action name."
+                        )
+                    continue
+                key = (rel.as_posix(), func)
+                if key in _REFUSAL_ACTION_EXEMPT:
+                    refusal_exemptions_used.add(key)
+                    continue
+                shown = ast.unparse(arg)[:60] if arg is not None else "no action argument"
+                errors.append(
+                    f"check 26: agent {agent_id}: {rel}:{lineno} records a refusal with an action "
+                    f"check 26 cannot read ({shown}). Pass a string literal, or add "
+                    f"({rel.as_posix()!r}, {func!r}) to _REFUSAL_ACTION_EXEMPT with the reason."
+                )
+    # Agents ship whole, so an entry whose file is gone is stale like any other. Only a fixture
+    # tree with no agents directory at all says nothing about the map.
+    for key in sorted(set(_REFUSAL_ACTION_EXEMPT) - refusal_exemptions_used):
+        if not agents_src.exists():
+            break
+        reason = (
+            "no longer records a refusal with a non-literal action"
+            if key[0] in refusal_files_seen
+            else "does not exist in this tree"
+        )
+        errors.append(
+            f"check 26: _REFUSAL_ACTION_EXEMPT has an entry for {key[1]} in {key[0]}, which "
+            f"{reason}. Delete the entry."
+        )
+
+    # Check 27: no `except` clause that catches ClientError may swallow it (#903). A handler must
+    # raise, or record the refusal through the same helpers Check 26 reads, or be listed in
+    # _CLIENT_ERROR_HANDLER_EXEMPTIONS with the reason it is a deliberate answer. A swallowed access
+    # denial wrote a `success` run with zero findings. Bare `except Exception:` is out of scope.
+    swallow_used: set[tuple[str, str]] = set()
+    swallow_files_seen: set[str] = set()
+    swallow_roots = [*sorted(agents_src.glob("*/src")), repo_root / "shared" / "opsybots_agents" / "src"]
+    for src_root in swallow_roots:
+        if not src_root.is_dir():
+            continue
+        for py in sorted(src_root.rglob("*.py")):
+            if "test" in py.parts:
+                continue
+            rel = py.relative_to(repo_root)
+            try:
+                tree = ast.parse(py.read_text())
+            except SyntaxError as e:
+                errors.append(f"check 27: could not parse {rel}: {e}")
+                continue
+            swallow_files_seen.add(rel.as_posix())
+            for lineno, func in _swallowing_client_error_handlers(tree):
+                key = (rel.as_posix(), func)
+                if key in _CLIENT_ERROR_HANDLER_EXEMPTIONS:
+                    swallow_used.add(key)
+                    continue
+                errors.append(
+                    f"check 27: {rel}:{lineno} in {func}: an `except` that catches ClientError "
+                    "neither raises nor records the refusal (skip_if_refused / record_refusal), so "
+                    "an access denial would read as a pass. Re-raise what you do not answer, or add "
+                    f"({rel.as_posix()!r}, {func!r}) to _CLIENT_ERROR_HANDLER_EXEMPTIONS with the reason."
+                )
+    for key in sorted(set(_CLIENT_ERROR_HANDLER_EXEMPTIONS) - swallow_used):
+        if not agents_src.exists():
+            break
+        reason = (
+            "no longer holds a ClientError handler that swallows it"
+            if key[0] in swallow_files_seen
+            else "does not exist in this tree"
+        )
+        errors.append(
+            f"check 27: _CLIENT_ERROR_HANDLER_EXEMPTIONS has an entry for {key[1]} in {key[0]}, "
+            f"which {reason}. Delete the entry."
+        )
+
     return errors
+
+
+# One (file, function) entry exempts every ClientError handler in that function. A handler that
+# catches an alias (`except CE:` after `import ClientError as CE`) is invisible to Check 27, so
+# write `ClientError`.
+# Check 27 allowlist, keyed by (repo-relative file, enclosing function name) with the reason the
+# handler is a deliberate answer. An entry that excuses nothing is reported as stale.
+_CLIENT_ERROR_HANDLER_EXEMPTIONS: dict[tuple[str, str], str] = {}
+
+
+def _catches_client_error(type_node: ast.expr | None) -> bool:
+    """True when an except clause's type is ClientError, bare name or attribute, alone or in a tuple."""
+    if type_node is None:
+        return False
+    if isinstance(type_node, ast.Tuple):
+        return any(_catches_client_error(e) for e in type_node.elts)
+    if isinstance(type_node, ast.Name):
+        return type_node.id == "ClientError"
+    return isinstance(type_node, ast.Attribute) and type_node.attr == "ClientError"
+
+
+def _handler_answers_refusal(handler: ast.ExceptHandler) -> bool:
+    """A raise, or a refusal-recording call (Check 26's recogniser), anywhere in the handler body
+    outside any nested function or class definition."""
+    stack: list[ast.AST] = list(handler.body)
+    while stack:
+        node = stack.pop()
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda, ast.ClassDef)):
+            continue
+        if isinstance(node, ast.Raise):
+            return True
+        if isinstance(node, ast.Call) and _refusal_action_arg(node)[0]:
+            return True
+        stack.extend(ast.iter_child_nodes(node))
+    return False
+
+
+def _swallowing_client_error_handlers(tree: ast.AST) -> list[tuple[int, str]]:
+    """(lineno, enclosing function name) of every ClientError handler that neither raises nor records."""
+    found: list[tuple[int, str]] = []
+
+    def walk(node: ast.AST, func: str) -> None:
+        for child in ast.iter_child_nodes(node):
+            if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                walk(child, child.name)
+                continue
+            if (
+                isinstance(child, ast.ExceptHandler)
+                and _catches_client_error(child.type)
+                and not _handler_answers_refusal(child)
+            ):
+                found.append((child.lineno, func))
+            walk(child, func)
+
+    walk(tree, "<module>")
+    return found
+
+
+# Check 26 reads the action a scanner records as refused. A call whose action argument is not a
+# string literal cannot be compared with the role, so it must be listed here, keyed by
+# (repo-relative file, enclosing function name) with the reason it is safe. An entry that no longer
+# excuses a call is reported as stale, on the same bargain _IAM_PARITY_EXEMPT makes.
+_REFUSAL_ACTION_EXEMPT: dict[tuple[str, str], str] = {
+    ("agents/iam-auditor/src/iam_auditor/scanners.py", "_require"): (
+        "replays the actions _store_refusal stored during the prefetch, each a literal checked "
+        "where it is written"
+    ),
+}
+
+_REFUSAL_RECORDERS = {"skip_if_refused": 1, "record_refusal": 0}
+
+
+def _refusal_action_arg(call: ast.Call) -> tuple[bool, ast.expr | None]:
+    """(is_refusal_call, the action argument node or None when it is absent).
+
+    The action is the second positional argument of skip_if_refused(err, action, ...), the first of
+    record_refusal(action, ...) and of any helper whose name ends in `_refusal`, or `action=`.
+    """
+    fn = call.func
+    name = fn.id if isinstance(fn, ast.Name) else fn.attr if isinstance(fn, ast.Attribute) else None
+    if name is None:
+        return False, None
+    if name in _REFUSAL_RECORDERS:
+        index = _REFUSAL_RECORDERS[name]
+    elif name.endswith("_refusal"):
+        index = 0
+    else:
+        return False, None
+    for kw in call.keywords:
+        if kw.arg == "action":
+            return True, kw.value
+    return True, call.args[index] if len(call.args) > index else None
+
+
+def _refusal_call_sites(tree: ast.AST) -> list[tuple[int, str, ast.expr | None]]:
+    """(lineno, enclosing function name, action argument) for every refusal-recording call."""
+    sites: list[tuple[int, str, ast.expr | None]] = []
+
+    def walk(node: ast.AST, func: str) -> None:
+        for child in ast.iter_child_nodes(node):
+            if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                walk(child, child.name)
+                continue
+            if isinstance(child, ast.Call):
+                is_refusal, arg = _refusal_action_arg(child)
+                if is_refusal:
+                    sites.append((child.lineno, func, arg))
+            walk(child, func)
+
+    walk(tree, "<module>")
+    return sites
 
 
 def _cfn_parameter_names(cfn: str) -> set[str]:

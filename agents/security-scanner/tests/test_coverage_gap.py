@@ -1,5 +1,7 @@
 # SPDX-License-Identifier: BUSL-1.1
+import pytest
 from botocore.exceptions import ClientError
+from opsybots_agents.refusals import capture_refusals
 
 
 class _FakePaginator:
@@ -103,7 +105,7 @@ def test_active_analyzer_on_second_page_is_detected():
     assert scan_coverage_gap("us-east-1", tagging, aa) == []
 
 
-def test_coverage_gap_conservative_when_analyzer_check_errors():
+def test_coverage_gap_conservative_when_analyzer_check_is_refused():
     from security_scanner.scanners import scan_coverage_gap
 
     class _RaisingAA:
@@ -112,5 +114,57 @@ def test_coverage_gap_conservative_when_analyzer_check_errors():
 
     tagging = _FakeTagging(["arn:aws:sqs:us-east-1:111:q"])
     # Can't confirm an analyzer -> don't claim AA-dependent coverage -> SQS is a gap.
-    findings = scan_coverage_gap("us-east-1", tagging, _RaisingAA())
+    with capture_refusals() as rec:
+        findings = scan_coverage_gap("us-east-1", tagging, _RaisingAA())
     assert len(findings) == 1 and set(findings[0].resource.ids) == {"sqs"}
+    assert rec == {"access-analyzer:ListAnalyzers": 1}
+
+
+def test_coverage_gap_throttled_analyzer_check_raises():
+    from security_scanner.scanners import scan_coverage_gap
+
+    class _P:
+        def paginate(self, **kwargs):
+            raise ClientError(
+                {"Error": {"Code": "ThrottlingException", "Message": "x"}}, "ListAnalyzers"
+            )
+
+    class _ThrottlingAA:
+        def get_paginator(self, name):
+            return _P()
+
+    with capture_refusals():
+        with pytest.raises(ClientError):
+            scan_coverage_gap("us-east-1", _FakeTagging([]), _ThrottlingAA())
+
+
+class _TaggingFailing:
+    def __init__(self, code):
+        self._code = code
+
+    def get_paginator(self, name):
+        code = self._code
+
+        class _P:
+            def paginate(self, **kwargs):
+                raise ClientError({"Error": {"Code": code, "Message": "x"}}, "GetResources")
+
+        return _P()
+
+
+def test_coverage_gap_refused_tag_read_records_the_action_and_reports_nothing():
+    from security_scanner.scanners import scan_coverage_gap
+
+    with capture_refusals() as rec:
+        assert (
+            scan_coverage_gap("us-east-1", _TaggingFailing("AccessDeniedException"), _AA_OFF) == []
+        )
+    assert rec == {"tag:GetResources": 1}
+
+
+def test_coverage_gap_throttled_tag_read_raises():
+    from security_scanner.scanners import scan_coverage_gap
+
+    with capture_refusals():
+        with pytest.raises(ClientError):
+            scan_coverage_gap("us-east-1", _TaggingFailing("ThrottlingException"), _AA_OFF)

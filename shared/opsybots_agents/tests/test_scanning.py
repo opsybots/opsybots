@@ -1,7 +1,12 @@
 # SPDX-License-Identifier: BUSL-1.1
 from __future__ import annotations
 
+from botocore.exceptions import ClientError
+
+from opsybots_agents.refusals import ScanRefused, record_refusal
 from opsybots_agents.scanning import (
+    run_error_of,
+    run_status_of,
     CHECK_TAG_PREFIX,
     PlannedScan,
     ScannerResult,
@@ -61,7 +66,9 @@ def test_check_name_of_reads_the_tag():
 
 def test_a_check_with_no_findings_is_a_pass():
     results = [ScannerResult(name="c1", findings=[])]
-    assert build_check_results(results, [], []) == [CheckResult(name="c1", status="pass")]
+    assert build_check_results(results, [], []) == [
+        CheckResult(name="c1", status="pass", unread={})
+    ]
 
 
 def test_a_check_whose_findings_survive_is_a_fail_with_the_worst_severity():
@@ -71,6 +78,7 @@ def test_a_check_whose_findings_survive_is_a_fail_with_the_worst_severity():
     assert checks[0].status == "fail"
     assert checks[0].findings_count == 2
     assert checks[0].worst_severity == "critical"
+    assert checks[0].unread == {}
 
 
 def test_a_fully_suppressed_check_is_accepted_not_pass():
@@ -78,6 +86,7 @@ def test_a_fully_suppressed_check_is_accepted_not_pass():
     checks = build_check_results([ScannerResult(name="c1", findings=[f1])], [f1], [])
     assert checks[0].status == "accepted"
     assert checks[0].worst_severity == "high"
+    assert checks[0].unread == {}
 
 
 def test_a_partially_suppressed_check_still_fails():
@@ -154,3 +163,154 @@ def test_untagged_findings_are_ignored_rather_than_misattributed():
 def test_results_order_is_preserved():
     results = [ScannerResult(name=n, findings=[]) for n in ("c3", "c1", "c2")]
     assert [c.name for c in build_check_results(results, [], [])] == ["c3", "c1", "c2"]
+
+
+def _denied(op: str = "ListBuckets") -> ClientError:
+    return ClientError({"Error": {"Code": "AccessDenied", "Message": "Access Denied"}}, op)
+
+
+def test_run_scan_keeps_what_the_scan_recorded():
+    def fn():
+        record_refusal("s3:GetBucketVersioning", 2)
+        return []
+
+    r = run_scan(PlannedScan("s3_versioning", None, fn))
+    assert r.error is None and r.unread == {"s3:GetBucketVersioning": 2}
+
+
+def test_an_uncaught_denial_is_a_refusal_not_a_crash():
+    def fn():
+        raise _denied()
+
+    r = run_scan(PlannedScan("s3_posture", None, fn))
+    assert r.error is None and r.error_kind is None and r.unread == {"ListBuckets": 1}
+
+
+def test_scan_refused_stops_the_scan_without_an_error():
+    def fn():
+        record_refusal("iam:GenerateCredentialReport")
+        raise ScanRefused()
+
+    r = run_scan(PlannedScan("users_mfa", None, fn))
+    assert r.error is None and r.unread == {"iam:GenerateCredentialReport": 1}
+
+
+def test_a_crash_after_a_refusal_keeps_both():
+    def fn():
+        record_refusal("s3:GetBucketVersioning")
+        raise ValueError("boom")
+
+    r = run_scan(PlannedScan("s3_versioning", None, fn))
+    assert r.error_kind == "ValueError" and r.unread == {"s3:GetBucketVersioning": 1}
+
+
+def test_throttling_is_still_a_crash():
+    def fn():
+        raise ClientError({"Error": {"Code": "ThrottlingException", "Message": "m"}}, "ListBuckets")
+
+    r = run_scan(PlannedScan("s3_posture", None, fn))
+    assert r.error_kind == "ClientError" and r.unread == {}
+
+
+def test_a_refusal_with_no_gap_is_an_error_named_access_denied():
+    [c] = build_check_results([ScannerResult(name="c1", unread={"a:B": 2})], [], [])
+    assert (c.status, c.error_kind, c.unread, c.findings_count, c.worst_severity) == (
+        "error",
+        "AccessDenied",
+        {"a:B": 2},
+        0,
+        None,
+    )
+
+
+def test_a_refusal_beside_a_found_gap_stays_a_fail_and_carries_the_record():
+    f = make_finding("f1", "high", tags=["check:c1"])
+    [c] = build_check_results([ScannerResult(name="c1", unread={"a:B": 1})], [f], [f])
+    assert (c.status, c.unread, c.findings_count) == ("fail", {"a:B": 1}, 1)
+
+
+def test_a_refusal_cannot_be_accepted_away():
+    f = make_finding("f1", "high", tags=["check:c1"])
+    [c] = build_check_results([ScannerResult(name="c1", unread={"a:B": 1})], [f], [])
+    assert (c.status, c.error_kind) == ("error", "AccessDenied")
+
+
+def test_info_findings_do_not_rescue_a_refusal():
+    f = make_finding("f1", "info", tags=["check:c1"])
+    [c] = build_check_results([ScannerResult(name="c1", unread={"a:B": 1})], [f], [f])
+    assert c.status == "error"
+
+
+def test_a_clean_pass_writes_an_empty_record_not_null():
+    [c] = build_check_results([ScannerResult(name="c1")], [], [])
+    assert (c.status, c.unread) == ("pass", {})
+
+
+def test_a_crash_carries_its_record():
+    r = ScannerResult(name="c1", error="ValueError: x", error_kind="ValueError", unread={"a:B": 1})
+    [c] = build_check_results([r], [], [])
+    assert (c.status, c.error_kind, c.unread) == ("error", "ValueError", {"a:B": 1})
+
+
+def test_status_quirk_is_preserved():
+    # Today's arithmetic, kept exactly: errors include llm_review and suppressions entries.
+    errs = [ScannerResult(name="a", error="x"), ScannerResult(name="llm_review", error="y")]
+    assert run_status_of(errs, 2, []) == "failure"
+    assert run_status_of(errs, 3, []) == "partial"
+
+
+def test_no_errors_and_no_refusals_is_success():
+    assert run_status_of([], 3, [CheckResult(name="a", status="pass", unread={})]) == "success"
+
+
+def test_a_refusal_alone_makes_the_run_partial():
+    checks = [CheckResult(name="a", status="error", error_kind="AccessDenied", unread={"x:Y": 1})]
+    assert run_status_of([], 1, checks) == "partial"
+
+
+def test_a_refusal_beside_a_found_gap_still_makes_the_run_partial():
+    checks = [CheckResult(name="a", status="fail", unread={"x:Y": 1})]
+    assert run_status_of([], 1, checks) == "partial"
+
+
+def test_every_check_refused_is_partial_never_failure():
+    checks = [
+        CheckResult(name=n, status="error", error_kind="AccessDenied", unread={"x:Y": 1})
+        for n in "abc"
+    ]
+    assert run_status_of([], 3, checks) == "partial"
+
+
+def test_run_error_names_each_refused_check():
+    checks = [
+        CheckResult(
+            name="s3_versioning",
+            status="error",
+            error_kind="AccessDenied",
+            unread={"s3:GetBucketVersioning": 3},
+        ),
+        CheckResult(name="kms_no_rotation", status="fail", unread={"kms:GetKeyRotationStatus": 1}),
+    ]
+    assert run_error_of([ScannerResult(name="x", error="ValueError: v")], checks) == (
+        "x: ValueError: v; s3_versioning: refused s3:GetBucketVersioning on 3 resources; "
+        "kms_no_rotation: refused kms:GetKeyRotationStatus on 1 resource"
+    )
+
+
+def test_several_refused_actions_on_one_check_join_sorted():
+    checks = [CheckResult(name="c", status="error", unread={"c:D": 1, "a:B": 2})]
+    assert run_error_of([], checks) == "c: refused a:B on 2 resources, c:D on 1 resource"
+
+
+def test_run_error_is_none_with_nothing_to_say():
+    assert run_error_of([], [CheckResult(name="a", status="pass", unread={})]) is None
+
+
+def test_scan_refused_with_nothing_recorded_is_a_crash_not_a_pass():
+    def fn():
+        raise ScanRefused()
+
+    r = run_scan(PlannedScan("a", None, fn))
+    assert r.error == "ScanRefused: raised with nothing recorded"
+    assert r.error_kind == "ScanRefused"
+    assert r.unread == {}

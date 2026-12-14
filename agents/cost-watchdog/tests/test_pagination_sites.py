@@ -8,6 +8,8 @@ tests rather than passing vacuously.
 
 import pytest
 from botocore.exceptions import ClientError
+from opsybots_agents.refusals import capture_refusals
+from opsybots_agents.scanning import PlannedScan, run_scan
 
 from cost_watchdog.scanners import (
     scan_dms_idle_replication_instances,
@@ -42,6 +44,18 @@ class _RaisingPaginator:
 
 def _client_error(code, op):
     return ClientError({"Error": {"Code": code, "Message": "x"}}, op)
+
+
+def _denied(action, op):
+    return ClientError(
+        {
+            "Error": {
+                "Code": "AccessDeniedException",
+                "Message": f"User: arn:aws:iam::123456789012:user/x is not authorized to perform: {action} on resource: *",
+            }
+        },
+        op,
+    )
 
 
 # --------------------- DMS ---------------------
@@ -108,15 +122,26 @@ def test_dms_task_on_second_page_marks_instance_busy():
     assert findings == []
 
 
-def test_dms_tasks_fetch_failure_falls_back_to_empty_tasks():
+def test_dms_refused_task_list_reports_nothing_and_is_recorded():
+    """Without the task list every instance would read idle, a delete recommendation made on a
+    read that never happened."""
     instance_pages = [{"ReplicationInstances": [_dms_instance("dms-a")]}]
     dms = _FakeDms(
         instance_pages,
+        tasks_error=_denied("dms:DescribeReplicationTasks", "DescribeReplicationTasks"),
+    )
+    with capture_refusals() as unread:
+        assert scan_dms_idle_replication_instances("us-east-1", dms) == []
+    assert unread == {"dms:DescribeReplicationTasks": 1}
+
+
+def test_dms_throttled_task_list_raises():
+    dms = _FakeDms(
+        [{"ReplicationInstances": [_dms_instance("dms-a")]}],
         tasks_error=_client_error("ThrottlingException", "DescribeReplicationTasks"),
     )
-    findings = scan_dms_idle_replication_instances("us-east-1", dms)
-    assert len(findings) == 1
-    assert findings[0].resource.ids == ["dms-a"]
+    with pytest.raises(ClientError):
+        scan_dms_idle_replication_instances("us-east-1", dms)
 
 
 def test_dms_returns_empty_on_opt_in_required():
@@ -127,12 +152,24 @@ def test_dms_returns_empty_on_opt_in_required():
     assert scan_dms_idle_replication_instances("us-east-1", dms) == []
 
 
-def test_dms_returns_empty_on_access_denied():
+def test_dms_access_denied_is_recorded_not_passed():
     dms = _FakeDms(
         [{"ReplicationInstances": []}],
         instances_error=_client_error("AccessDeniedException", "DescribeReplicationInstances"),
     )
-    assert scan_dms_idle_replication_instances("us-east-1", dms) == []
+    with capture_refusals() as unread:
+        assert scan_dms_idle_replication_instances("us-east-1", dms) == []
+    assert unread == {"dms:DescribeReplicationInstances": 1}
+
+
+def test_dms_opt_in_required_records_nothing():
+    dms = _FakeDms(
+        [{"ReplicationInstances": []}],
+        instances_error=_client_error("OptInRequired", "DescribeReplicationInstances"),
+    )
+    with capture_refusals() as unread:
+        assert scan_dms_idle_replication_instances("us-east-1", dms) == []
+    assert unread == {}
 
 
 def test_dms_reraises_other_client_errors():
@@ -180,11 +217,27 @@ def test_transfer_family_idle_reads_servers_across_two_pages():
     assert set(findings[0].resource.ids) == {"s-1", "s-2"}
 
 
-def test_transfer_family_returns_empty_on_list_servers_error():
+def test_transfer_family_denied_list_servers_is_recorded_not_passed():
     transfer = _FakeTransfer(
-        [{"Servers": []}], error=_client_error("AccessDeniedException", "ListServers")
+        [{"Servers": []}], error=_denied("transfer:ListServers", "ListServers")
     )
-    assert scan_transfer_family_idle("us-east-1", transfer, _FakeCloudWatchAlwaysZero()) == []
+    r = run_scan(
+        PlannedScan(
+            "transfer",
+            None,
+            lambda: scan_transfer_family_idle("us-east-1", transfer, _FakeCloudWatchAlwaysZero()),
+        )
+    )
+    assert r.findings == [] and r.error is None
+    assert r.unread == {"transfer:ListServers": 1}
+
+
+def test_transfer_family_throttled_list_servers_raises():
+    transfer = _FakeTransfer(
+        [{"Servers": []}], error=_client_error("ThrottlingException", "ListServers")
+    )
+    with pytest.raises(ClientError):
+        scan_transfer_family_idle("us-east-1", transfer, _FakeCloudWatchAlwaysZero())
 
 
 # --------------------- Global Accelerator ---------------------
@@ -248,7 +301,7 @@ class _ListenerKeyedEndpointGroupPaginator:
         if listener_arn in self._error_for:
 
             def _pages():
-                raise _client_error("AccessDeniedException", "ListEndpointGroups")
+                raise _denied("globalaccelerator:ListEndpointGroups", "ListEndpointGroups")
                 yield  # pragma: no cover - unreachable, keeps this a generator function
 
             return _pages()
@@ -289,21 +342,28 @@ def test_global_accelerator_reads_endpoint_groups_across_two_pages():
     assert scan_global_accelerator_no_endpoints("us-east-1", ga) == []
 
 
-def test_global_accelerator_list_listeners_error_falls_back_to_empty():
-    ga = _FakeGa(listeners_error=_client_error("AccessDeniedException", "ListListeners"))
-    findings = scan_global_accelerator_no_endpoints("us-east-1", ga)
-    assert len(findings) == 1
-    assert findings[0].resource.ids == [_ACCEL_ARN]
+def test_global_accelerator_refused_listeners_is_unknown_not_empty():
+    """An accelerator whose listeners were never read must not be reported as having none."""
+    ga = _FakeGa(listeners_error=_denied("globalaccelerator:ListListeners", "ListListeners"))
+    with capture_refusals() as unread:
+        assert scan_global_accelerator_no_endpoints("us-east-1", ga) == []
+    assert unread == {"globalaccelerator:ListListeners": 1}
 
 
-def test_global_accelerator_list_endpoint_groups_error_falls_back_to_empty():
+def test_global_accelerator_throttled_listeners_raises():
+    ga = _FakeGa(listeners_error=_client_error("ThrottlingException", "ListListeners"))
+    with pytest.raises(ClientError):
+        scan_global_accelerator_no_endpoints("us-east-1", ga)
+
+
+def test_global_accelerator_refused_endpoint_groups_is_unknown_not_empty():
     ga = _FakeGa(
         listener_pages_by_accel={_ACCEL_ARN: [{"Listeners": [{"ListenerArn": _LISTENER1_ARN}]}]},
         endpoint_groups_error_for={_LISTENER1_ARN},
     )
-    findings = scan_global_accelerator_no_endpoints("us-east-1", ga)
-    assert len(findings) == 1
-    assert findings[0].resource.ids == [_ACCEL_ARN]
+    with capture_refusals() as unread:
+        assert scan_global_accelerator_no_endpoints("us-east-1", ga) == []
+    assert unread == {"globalaccelerator:ListEndpointGroups": 1}
 
 
 # --------------------- WAFv2 ---------------------
@@ -374,10 +434,20 @@ def test_waf_ignores_an_associated_acl():
     assert scan_unassociated_waf_acls("us-east-1", waf) == []
 
 
-def test_waf_returns_nothing_when_the_list_call_is_denied():
-    waf = _FakeWafv2([[]], list_error=_client_error("AccessDeniedException", "ListWebACLs"))
+def test_waf_denied_list_call_is_recorded_not_passed():
+    waf = _FakeWafv2([[]], list_error=_denied("wafv2:ListWebACLs", "ListWebACLs"))
 
-    assert scan_unassociated_waf_acls("us-east-1", waf) == []
+    r = run_scan(PlannedScan("waf", None, lambda: scan_unassociated_waf_acls("us-east-1", waf)))
+
+    assert r.findings == [] and r.error is None
+    assert r.unread == {"wafv2:ListWebACLs": 1}
+
+
+def test_waf_throttled_list_call_raises():
+    waf = _FakeWafv2([[]], list_error=_client_error("ThrottlingException", "ListWebACLs"))
+
+    with pytest.raises(ClientError):
+        scan_unassociated_waf_acls("us-east-1", waf)
 
 
 def test_waf_stops_when_the_marker_stops_advancing():

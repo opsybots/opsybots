@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: BUSL-1.1
 """Performance Scanner scanners package. Family membership lives in runner._build_plan."""
 
-from ._common import _candidate, is_access_denied, looks_prod, metric_stat, prod_signal_for
+from ._common import _candidate, looks_prod, metric_stat, prod_signal_for
 from .caching import scan_apigw_stage_no_caching, scan_cloudfront_absent
 from .saturation import (
     scan_dynamodb_throttling,
@@ -19,7 +19,6 @@ from .scaling import (
 
 __all__ = [
     "_candidate",
-    "is_access_denied",
     "looks_prod",
     "metric_stat",
     "prod_signal_for",

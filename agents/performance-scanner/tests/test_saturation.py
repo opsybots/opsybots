@@ -162,3 +162,52 @@ def test_dynamodb_healthy_table_and_gsi_is_silent():
 
     ddb = _FakeDDBTables(["orders"], {"orders": ["by-customer"]})
     assert scan_dynamodb_throttling("us-east-1", ddb, _CWByDimensions({})) == []
+
+
+class _DenyingDDBTables(_FakeDDBTables):
+    def __init__(self, tables, code, denied=None):
+        super().__init__(tables)
+        self._code = code
+        self._denied = denied
+
+    def describe_table(self, TableName):
+        if self._denied is None or TableName in self._denied:
+            from botocore.exceptions import ClientError
+
+            raise ClientError({"Error": {"Code": self._code, "Message": "x"}}, "DescribeTable")
+        return super().describe_table(TableName)
+
+
+def test_every_refused_describe_table_is_recorded_and_the_table_scope_still_checked():
+    from opsybots_agents.refusals import capture_refusals
+    from performance_scanner.scanners import scan_dynamodb_throttling
+
+    ddb = _DenyingDDBTables(["a", "b"], "AccessDeniedException")
+    cw = _CWByDimensions({("ReadThrottleEvents", "a"): 9})
+    with capture_refusals() as rec:
+        findings = scan_dynamodb_throttling("us-east-1", ddb, cw)
+    assert [f.resource.ids for f in findings] == [["a"]]
+    assert rec == {"dynamodb:DescribeTable": 2}
+
+
+def test_one_refused_describe_table_beside_readable_ones_records_one():
+    from opsybots_agents.refusals import capture_refusals
+    from performance_scanner.scanners import scan_dynamodb_throttling
+
+    ddb = _DenyingDDBTables(["a", "b"], "AccessDeniedException", denied={"a"})
+    cw = _CWByDimensions({("ReadThrottleEvents", "b"): 9})
+    with capture_refusals() as rec:
+        findings = scan_dynamodb_throttling("us-east-1", ddb, cw)
+    assert [f.resource.ids for f in findings] == [["b"]]
+    assert rec == {"dynamodb:DescribeTable": 1}
+
+
+def test_throttled_describe_table_propagates():
+    import pytest
+    from botocore.exceptions import ClientError
+    from performance_scanner.scanners import scan_dynamodb_throttling
+
+    with pytest.raises(ClientError):
+        scan_dynamodb_throttling(
+            "us-east-1", _DenyingDDBTables(["a"], "ThrottlingException"), _CWByDimensions({})
+        )

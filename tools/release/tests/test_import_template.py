@@ -74,6 +74,10 @@ def test_the_repository_template_loses_only_this_account():
     after = import_template(SOURCE)
     assert sorted(_differences(before, after)) == [
         "Resources.AgentsStack.DeletionPolicy",
+        # The alarm email's subscription to this account's findings key alert, and Install's wait on
+        # it: both exist only when this account is scanned, so the running stack has neither.
+        "Resources.FindingsKeyAlertEmail",
+        "Resources.Install.Properties.FindingsKeyAlert",
         "Resources.Install.Properties.ThisAccount",
         "Resources.Prepare.Properties.ThisAccount",
     ]
@@ -130,6 +134,34 @@ def test_an_if_in_a_list_is_removed_and_an_unrelated_if_stays():
     assert agents["DeletionPolicy"] == "Retain"
 
 
+def test_what_exists_only_when_scanning_is_dropped_and_nothing_else():
+    # An import cannot create a resource, and the running stack (Scan this account no) never had one
+    # that exists only under ScansThisAccount, or under a condition that cannot hold without it.
+    template = _synthetic()
+    template["Conditions"].update({
+        "Both": {"Fn::And": [{"Fn::Condition": "ScansThisAccount"}, {"Fn::Equals": ["c", "d"]}]},
+        "Deeper": {"Fn::And": [{"Fn::Equals": ["e", "f"]}, {"Fn::Condition": "Both"}]},
+        "Either": {"Fn::Or": [{"Fn::Condition": "ScansThisAccount"}, {"Fn::Equals": ["g", "h"]}]},
+    })
+    for name in ("Scans", "Both", "Deeper", "Either"):
+        condition = "ScansThisAccount" if name == "Scans" else name
+        template["Resources"][f"Under{name}"] = {"Type": "AWS::X::Y", "Condition": condition}
+    template["Resources"]["Other"]["Properties"]["Waits"] = [
+        {"Ref": "UnderEither"},
+        {"Fn::If": ["Both", {"Ref": "UnderBoth"}, {"Ref": "AWS::NoValue"}]},
+    ]
+    template["Outputs"] = {
+        "Kept": {"Value": "k"},
+        "Dropped": {"Condition": "Deeper", "Value": "d"},
+    }
+    out = import_template(_render(template))
+    # An Fn::Or holds without ScansThisAccount, so it may already exist: it stays.
+    assert sorted(out["Resources"]) == ["AgentsStack", "Other", "UnderEither"]
+    assert out["Resources"]["Other"]["Properties"]["Waits"] == [{"Ref": "UnderEither"}]
+    assert list(out["Outputs"]) == ["Kept"]
+    assert out["Conditions"] == _normalised(template["Conditions"])
+
+
 def test_every_intrinsic_key_is_a_json_template_name():
     out = import_template(SOURCE)
     keys = []
@@ -142,10 +174,14 @@ def test_every_intrinsic_key_is_a_json_template_name():
 def test_getatt_stays_as_written():
     # The rehearsal's import was refused while GetAtt was rewritten as a list: "you cannot modify
     # or add [Outputs]", then every resource that used one. Kept as the string, it imported.
+    imported = import_template(SOURCE)
+    kept = load_cfn(SOURCE)
+    # Less what the import drops whole, which an import could not create.
+    kept["Resources"] = {k: v for k, v in kept["Resources"].items() if k in imported["Resources"]}
     source = []
-    _walk(load_cfn(SOURCE), lambda k, v: source.append(v) if k == "Fn::GetAtt" else None)
+    _walk(kept, lambda k, v: source.append(v) if k == "Fn::GetAtt" else None)
     out = []
-    _walk(import_template(SOURCE), lambda k, v: out.append(v) if k == "Fn::GetAtt" else None)
+    _walk(imported, lambda k, v: out.append(v) if k == "Fn::GetAtt" else None)
     assert source and all(isinstance(v, str) for v in source)
     assert sorted(out) == sorted(source)
     assert import_template(SOURCE)["Outputs"] == load_cfn(SOURCE)["Outputs"]

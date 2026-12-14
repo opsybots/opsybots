@@ -4,32 +4,10 @@ from __future__ import annotations
 from datetime import timezone
 from typing import Any
 
-from botocore.exceptions import ClientError
 
 from opsybots_agents.schema import Evidence, Finding, Recommendation, Resource, Severity
 
 UTC = timezone.utc
-
-# The three shapes AWS uses to say "you may not read this resource". S3 answers AccessDenied,
-# most modern JSON services AccessDeniedException, EC2-family APIs UnauthorizedOperation.
-# Mirrors performance-scanner's copy of the same set.
-_ACCESS_DENIED_CODES = frozenset({"AccessDenied", "AccessDeniedException", "UnauthorizedOperation"})
-
-
-def is_access_denied(err: ClientError) -> bool:
-    """True when the caller is not permitted to read THIS resource.
-
-    A scanner that enumerates a service account-wide and then calls a per-resource API will
-    meet resources it may not read. Callers skip those and keep scanning; any other ClientError
-    (throttling, a genuine API failure) is re-raised so a real problem surfaces as a scanner
-    error and the run degrades to `partial`.
-
-    Swallowing every ClientError instead is the false all-clear shape, and it matters more in
-    this agent than most: a security scanner that silently drops throttled resources reports a
-    clean posture for an account it did not finish reading (#298).
-    """
-    return err.response.get("Error", {}).get("Code", "") in _ACCESS_DENIED_CODES
-
 
 # list_analyzers returns six types: ACCOUNT, ORGANIZATION, ACCOUNT_UNUSED_ACCESS,
 # ORGANIZATION_UNUSED_ACCESS, ACCOUNT_INTERNAL_ACCESS, ORGANIZATION_INTERNAL_ACCESS. Only the

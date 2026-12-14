@@ -137,10 +137,28 @@ def test_cloudfront_access_denied_on_one_bucket_still_reports_the_rest():
     # the false all-clear shape.
     from performance_scanner.scanners import scan_cloudfront_absent
 
-    findings = scan_cloudfront_absent(
-        _PartiallyDeniedS3("AccessDenied"), _FakeCloudFront(origin_domains=[])
-    )
+    from opsybots_agents.refusals import capture_refusals
+
+    with capture_refusals() as rec:
+        findings = scan_cloudfront_absent(
+            _PartiallyDeniedS3("AccessDenied"), _FakeCloudFront(origin_domains=[])
+        )
     assert len(findings) == 1 and findings[0].resource.ids == ["site-a"]
+    assert rec == {"s3:GetBucketWebsite": 1}
+
+
+def test_cloudfront_every_bucket_refused_is_recorded_not_a_pass():
+    from opsybots_agents.refusals import capture_refusals
+    from performance_scanner.scanners import scan_cloudfront_absent
+
+    class _AllDenied(_PartiallyDeniedS3):
+        def get_bucket_website(self, Bucket):
+            raise ClientError({"Error": {"Code": "AccessDenied"}}, "GetBucketWebsite")
+
+    with capture_refusals() as rec:
+        findings = scan_cloudfront_absent(_AllDenied("AccessDenied"), _FakeCloudFront([]))
+    assert findings == []
+    assert rec == {"s3:GetBucketWebsite": 2}
 
 
 def test_cloudfront_non_access_errors_still_propagate():

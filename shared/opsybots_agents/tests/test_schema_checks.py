@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+from typing import get_args
 
 import pytest
 from pydantic import ValidationError
@@ -81,3 +82,24 @@ def test_run_round_trips_checks_through_json():
     assert again.checks is not None
     assert again.checks[0].name == "sg_internet_exposure"
     assert again.checks[0].worst_severity == "high"
+
+
+def test_check_status_values_are_pinned():
+    # Older dashboards treat an unknown status as an unreadable agent: adding a value breaks
+    # every install that has not updated. Read the #903 design before changing this.
+    assert set(get_args(CheckResult.model_fields["status"].annotation)) == {
+        "pass",
+        "fail",
+        "accepted",
+        "error",
+    }
+
+
+def test_unread_defaults_to_none_and_round_trips():
+    assert CheckResult(name="c", status="pass").unread is None
+    c = CheckResult(
+        name="c", status="error", error_kind="AccessDenied", unread={"s3:GetBucketVersioning": 3}
+    )
+    assert CheckResult.model_validate_json(c.model_dump_json()).unread == {
+        "s3:GetBucketVersioning": 3
+    }

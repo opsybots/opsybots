@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: BUSL-1.1
 import pytest
 from botocore.exceptions import ClientError
+from opsybots_agents.refusals import capture_refusals
 
 from cost_watchdog.scanners import scan_idle_load_balancers
 
@@ -111,7 +112,9 @@ def test_alb_with_an_access_denied_target_health_is_not_flagged():
         health={},
         health_errors={"tg-inst": _client_error("AccessDeniedException", "DescribeTargetHealth")},
     )
-    assert scan_idle_load_balancers("us-east-1", elbv2) == []
+    with capture_refusals() as unread:
+        assert scan_idle_load_balancers("us-east-1", elbv2) == []
+    assert unread == {"elasticloadbalancing:DescribeTargetHealth": 1}
 
 
 def test_alb_with_a_non_access_denied_target_health_error_propagates():

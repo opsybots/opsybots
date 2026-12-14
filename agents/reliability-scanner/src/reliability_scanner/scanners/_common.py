@@ -3,29 +3,8 @@ from __future__ import annotations
 
 from typing import Any
 
-from botocore.exceptions import ClientError
 
 from opsybots_agents.schema import Evidence, Finding, Recommendation, Resource, Severity
-
-# The three shapes AWS uses to say "you may not read this resource". S3 answers AccessDenied,
-# most modern JSON services AccessDeniedException, EC2-family APIs UnauthorizedOperation.
-_ACCESS_DENIED_CODES = frozenset({"AccessDenied", "AccessDeniedException", "UnauthorizedOperation"})
-
-
-def is_access_denied(err: ClientError) -> bool:
-    """True when the caller is not permitted to read THIS resource.
-
-    A scanner that enumerates a service account-wide and then calls a per-resource API will meet
-    resources it may not read: an explicit Deny in a permissions boundary, a restrictive resource
-    policy, or a permission this deployment's role predates. Callers skip those and keep
-    scanning; any other ClientError (throttling, a genuine API failure) is re-raised so a real
-    problem still surfaces as a scanner error. Losing the whole scanner to one denied resource is
-    the false all-clear shape, since it reports zero findings for every OTHER resource too.
-
-    Mirrors performance-scanner's `_common.is_access_denied`.
-    """
-    return err.response.get("Error", {}).get("Code", "") in _ACCESS_DENIED_CODES
-
 
 # Substrings that mark a resource (by name) as production or regulated. The LLM does the
 # real judgment; these only set a metadata signal that lets it bump context-sensitively.

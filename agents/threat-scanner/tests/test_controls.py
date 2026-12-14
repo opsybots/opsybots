@@ -2,6 +2,7 @@
 import pytest
 from botocore.exceptions import ClientError
 
+from opsybots_agents.refusals import capture_refusals
 from opsybots_agents.severity import SEVERITY_CEILING_KEY
 from threat_scanner.scanners.controls import _control_filters, scan_securityhub_controls
 
@@ -68,6 +69,36 @@ def test_not_subscribed_emits_one_low_nudge():
 def test_access_denied_raises_as_scanner_error():
     with pytest.raises(ClientError):
         scan_securityhub_controls("us-east-1", _FakeSH(hub_error=_client_error("AccessDenied")))
+
+
+class _DeniedGetFindings(_FakeSH):
+    def __init__(self, code):
+        super().__init__()
+        self._code = code
+
+    def get_paginator(self, name):
+        code = self._code
+
+        class _P:
+            def paginate(self, **kwargs):
+                raise ClientError({"Error": {"Code": code, "Message": code}}, "GetFindings")
+
+        return _P()
+
+
+def test_a_refused_get_findings_is_recorded_not_passed():
+    with capture_refusals() as rec:
+        assert (
+            scan_securityhub_controls("us-east-1", _DeniedGetFindings("AccessDeniedException"))
+            == []
+        )
+    assert rec == {"securityhub:GetFindings": 1}
+
+
+def test_throttling_on_get_findings_raises():
+    with capture_refusals() as rec, pytest.raises(ClientError):
+        scan_securityhub_controls("us-east-1", _DeniedGetFindings("ThrottlingException"))
+    assert rec == {}
 
 
 def test_failing_high_control_becomes_its_own_finding():

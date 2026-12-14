@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: BUSL-1.1
 import pytest
 from botocore.exceptions import ClientError
+from opsybots_agents.refusals import capture_refusals
 
 
 class _FakePaginator:
@@ -300,11 +301,28 @@ def test_efs_access_denied_is_skipped_not_reported_as_disabled():
     from reliability_scanner.scanners import scan_efs_backup
 
     efs = _FakeEFS(
-        [{"FileSystemId": "fs-denied"}, {"FileSystemId": "fs-2"}],
-        {"fs-2": "ENABLED"},
+        [{"FileSystemId": "fs-denied"}, {"FileSystemId": "fs-2"}, {"FileSystemId": "fs-3"}],
+        {"fs-2": "ENABLED", "fs-3": "DISABLED"},
         errors={"fs-denied": _err("AccessDeniedException", "DescribeBackupPolicy")},
     )
-    assert scan_efs_backup("us-east-1", efs) == []
+    with capture_refusals() as rec:
+        findings = scan_efs_backup("us-east-1", efs)
+    assert len(findings) == 1 and findings[0].resource.ids == ["fs-3"]
+    assert rec == {"elasticfilesystem:DescribeBackupPolicy": 1}
+
+
+def test_efs_every_file_system_refused_records_all_and_finds_nothing():
+    from reliability_scanner.scanners import scan_efs_backup
+
+    err = _err("AccessDeniedException", "DescribeBackupPolicy")
+    efs = _FakeEFS(
+        [{"FileSystemId": "fs-1"}, {"FileSystemId": "fs-2"}],
+        {},
+        errors={"fs-1": err, "fs-2": err},
+    )
+    with capture_refusals() as rec:
+        assert scan_efs_backup("us-east-1", efs) == []
+    assert rec == {"elasticfilesystem:DescribeBackupPolicy": 2}
 
 
 def test_efs_throttling_propagates():
@@ -333,11 +351,27 @@ def test_s3_deleted_bucket_is_skipped_silently():
     assert scan_s3_versioning(s3) == []
 
 
-def test_s3_access_denied_bucket_is_skipped_silently():
+def test_s3_access_denied_bucket_is_recorded_and_the_rest_still_judged():
     from reliability_scanner.scanners import scan_s3_versioning
 
-    s3 = _FakeS3(["denied", "b2"], {"b2": "Enabled"}, errors={"denied": _err("AccessDenied")})
-    assert scan_s3_versioning(s3) == []
+    s3 = _FakeS3(
+        ["denied", "b2", "b3"],
+        {"b2": "Enabled", "b3": None},
+        errors={"denied": _err("AccessDenied")},
+    )
+    with capture_refusals() as rec:
+        findings = scan_s3_versioning(s3)
+    assert len(findings) == 1 and findings[0].resource.ids == ["b3"]
+    assert rec == {"s3:GetBucketVersioning": 1}
+
+
+def test_s3_every_bucket_refused_records_all_and_finds_nothing():
+    from reliability_scanner.scanners import scan_s3_versioning
+
+    s3 = _FakeS3(["b1", "b2"], {}, errors={"b1": _err("AccessDenied"), "b2": _err("AccessDenied")})
+    with capture_refusals() as rec:
+        assert scan_s3_versioning(s3) == []
+    assert rec == {"s3:GetBucketVersioning": 2}
 
 
 def test_s3_throttling_propagates():
@@ -354,13 +388,28 @@ def test_s3_throttling_propagates():
 # --- DynamoDB PITR: the same blanket catch, closed in the same pass ----------------------------
 
 
-def test_dynamodb_pitr_access_denied_table_is_skipped():
+def test_dynamodb_pitr_access_denied_table_is_recorded_and_the_rest_still_judged():
     from reliability_scanner.scanners import scan_dynamodb_pitr
 
     dynamo = _FakeDynamo(
-        ["denied", "t2"], {"t2": "ENABLED"}, errors={"denied": _err("AccessDeniedException")}
+        ["denied", "t2", "t3"],
+        {"t2": "ENABLED", "t3": "DISABLED"},
+        errors={"denied": _err("AccessDeniedException")},
     )
-    assert scan_dynamodb_pitr("us-east-1", dynamo) == []
+    with capture_refusals() as rec:
+        findings = scan_dynamodb_pitr("us-east-1", dynamo)
+    assert len(findings) == 1 and findings[0].resource.ids == ["t3"]
+    assert rec == {"dynamodb:DescribeContinuousBackups": 1}
+
+
+def test_dynamodb_pitr_every_table_refused_records_all_and_finds_nothing():
+    from reliability_scanner.scanners import scan_dynamodb_pitr
+
+    err = _err("AccessDeniedException")
+    dynamo = _FakeDynamo(["t1", "t2"], {}, errors={"t1": err, "t2": err})
+    with capture_refusals() as rec:
+        assert scan_dynamodb_pitr("us-east-1", dynamo) == []
+    assert rec == {"dynamodb:DescribeContinuousBackups": 2}
 
 
 def test_dynamodb_pitr_missing_table_is_skipped():

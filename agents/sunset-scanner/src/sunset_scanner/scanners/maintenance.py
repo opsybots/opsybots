@@ -6,6 +6,7 @@ from datetime import date, datetime, timezone
 
 from botocore.exceptions import ClientError
 
+from opsybots_agents.refusals import skip_if_refused
 from opsybots_agents.schema import Finding, Severity
 
 from ..severity import base_severity
@@ -46,13 +47,15 @@ def _chunks(items: list[str], size: int):
 
 
 def _fetch_event_details(health, arns: list[str]) -> dict[str, str]:
-    """Event ARN to AWS's own description. Best effort; a failed chunk is simply absent."""
+    """Event ARN to AWS's own description. A refused chunk is recorded and simply absent."""
     out: dict[str, str] = {}
     for chunk in _chunks(arns, _HEALTH_ARN_BATCH):
         try:
             resp = health.describe_event_details(eventArns=chunk)
-        except ClientError:
-            continue
+        except ClientError as e:
+            if skip_if_refused(e, "health:DescribeEventDetails", len(chunk)):
+                continue
+            raise
         for item in resp.get("successfulSet", []):
             arn = item.get("event", {}).get("arn")
             if arn:
@@ -61,7 +64,7 @@ def _fetch_event_details(health, arns: list[str]) -> dict[str, str]:
 
 
 def _fetch_affected_entities(health, arns: list[str]) -> tuple[dict[str, list[str]], set[str]]:
-    """Event ARN to its affected entity values, plus the ARNs whose lookup failed.
+    """Event ARN to its affected entity values, plus the ARNs whose lookup was refused.
 
     The paginator is required, not optional: describe_affected_entities returns 10 results by
     default, so a single call reports 10 of 27 on real data.
@@ -77,8 +80,11 @@ def _fetch_affected_entities(health, arns: list[str]) -> tuple[dict[str, list[st
                     value = ent.get("entityValue")
                     if arn in resolved and value:
                         resolved[arn].append(value)
-        except ClientError:
-            unresolved.update(chunk)
+        except ClientError as e:
+            if skip_if_refused(e, "health:DescribeAffectedEntities", len(chunk)):
+                unresolved.update(chunk)
+                continue
+            raise
     return resolved, unresolved
 
 
@@ -208,8 +214,9 @@ def _auto_update_by_name(elasticache) -> dict[str, bool]:
     already pages, carries nothing that distinguishes an update ElastiCache applies for you
     from one that simply expires, which is why every update was marked forced.
 
-    Fails SOFT to an empty map. elasticache:DescribeServiceUpdates is new in this release, so
-    an account that has not yet upgraded its stack cannot read it, and the caller then keeps
+    A refused read is recorded and yields an empty map. elasticache:DescribeServiceUpdates was
+    added later than the other reads, so an account that has not yet upgraded its stack cannot
+    read it, and the caller then keeps
     the pre-fix `forced=True`: with no data the check cannot tell the two apart, and the
     cautious answer is the one it already shipped.
     """
@@ -220,8 +227,10 @@ def _auto_update_by_name(elasticache) -> dict[str, bool]:
                 name = service_update.get("ServiceUpdateName")
                 if name:
                     out[name] = bool(service_update.get("AutoUpdateAfterRecommendedApplyByDate"))
-    except ClientError:
-        return {}
+    except ClientError as e:
+        if skip_if_refused(e, "elasticache:DescribeServiceUpdates"):
+            return {}
+        raise
     return out
 
 

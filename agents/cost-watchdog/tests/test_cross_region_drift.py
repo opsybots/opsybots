@@ -17,7 +17,9 @@ was: a coverage pointer carrying no money.
 
 from __future__ import annotations
 
+import pytest
 from botocore.exceptions import ClientError
+from opsybots_agents.scanning import PlannedScan, run_scan
 
 from cost_watchdog.scanners import scan_cross_region_drift
 
@@ -41,7 +43,15 @@ class _FakeCostExplorer:
 
 class _RaisingCostExplorer:
     def get_cost_and_usage(self, **kwargs):
-        raise ClientError({"Error": {"Code": "AccessDenied", "Message": "no"}}, "GetCostAndUsage")
+        raise ClientError(
+            {
+                "Error": {
+                    "Code": "AccessDenied",
+                    "Message": "User: arn:aws:iam::123456789012:user/x is not authorized to perform: ce:GetCostAndUsage on resource: *",
+                }
+            },
+            "GetCostAndUsage",
+        )
 
 
 def _scan(ce, scoped):
@@ -114,8 +124,18 @@ class TestPreservedBehaviour:
 
         assert _scan(ce, ["us-east-1"]) == []
 
-    def test_a_denied_cost_explorer_call_yields_no_findings(self):
-        assert _scan(_RaisingCostExplorer(), ["us-east-1"]) == []
+    def test_a_denied_cost_explorer_call_is_recorded_not_passed(self):
+        r = run_scan(PlannedScan("drift", None, lambda: _scan(_RaisingCostExplorer(), ["a"])))
+        assert r.findings == [] and r.error is None
+        assert r.unread == {"ce:GetCostAndUsage": 1}
+
+    def test_a_throttled_cost_explorer_call_raises(self):
+        class _Throttled:
+            def get_cost_and_usage(self, **kwargs):
+                raise ClientError({"Error": {"Code": "ThrottlingException"}}, "GetCostAndUsage")
+
+        with pytest.raises(ClientError):
+            _scan(_Throttled(), ["us-east-1"])
 
     def test_every_out_of_scope_region_is_still_listed(self):
         ce = _FakeCostExplorer({"us-west-2": "2.50", "eu-west-1": "1.25"})

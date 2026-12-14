@@ -1,6 +1,15 @@
 # SPDX-License-Identifier: BUSL-1.1
 import pytest
 from botocore.exceptions import ClientError
+from opsybots_agents.refusals import capture_refusals
+
+
+def _denied(op):
+    return ClientError({"Error": {"Code": "AccessDenied", "Message": "x"}}, op)
+
+
+def _throttled(op):
+    return ClientError({"Error": {"Code": "ThrottlingException", "Message": "x"}}, op)
 
 
 class _FakePaginator:
@@ -73,6 +82,145 @@ def test_no_findings_when_all_buckets_have_clean_posture():
 
     s3 = _FakeS3(pages=[{"Buckets": [{"Name": "safe-bucket"}]}])
     assert scan_s3_posture(s3) == []
+
+
+# Every read scan_s3_posture makes, by the boto3 method, and the IAM action that gates it.
+_S3_READS = {
+    "get_public_access_block": "s3:GetBucketPublicAccessBlock",
+    "get_bucket_encryption": "s3:GetEncryptionConfiguration",
+    "get_bucket_versioning": "s3:GetBucketVersioning",
+    "get_bucket_logging": "s3:GetBucketLogging",
+    "get_bucket_policy_status": "s3:GetBucketPolicyStatus",
+}
+
+
+class _FakeS3Failing(_FakeS3):
+    """Raises `error` from the named reads, for the named buckets (all buckets when None)."""
+
+    def __init__(self, pages, failing, error, buckets=None, public_policy_buckets=()):
+        super().__init__(pages, public_policy_buckets)
+        self._failing = set(failing)
+        self._error = error
+        self._buckets = None if buckets is None else set(buckets)
+
+    def __getattribute__(self, name):
+        if name in _S3_READS:
+            failing = object.__getattribute__(self, "_failing")
+            if name in failing:
+                inner = object.__getattribute__(self, "_inner")(name)
+                return inner
+        return object.__getattribute__(self, name)
+
+    def _inner(self, name):
+        parent = super()
+        error, buckets = self._error, self._buckets
+
+        def read(Bucket):
+            if buckets is None or Bucket in buckets:
+                raise error
+            return getattr(parent, name)(Bucket=Bucket)
+
+        return read
+
+
+def test_s3_one_bucket_refused_on_every_read_records_each_action_once():
+    from security_scanner.scanners import scan_s3_posture
+
+    s3 = _FakeS3Failing(
+        pages=[{"Buckets": [{"Name": "denied"}, {"Name": "leaky"}]}],
+        failing=_S3_READS,
+        error=_denied("Op"),
+        buckets={"denied"},
+        public_policy_buckets=["leaky"],
+    )
+    with capture_refusals() as rec:
+        findings = scan_s3_posture(s3)
+    # The readable bucket's verdict is intact, and the refused one adds no finding.
+    assert [f.finding_id for f in findings] == ["sec-s3-public-policy"]
+    assert findings[0].resource.ids == ["leaky"]
+    assert rec == {action: 1 for action in _S3_READS.values()}
+
+
+def test_s3_every_bucket_refused_records_the_count_and_reports_nothing():
+    from security_scanner.scanners import scan_s3_posture
+
+    s3 = _FakeS3Failing(
+        pages=[{"Buckets": [{"Name": "a"}, {"Name": "b"}]}],
+        failing=_S3_READS,
+        error=_denied("Op"),
+    )
+    with capture_refusals() as rec:
+        assert scan_s3_posture(s3) == []
+    assert rec == {action: 2 for action in _S3_READS.values()}
+
+
+@pytest.mark.parametrize("read", sorted(_S3_READS))
+def test_s3_throttling_raises_on_every_read(read):
+    from security_scanner.scanners import scan_s3_posture
+
+    s3 = _FakeS3Failing(
+        pages=[{"Buckets": [{"Name": "a"}]}], failing=[read], error=_throttled("Op")
+    )
+    with capture_refusals():
+        with pytest.raises(ClientError):
+            scan_s3_posture(s3)
+
+
+def _s3_code(code, op="Op"):
+    return ClientError({"Error": {"Code": code, "Message": "x"}}, op)
+
+
+def test_s3_no_public_access_block_configuration_is_still_a_finding():
+    from security_scanner.scanners import scan_s3_posture
+
+    s3 = _FakeS3Failing(
+        pages=[{"Buckets": [{"Name": "a"}]}],
+        failing=["get_public_access_block"],
+        error=_s3_code("NoSuchPublicAccessBlockConfiguration"),
+    )
+    with capture_refusals() as rec:
+        findings = scan_s3_posture(s3)
+    assert [f.finding_id for f in findings] == ["sec-s3-no-strict-pab"]
+    assert rec == {}
+
+
+def test_s3_no_default_encryption_configuration_is_still_a_finding():
+    from security_scanner.scanners import scan_s3_posture
+
+    s3 = _FakeS3Failing(
+        pages=[{"Buckets": [{"Name": "a"}]}],
+        failing=["get_bucket_encryption"],
+        error=_s3_code("ServerSideEncryptionConfigurationNotFoundError"),
+    )
+    with capture_refusals() as rec:
+        findings = scan_s3_posture(s3)
+    assert [f.finding_id for f in findings] == ["sec-s3-no-default-encryption"]
+    assert rec == {}
+
+
+def test_s3_bucket_without_a_policy_is_an_answer_not_a_refusal():
+    from security_scanner.scanners import scan_s3_posture
+
+    s3 = _FakeS3Failing(
+        pages=[{"Buckets": [{"Name": "a"}]}],
+        failing=["get_bucket_policy_status"],
+        error=_s3_code("NoSuchBucketPolicy"),
+    )
+    with capture_refusals() as rec:
+        assert scan_s3_posture(s3) == []
+    assert rec == {}
+
+
+@pytest.mark.parametrize("read", sorted(_S3_READS))
+def test_s3_a_bucket_deleted_mid_scan_is_skipped_not_refused(read):
+    from security_scanner.scanners import scan_s3_posture
+
+    s3 = _FakeS3Failing(
+        pages=[{"Buckets": [{"Name": "a"}]}], failing=[read], error=_s3_code("NoSuchBucket")
+    )
+    with capture_refusals() as rec:
+        assert scan_s3_posture(s3) == []
+    assert rec == {}
 
 
 # --- scan_rds_security_posture: the four lenses and the PHI bump (#298) ------------------------
@@ -358,9 +506,41 @@ def test_kms_denied_key_is_skipped_and_the_rest_still_scanned():
         errors={("describe", "denied"): _err("AccessDeniedException")},
     )
 
-    findings = scan_kms_no_rotation("us-east-1", kms)
+    with capture_refusals() as rec:
+        findings = scan_kms_no_rotation("us-east-1", kms)
 
     assert findings[0].resource.ids == ["k2"]
+    assert rec == {"kms:DescribeKey": 1}
+
+
+def test_kms_every_key_denied_records_the_count_and_reports_nothing():
+    from security_scanner.scanners import scan_kms_no_rotation
+
+    denied = _err("AccessDeniedException")
+    kms = _FakeKMS(
+        [["a", "b"]], {}, {}, errors={("describe", "a"): denied, ("describe", "b"): denied}
+    )
+
+    with capture_refusals() as rec:
+        assert scan_kms_no_rotation("us-east-1", kms) == []
+    assert rec == {"kms:DescribeKey": 2}
+
+
+def test_kms_denied_rotation_status_is_recorded_and_the_rest_still_scanned():
+    from security_scanner.scanners import scan_kms_no_rotation
+
+    kms = _FakeKMS(
+        [["denied", "k2"]],
+        {"denied": _meta(), "k2": _meta()},
+        {"k2": False},
+        errors={("rotation", "denied"): _err("AccessDeniedException")},
+    )
+
+    with capture_refusals() as rec:
+        findings = scan_kms_no_rotation("us-east-1", kms)
+
+    assert findings[0].resource.ids == ["k2"]
+    assert rec == {"kms:GetKeyRotationStatus": 1}
 
 
 def test_kms_throttled_describe_is_re_raised_not_swallowed():
@@ -581,7 +761,10 @@ def test_a_denied_registry_read_keeps_the_pre_fix_behaviour():
         "GetRegistryScanningConfiguration",
     )
     ecr = _FakeECRWithRegistry([_repo("app", scan_on_push=False)], registry_error=error)
-    assert "sec-ecr-no-scan-on-push-us-east-1" in _by_id(scan_ecr_posture("us-east-1", ecr))
+    with capture_refusals() as rec:
+        assert "sec-ecr-no-scan-on-push-us-east-1" in _by_id(scan_ecr_posture("us-east-1", ecr))
+    # The soft answer stays, but the refusal is recorded so the check is not read as verified.
+    assert rec == {"ecr:GetRegistryScanningConfiguration": 1}
 
 
 def test_the_mutability_lens_is_unaffected_by_a_denied_registry_read():
@@ -591,4 +774,48 @@ def test_the_mutability_lens_is_unaffected_by_a_denied_registry_read():
         {"Error": {"Code": "AccessDeniedException"}}, "GetRegistryScanningConfiguration"
     )
     ecr = _FakeECRWithRegistry([_repo("app", mutability="MUTABLE")], registry_error=error)
-    assert "sec-ecr-mutable-tags-us-east-1" in _by_id(scan_ecr_posture("us-east-1", ecr))
+    with capture_refusals():
+        assert "sec-ecr-mutable-tags-us-east-1" in _by_id(scan_ecr_posture("us-east-1", ecr))
+
+
+def test_a_throttled_registry_read_raises():
+    from security_scanner.scanners import scan_ecr_posture
+
+    ecr = _FakeECRWithRegistry(
+        [_repo("app")], registry_error=_throttled("GetRegistryScanningConfiguration")
+    )
+    with capture_refusals():
+        with pytest.raises(ClientError):
+            scan_ecr_posture("us-east-1", ecr)
+
+
+def test_a_refused_repository_listing_records_the_action_and_reports_nothing():
+    from security_scanner.scanners import scan_ecr_posture
+
+    class _Raises:
+        def get_paginator(self, name):
+            class _P:
+                def paginate(self, **kwargs):
+                    raise _denied("DescribeRepositories")
+
+            return _P()
+
+    with capture_refusals() as rec:
+        assert scan_ecr_posture("us-east-1", _Raises()) == []
+    assert rec == {"ecr:DescribeRepositories": 1}
+
+
+def test_a_throttled_repository_listing_raises():
+    from security_scanner.scanners import scan_ecr_posture
+
+    class _Throttles:
+        def get_paginator(self, name):
+            class _P:
+                def paginate(self, **kwargs):
+                    raise _throttled("DescribeRepositories")
+
+            return _P()
+
+    with capture_refusals():
+        with pytest.raises(ClientError):
+            scan_ecr_posture("us-east-1", _Throttles())

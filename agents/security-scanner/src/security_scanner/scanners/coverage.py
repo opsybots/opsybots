@@ -5,6 +5,7 @@ from typing import Any
 
 from botocore.exceptions import ClientError
 
+from opsybots_agents.refusals import skip_if_refused
 from opsybots_agents.schema import Finding
 
 from ._common import EXTERNAL_ACCESS_ANALYZER_TYPES, _candidate
@@ -72,9 +73,12 @@ def _has_active_analyzer(accessanalyzer: Any) -> bool:
             for page in accessanalyzer.get_paginator("list_analyzers").paginate()
             for a in page.get("analyzers", [])
         )
-    except ClientError:
+    except ClientError as e:
         # Can't confirm an analyzer, so be conservative and don't claim AA-dependent coverage.
-        return False
+        # The refusal is recorded; any other failure is a scanner error.
+        if skip_if_refused(e, "access-analyzer:ListAnalyzers"):
+            return False
+        raise
 
 
 def scan_coverage_gap(region: str, tagging: Any, accessanalyzer: Any) -> list[Finding]:
@@ -87,8 +91,10 @@ def scan_coverage_gap(region: str, tagging: Any, accessanalyzer: Any) -> list[Fi
                     continue
                 svc = parts[2]
                 present[svc] = present.get(svc, 0) + 1
-    except ClientError:
-        return []
+    except ClientError as e:
+        if skip_if_refused(e, "tag:GetResources"):
+            return []
+        raise
     covered = DEDICATED_COVERED
     aa_active = _has_active_analyzer(accessanalyzer)
     if aa_active:

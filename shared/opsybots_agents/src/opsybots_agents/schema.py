@@ -170,6 +170,9 @@ class CheckResult(BaseModel):
     findings_count: int = 0
     worst_severity: Severity | None = None
     error_kind: str | None = None
+    # The AWS reads this check was refused, by IAM action and count. None = a run written before
+    # this field existed (unknown, never zero); {} = nothing was refused.
+    unread: dict[str, int] | None = None
 
 
 class AgentRun(BaseModel):

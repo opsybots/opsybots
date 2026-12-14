@@ -106,7 +106,7 @@ cp terraform/backend.hcl.example terraform/backend.hcl                          
 cp terraform/bootstrap/terraform.tfvars.example terraform/bootstrap/terraform.tfvars  # set resource_prefix
 ```
 
-Create the bucket + table (the bootstrap stack uses local state itself):
+Create the state bucket, its access log bucket and the lock table (the bootstrap stack uses local state itself):
 
 ```bash
 terraform -chdir=terraform/bootstrap init

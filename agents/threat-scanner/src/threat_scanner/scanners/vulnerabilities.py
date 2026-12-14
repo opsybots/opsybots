@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from botocore.exceptions import ClientError
 
+from opsybots_agents.refusals import skip_if_refused
 from opsybots_agents.schema import Finding
 
 from ._aggregations import (
@@ -307,7 +308,10 @@ def _reconcile(region: str, inspector, accounted: dict[str, int]) -> Finding | N
     """
     try:
         rows = fetch_aggregation(inspector, "ACCOUNT")
-    except Exception:
+    except Exception as e:
+        # A refusal is recorded so the check reads "not verified"; the unit findings survive.
+        if isinstance(e, ClientError):
+            skip_if_refused(e, "inspector2:ListFindingAggregations")
         # Broad on purpose: this call is advisory only, and its sole output is one Finding or
         # None. A narrower ClientError catch missed BotoCoreError subclasses (ReadTimeoutError,
         # ConnectTimeoutError, EndpointConnectionError), which would otherwise propagate out of
@@ -339,7 +343,9 @@ def _reconcile(region: str, inspector, accounted: dict[str, int]) -> Finding | N
         # nothing, and a failure to read it leaves the gap reported rather than assumed away.
         try:
             code_repo_total = sum_counts(fetch_aggregation(inspector, "CODE_REPOSITORY"))
-        except Exception:
+        except Exception as e:
+            if isinstance(e, ClientError):
+                skip_if_refused(e, "inspector2:ListFindingAggregations")
             code_repo_total = {}
         missing = {k: v - (code_repo_total.get(k) or 0) for k, v in missing.items()}
     if all(v <= 0 for v in missing.values()):
@@ -375,8 +381,10 @@ def _reconcile(region: str, inspector, accounted: dict[str, int]) -> Finding | N
 def scan_inspector_vulnerabilities(region: str, inspector) -> list[Finding]:
     try:
         status = inspector.batch_get_account_status()
-    except ClientError:
-        return []
+    except ClientError as e:
+        if skip_if_refused(e, "inspector2:BatchGetAccountStatus"):
+            return []
+        raise
     accounts = status.get("accounts", [])
     state = (accounts[0].get("state", {}) or {}).get("status") if accounts else None
     if state not in (None, "DISABLED", "SUSPENDED", "ENABLED"):

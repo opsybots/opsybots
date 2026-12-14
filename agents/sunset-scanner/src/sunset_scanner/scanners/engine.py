@@ -5,6 +5,7 @@ from datetime import date, datetime, timezone
 
 from botocore.exceptions import ClientError
 
+from opsybots_agents.refusals import skip_if_refused
 from opsybots_agents.schema import Finding
 
 from ..eol_tables import (
@@ -45,8 +46,10 @@ def scan_rds_engine_eol(region: str, rds) -> list[Finding]:
                 )
                 for v in page.get("DBEngineVersions", [])
             ]
-        except ClientError:
-            continue
+        except ClientError as e:
+            if skip_if_refused(e, "rds:DescribeDBEngineVersions"):
+                continue
+            raise
         if any(v.get("Status") == "deprecated" for v in versions):
             grouped.setdefault((engine, version), []).append(ident)
 

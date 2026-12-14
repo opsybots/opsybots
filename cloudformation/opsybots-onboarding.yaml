@@ -92,7 +92,7 @@ Parameters:
     Description: Names every resource; findings bucket is <prefix>-agent-findings.
   ArtifactVersion:
     Type: String
-    Default: v1.0.0
+    Default: v1.1.0
     Description: Pinned agent artifact version under s3://opsybots-artifacts-<region>/agents/.
   OrgContext:
     Type: String
@@ -227,6 +227,72 @@ Resources:
     Properties:
       AliasName: !Sub "alias/${ResourcePrefix}-agent-findings"
       TargetKeyId: !Ref FindingsKey
+
+  # ---- Findings key deletion alert ----------------------------------------
+  # Scheduling FindingsKey for deletion makes every finding in the bucket unreadable once its 7-day
+  # waiting period ends, and the agents cannot report it (they can no longer encrypt), so this rule
+  # emails it through FindingsKeyAlertTopic while it can still be cancelled. Subscribe an address to
+  # the topic (the FindingsKeyAlertTopicArn output); the dashboard template subscribes its AlarmEmail
+  # for its own account. EventBridge sees the call only while a CloudTrail trail in this account
+  # records management events. Deleting this stack removes the rule before it schedules the key's
+  # deletion, so an uninstall sends nothing.
+  FindingsKeyAlertTopic:
+    Type: AWS::SNS::Topic
+    Properties:
+      # Unencrypted on purpose: EventBridge cannot publish to a topic encrypted with the AWS-managed
+      # SNS key, and FindingsKey is the key being deleted. The message names the key, the account,
+      # the region and who scheduled the deletion: infrastructure metadata, no secrets.
+      TopicName: !Sub "${ResourcePrefix}-findings-key-alerts"
+
+  FindingsKeyAlertTopicPolicy:
+    Type: AWS::SNS::TopicPolicy
+    Properties:
+      Topics: [!Ref FindingsKeyAlertTopic]
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: FindingsKeyDeletionRulePublishes
+            Effect: Allow
+            Principal: { Service: events.amazonaws.com }
+            Action: "sns:Publish"
+            Resource: !Ref FindingsKeyAlertTopic
+            Condition:
+              ArnEquals:
+                "aws:SourceArn": !GetAtt FindingsKeyDeletionRule.Arn
+
+  FindingsKeyDeletionRule:
+    Type: AWS::Events::Rule
+    Properties:
+      Name: !Sub "${ResourcePrefix}-findings-key-deletion"
+      Description: !Sub "Email when the ${ResourcePrefix} findings key is scheduled for deletion"
+      State: ENABLED
+      EventPattern:
+        source: [aws.kms]
+        detail-type: [AWS API Call via CloudTrail]
+        detail:
+          eventSource: [kms.amazonaws.com]
+          eventName: [ScheduleKeyDeletion]
+          # A refused call schedules nothing, and its record carries an errorCode.
+          errorCode: [{ exists: false }]
+          resources:
+            ARN: [!GetAtt FindingsKey.Arn]
+      Targets:
+        - Id: email
+          Arn: !Ref FindingsKeyAlertTopic
+          InputTransformer:
+            InputPathsMap:
+              key: $.detail.responseElements.keyId
+              deletionDate: $.detail.responseElements.deletionDate
+              caller: $.detail.userIdentity.arn
+              account: $.account
+              region: $.region
+              time: $.time
+            InputTemplate: >-
+              "The Opsybots findings key <key> in AWS account <account> (<region>) was scheduled for
+              deletion at <time> by <caller>. It will be deleted on <deletionDate>, and every finding
+              it encrypts can never be read again. If that was not intended, cancel it before then:
+              aws kms cancel-key-deletion --region <region> --key-id <key>, then aws kms enable-key
+              --region <region> --key-id <key>."
 
   FindingsBucket:
     Type: AWS::S3::Bucket
@@ -1934,3 +2000,8 @@ Outputs:
     Value: !GetAtt ConnectAccountRole.Arn
   FindingsKmsKeyArn:
     Value: !GetAtt FindingsKey.Arn
+  FindingsKeyAlertTopicArn:
+    Description: >-
+      Emails when anyone schedules the findings key for deletion. Subscribe an address to it; a
+      dashboard stack with an alarm email subscribes that address for its own account.
+    Value: !Ref FindingsKeyAlertTopic

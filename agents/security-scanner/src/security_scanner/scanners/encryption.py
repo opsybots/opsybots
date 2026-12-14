@@ -5,10 +5,11 @@ import fnmatch
 
 from botocore.exceptions import ClientError
 
+from opsybots_agents.refusals import skip_if_refused
 from opsybots_agents.schema import Finding, Severity
 
 from ..severity import bump_for_phi, looks_phi_adjacent
-from ._common import _candidate, is_access_denied
+from ._common import _candidate
 
 # ============ Tier 2: per-resource posture ============
 
@@ -200,9 +201,11 @@ def scan_kms_no_rotation(region: str, kms) -> list[Finding]:
         try:
             meta = kms.describe_key(KeyId=kid)["KeyMetadata"]
         except ClientError as e:
-            if not is_access_denied(e):
-                raise  # throttling / genuine API failure: per-scanner error (partial run)
-            continue  # not readable by this role: skip the key, keep scanning the rest
+            # Not readable by this role: record it and keep scanning the rest. Throttling or a
+            # genuine API failure raises, so it surfaces as a scanner error (partial run).
+            if skip_if_refused(e, "kms:DescribeKey"):
+                continue
+            raise
         if meta.get("KeyManager") != "CUSTOMER":
             continue
         if meta.get("KeyState") != "Enabled":
@@ -214,9 +217,9 @@ def scan_kms_no_rotation(region: str, kms) -> list[Finding]:
         except ClientError as e:
             if e.response.get("Error", {}).get("Code") == "UnsupportedOperationException":
                 continue  # a key type the filter above did not anticipate: skip it, never fail
-            if not is_access_denied(e):
-                raise
-            continue
+            if skip_if_refused(e, "kms:GetKeyRotationStatus"):
+                continue
+            raise
         if not rot:
             no_rot.append({"key_id": kid, "alias": aliases.get(kid)})
     if not no_rot:
@@ -273,31 +276,54 @@ def scan_s3_posture(s3) -> list[Finding]:
             ):
                 no_pab.append(b)
         except ClientError as e:
-            if "NoSuchPublicAccessBlockConfiguration" in str(e):
+            code = e.response.get("Error", {}).get("Code", "")
+            if code == "NoSuchPublicAccessBlockConfiguration":
                 no_pab.append(b)
+            elif code == "NoSuchBucket":
+                continue  # deleted between the listing and the read: nothing left to judge
+            elif not skip_if_refused(e, "s3:GetBucketPublicAccessBlock"):
+                raise
         try:
             s3.get_bucket_encryption(Bucket=b)
         except ClientError as e:
-            if "ServerSideEncryptionConfigurationNotFoundError" in str(e):
+            code = e.response.get("Error", {}).get("Code", "")
+            if code == "ServerSideEncryptionConfigurationNotFoundError":
                 no_enc.append(b)
+            elif code == "NoSuchBucket":
+                continue
+            elif not skip_if_refused(e, "s3:GetEncryptionConfiguration"):
+                raise
         try:
             v = s3.get_bucket_versioning(Bucket=b)
             if v.get("Status") != "Enabled":
                 no_versioning.append(b)
-        except ClientError:
-            pass
+        except ClientError as e:
+            if e.response.get("Error", {}).get("Code", "") == "NoSuchBucket":
+                continue
+            if not skip_if_refused(e, "s3:GetBucketVersioning"):
+                raise
         try:
             ls = s3.get_bucket_logging(Bucket=b)
             if not ls.get("LoggingEnabled"):
                 no_logging.append(b)
-        except ClientError:
-            pass
+        except ClientError as e:
+            if e.response.get("Error", {}).get("Code", "") == "NoSuchBucket":
+                continue
+            if not skip_if_refused(e, "s3:GetBucketLogging"):
+                raise
         try:
             ps = s3.get_bucket_policy_status(Bucket=b).get("PolicyStatus", {})
             if ps.get("IsPublic"):
                 public_policy.append(b)
-        except ClientError:
-            pass
+        except ClientError as e:
+            # No bucket policy at all is the ordinary case and means not public.
+            if e.response.get("Error", {}).get("Code", "") in (
+                "NoSuchBucketPolicy",
+                "NoSuchBucket",
+            ):
+                continue
+            if not skip_if_refused(e, "s3:GetBucketPolicyStatus"):
+                raise
 
     findings: list[Finding] = []
 
@@ -435,18 +461,22 @@ def scan_s3_posture(s3) -> list[Finding]:
 def _registry_scan_covered_filters(ecr) -> set[str] | None:
     """Repository-name filters covered by a registry-level SCAN_ON_PUSH or CONTINUOUS_SCAN rule.
 
-    Returns None when the registry configuration could not be read, which the caller treats as
+    Returns None when the registry configuration was refused, which the caller treats as
     "judge every repository by its own legacy flag", the exact pre-fix behaviour.
 
-    Fails SOFT on purpose, and this is the case that matters: ecr:GetRegistryScanningConfiguration
-    is new in this release, so an account that has not yet upgraded its CloudFormation stack has
-    no grant for it. Raising would lose the whole ECR check for an account whose only error was
-    upgrading late, which is the precedent #322 set for lambda:GetPolicy.
+    Fails SOFT on a refusal, on purpose, and this is the case that matters:
+    ecr:GetRegistryScanningConfiguration is new in this release, so an account that has not yet
+    upgraded its CloudFormation stack has no grant for it. Raising would lose the whole ECR check
+    for an account whose only error was upgrading late, which is the precedent #322 set for
+    lambda:GetPolicy. The refusal is still recorded, so the check reads as not fully verified.
+    Any other failure raises.
     """
     try:
         config = ecr.get_registry_scanning_configuration().get("scanningConfiguration") or {}
-    except ClientError:
-        return None
+    except ClientError as e:
+        if skip_if_refused(e, "ecr:GetRegistryScanningConfiguration"):
+            return None
+        raise
     filters: set[str] = set()
     for rule in config.get("rules") or []:
         # MANUAL means nobody is scanning on push, which is the gap this check is about.
@@ -474,8 +504,10 @@ def scan_ecr_posture(region: str, ecr) -> list[Finding]:
     try:
         for page in ecr.get_paginator("describe_repositories").paginate():
             repos.extend(page.get("repositories", []))
-    except ClientError:
-        return []
+    except ClientError as e:
+        if skip_if_refused(e, "ecr:DescribeRepositories"):
+            return []
+        raise
     if not repos:
         return []
     registry_filters = _registry_scan_covered_filters(ecr)

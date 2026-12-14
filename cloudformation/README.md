@@ -7,7 +7,7 @@ signing profile of every home region, and a stack uses the entry for the region 
 | Template | Launch it | It creates |
 |---|---|---|
 | `opsybots-dashboard.yaml` | once, in the account and home region you choose for the dashboard | the dashboard: its web function behind an API Gateway REST API, its jobs function on a ten-minute schedule, an Aurora DSQL database, a Cognito user pool, the install function that migrates and checks each version, and optionally a custom domain, a WAF web ACL and alarms. Unless Scan this account is no, it also creates this account's agents, as a nested stack of its own (below) |
-| `opsybots-onboarding.yaml` | from the dashboard's Connect account wizard, in each other account to scan (the dashboard's own account gets its agents from the dashboard template) | the agents, their findings bucket and key, and the read-only and run-control roles the dashboard assumes |
+| `opsybots-onboarding.yaml` | from the dashboard's Connect account wizard, in each other account to scan (the dashboard's own account gets its agents from the dashboard template) | the agents, their findings bucket and key, an email alert if anyone schedules that key for deletion, and the read-only and run-control roles the dashboard assumes |
 
 The dashboard's source is in this repository, but until v1.0.0 the release does not publish the
 dashboard's built zips, or a copy of `opsybots-dashboard.yaml` to launch from, to the public artifact
@@ -92,6 +92,23 @@ prefix, `opsybots`, can be taken by only one account anywhere. The template is l
 `--template-url`.
 
 `ArtifactVersion` defaults to the template's own release. If you supply a different value, it must be a version from v0.38.0 on that is already published to the `opsybots-artifacts-<region>` buckets (each region's `releases/index.json` lists every version released from v0.36.0 on; earlier versions have no record there). The template reads `functions/<version>/empty-bucket.zip` and `first-run.zip`, which v0.38.0 was the first release to publish, so any earlier version, and any version not published, fails Lambda creation with `NoSuchKey`. Downgrades are unsupported.
+
+## The findings key deletion alert
+
+Scheduling the findings key for deletion makes every finding in the bucket unreadable once its 7-day
+waiting period ends, and the agents cannot report it, because they can no longer encrypt. So the
+agents stack watches for it: the rule `<prefix>-findings-key-deletion` sends a message naming the key,
+who scheduled the deletion, when it happens and how to cancel it, to the SNS topic
+`<prefix>-findings-key-alerts` (the stack's `FindingsKeyAlertTopicArn` output).
+
+- **Subscribe an address to the topic**, in the SNS console or with
+  `aws sns subscribe --region <launch-region> --topic-arn <FindingsKeyAlertTopicArn> --protocol email --notification-endpoint <address>`,
+  then confirm from the email AWS sends. The dashboard's own account needs no step: when its stack has
+  an `AlarmEmail` and Scan this account is yes, it subscribes that address (another confirmation email).
+- **The alert depends on CloudTrail.** EventBridge sees the `ScheduleKeyDeletion` call only while a
+  trail in the account records management events.
+- **Deleting the stack sends no alert**: CloudFormation removes the rule before it schedules the key's
+  deletion.
 
 ## Teardown of the agents stack (`opsybots-onboarding.yaml`)
 

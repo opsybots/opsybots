@@ -406,12 +406,23 @@ def test_install_and_prepare_carry_this_account_only_when_it_is_scanned():
     assert R["Prepare"]["Properties"]["ThisAccount"] == {"Fn::If": ["ScansThisAccount", {"ResourcePrefix": PREFIX}, {"Ref": "AWS::NoValue"}]}
 
 
+def under_scan(condition, template: dict) -> bool:
+    """ScansThisAccount itself, or a condition that cannot hold without it: an Fn::And with such a
+    condition among its operands. An Fn::Or or an Fn::Not does not count."""
+    if condition == "ScansThisAccount":
+        return True
+    expr = template["Conditions"].get(condition) if isinstance(condition, str) else None
+    if not (isinstance(expr, dict) and "Fn::And" in expr):
+        return False
+    return any(isinstance(o, dict) and under_scan(o.get("Fn::Condition"), template) for o in expr["Fn::And"])
+
+
 def scan_uses_outside_the_condition(template: dict) -> list:
     """Breaches of the adoption rule, as "<resource or Outputs>: <name>", sorted. Outside AgentsStack
     (every resource and the Outputs), each use of AgentsStack (a Ref, an Fn::GetAtt or a ${AgentsStack}
     in an Fn::Sub) or of a Scan this account parameter (a Ref or a ${Name} in an Fn::Sub) that is not
     inside the true branch of an Fn::If on ScansThisAccount, nor in a resource or output conditional
-    on it."""
+    on it (`under_scan`)."""
     found = set()
 
     def flag(name: str, where: str):
@@ -424,7 +435,7 @@ def scan_uses_outside_the_condition(template: dict) -> list:
                 walk(item, where)
         elif isinstance(node, dict):
             for key, value in node.items():
-                if key == "Fn::If" and value[0] == "ScansThisAccount":
+                if key == "Fn::If" and under_scan(value[0], template):
                     walk(value[2], where)  # the false branch only: the true one exists only when scanned
                 elif key == "Ref":
                     flag(value, where)
@@ -440,10 +451,10 @@ def scan_uses_outside_the_condition(template: dict) -> list:
                     walk(value, where)
 
     for name, resource in template["Resources"].items():
-        if name != "AgentsStack" and resource.get("Condition") != "ScansThisAccount":
+        if name != "AgentsStack" and not under_scan(resource.get("Condition"), template):
             walk(resource, name)
     for output in template["Outputs"].values():
-        if output.get("Condition") != "ScansThisAccount":
+        if not under_scan(output.get("Condition"), template):
             walk(output, "Outputs")
     return sorted(found)
 
@@ -464,12 +475,20 @@ def test_the_adoption_rule_check_catches_a_bare_use():
     broken = copy.deepcopy(T)
     broken["Outputs"]["AgentsRegions"] = {"Value": {"Fn::Sub": "${ScanRegions} for ${AgentsStack.Outputs.Bucket}"}}
     assert scan_uses_outside_the_condition(broken) == ["Outputs: AgentsStack", "Outputs: ScanRegions"]
-    # Under the condition, either way, is allowed.
+    # Under the condition, either way, is allowed, and so is a condition that cannot hold without it.
     for allowed in ({"Value": {"Fn::If": ["ScansThisAccount", {"Ref": "AgentsStack"}, ""]}},
-                    {"Condition": "ScansThisAccount", "Value": {"Ref": "AgentsStack"}}):
+                    {"Condition": "ScansThisAccount", "Value": {"Ref": "AgentsStack"}},
+                    {"Condition": "AlertsThisAccount", "Value": {"Ref": "AgentsStack"}}):
         fine = copy.deepcopy(T)
         fine["Outputs"]["AgentsStackId"] = allowed
         assert scan_uses_outside_the_condition(fine) == [], allowed
+    # A condition that can hold without it is no shelter: HasAlarmEmail alone, or an Fn::Or with it.
+    broken = copy.deepcopy(T)
+    broken["Resources"]["FindingsKeyAlertEmail"]["Condition"] = "HasAlarmEmail"
+    assert scan_uses_outside_the_condition(broken) == ["FindingsKeyAlertEmail: AgentsStack"]
+    broken = copy.deepcopy(T)
+    broken["Conditions"]["AlertsThisAccount"] = {"Fn::Or": [{"Fn::Condition": "ScansThisAccount"}, {"Fn::Condition": "HasAlarmEmail"}]}
+    assert scan_uses_outside_the_condition(broken) == ["FindingsKeyAlertEmail: AgentsStack"]
 
 
 def order_neutral_misuses(template: dict) -> list:
@@ -716,7 +735,7 @@ def test_install_runs_last_and_checks_health_through_the_right_address():
     assert R["Install"]["Type"] == "Custom::OpsybotsInstall"
     assert set(p) == {"ServiceToken", "ServiceTimeout", "Version", "OrganizationName", "AdminEmail", "LicenseKey",
                       "SmokeUrl", "Settings", "Stage", "DomainMapping", "RedirectMapping", "AliasRecord", "WafAssociation", "Alarms",
-                      "SignInAlarm", "ThisAccount"}
+                      "SignInAlarm", "FindingsKeyAlert", "ThisAccount"}
     # Not an ordering property: it makes a change to ANY other parameter change a property, so the smoke
     # check runs on every update (spec 2.3, decision 9). The install function reads only named keys.
     assert p["Settings"] == [{"Ref": name} for name in SETTINGS]
@@ -734,6 +753,7 @@ def test_install_runs_last_and_checks_health_through_the_right_address():
         ]
     }
     assert p["SignInAlarm"] == {"Fn::If": ["WafAlarm", {"Ref": "WafBlockedAlarm"}, {"Ref": "AWS::NoValue"}]}
+    assert p["FindingsKeyAlert"] == {"Fn::If": ["AlertsThisAccount", {"Ref": "FindingsKeyAlertEmail"}, {"Ref": "AWS::NoValue"}]}
     assert {"WebFunction", "JobsFunction", "JobsSchedule"} <= set(R["Install"]["DependsOn"])
     # The bare address unless it is disabled, and then only with the alias the stack itself wrote,
     # so the check never waits on a DNS name the customer has not created.
@@ -1316,6 +1336,25 @@ def test_the_alarms_exist_only_with_an_alarm_email():
         assert a["Properties"].get("OKActions") == expected_ok, name
     dims = {d["Name"] for d in alarms["WafBlockedAlarm"]["Properties"]["Dimensions"]}
     assert dims == {"WebACL", "Rule", "Region"}
+
+
+def test_the_alarm_email_also_hears_this_accounts_findings_key_deletion():
+    # The agents template emails a scheduled deletion of its findings key through its own topic
+    # (FindingsKeyAlertTopicArn), and has no address of its own: a new parameter there would break
+    # every older agents stack's update command. So the dashboard's alarm address subscribes to its
+    # own account's topic, and only when this account is scanned, as the adoption rule requires.
+    sub = R["FindingsKeyAlertEmail"]
+    assert sub["Type"] == "AWS::SNS::Subscription" and sub["Condition"] == "AlertsThisAccount"
+    assert T["Conditions"]["AlertsThisAccount"] == {
+        "Fn::And": [{"Fn::Condition": "ScansThisAccount"}, {"Fn::Condition": "HasAlarmEmail"}]
+    }
+    assert sub["Properties"] == {
+        "TopicArn": {"Fn::GetAtt": "AgentsStack.Outputs.FindingsKeyAlertTopicArn"},
+        "Protocol": "email",
+        "Endpoint": {"Ref": "AlarmEmail"},
+    }
+    assert ONBOARDING["Outputs"]["FindingsKeyAlertTopicArn"]["Value"] == {"Ref": "FindingsKeyAlertTopic"}
+    assert "findings key for deletion" in " ".join(T["Parameters"]["AlarmEmail"]["Description"].split())
 
 
 def test_the_outputs_name_what_the_guide_and_the_wizard_need():

@@ -198,3 +198,68 @@ def test_elb_multi_az_is_empty():
         ]
     )
     assert scan_elb_single_az("us-east-1", elbv2) == []
+
+
+# --- refused reads are recorded, not passed (#903) ---------------------------------------------
+
+
+def _client_error(code, op="Describe"):
+    from botocore.exceptions import ClientError
+
+    return ClientError({"Error": {"Code": code, "Message": code}}, op)
+
+
+class _RaisingPaginator:
+    def __init__(self, err):
+        self._err = err
+
+    def paginate(self, **kwargs):
+        raise self._err
+
+
+class _RaisingClient:
+    def __init__(self, err):
+        self._err = err
+
+    def get_paginator(self, name):
+        return _RaisingPaginator(self._err)
+
+
+def test_elasticache_refused_read_is_recorded():
+    from opsybots_agents.refusals import capture_refusals
+    from reliability_scanner.scanners import scan_elasticache_failover
+
+    client = _RaisingClient(_client_error("AccessDenied", "DescribeReplicationGroups"))
+    with capture_refusals() as rec:
+        assert scan_elasticache_failover("us-east-1", client) == []
+    assert rec == {"elasticache:DescribeReplicationGroups": 1}
+
+
+def test_elasticache_throttling_propagates():
+    import pytest
+    from botocore.exceptions import ClientError
+    from reliability_scanner.scanners import scan_elasticache_failover
+
+    client = _RaisingClient(_client_error("ThrottlingException", "DescribeReplicationGroups"))
+    with pytest.raises(ClientError):
+        scan_elasticache_failover("us-east-1", client)
+
+
+def test_elb_single_az_refused_read_is_recorded():
+    from opsybots_agents.refusals import capture_refusals
+    from reliability_scanner.scanners import scan_elb_single_az
+
+    client = _RaisingClient(_client_error("AccessDenied", "DescribeLoadBalancers"))
+    with capture_refusals() as rec:
+        assert scan_elb_single_az("us-east-1", client) == []
+    assert rec == {"elasticloadbalancing:DescribeLoadBalancers": 1}
+
+
+def test_elb_single_az_throttling_propagates():
+    import pytest
+    from botocore.exceptions import ClientError
+    from reliability_scanner.scanners import scan_elb_single_az
+
+    client = _RaisingClient(_client_error("ThrottlingException", "DescribeLoadBalancers"))
+    with pytest.raises(ClientError):
+        scan_elb_single_az("us-east-1", client)

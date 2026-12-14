@@ -1,6 +1,8 @@
 # SPDX-License-Identifier: BUSL-1.1
+import pytest
 from botocore.exceptions import ClientError
 
+from opsybots_agents.refusals import capture_refusals
 from opsybots_agents.severity import SEVERITY_CEILING_KEY
 from threat_scanner.scanners.threats import scan_guardduty_threats
 
@@ -166,9 +168,40 @@ def test_the_roll_up_and_coverage_findings_get_no_ceiling():
         assert SEVERITY_CEILING_KEY not in (f.metadata or {})
 
 
-def test_client_error_on_list_detectors_is_silent():
+def test_a_refused_list_detectors_is_recorded_not_passed():
     gd = _FakeGD(raise_on={"list_detectors"})
-    assert scan_guardduty_threats("us-east-1", gd) == []
+    with capture_refusals() as rec:
+        assert scan_guardduty_threats("us-east-1", gd) == []
+    assert rec == {"guardduty:ListDetectors": 1}
+
+
+def test_a_refused_list_findings_is_recorded_not_passed():
+    class _DeniedListFindings(_FakeGD):
+        def get_paginator(self, name):
+            if name == "list_findings":
+                return _RaisingPaginator()
+            return super().get_paginator(name)
+
+    with capture_refusals() as rec:
+        assert scan_guardduty_threats("us-east-1", _DeniedListFindings()) == []
+    assert rec == {"guardduty:ListFindings": 1}
+
+
+@pytest.mark.parametrize("name", ["list_detectors", "list_findings"])
+def test_throttling_on_a_guardduty_list_raises(name):
+    class _Throttled:
+        def paginate(self, **kwargs):
+            raise ClientError({"Error": {"Code": "ThrottlingException"}}, "ListX")
+
+    class _GD(_FakeGD):
+        def get_paginator(self, n):
+            if n == name:
+                return _Throttled()
+            return super().get_paginator(n)
+
+    with capture_refusals() as rec, pytest.raises(ClientError):
+        scan_guardduty_threats("us-east-1", _GD(finding_ids=["a"]))
+    assert rec == {}
 
 
 def test_distinct_eks_clusters_do_not_aggregate():

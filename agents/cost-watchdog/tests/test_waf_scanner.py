@@ -2,6 +2,8 @@
 import boto3
 import pytest
 from botocore.exceptions import ClientError
+from opsybots_agents.refusals import capture_refusals
+from opsybots_agents.scanning import PlannedScan, run_scan
 
 from cost_watchdog import runner
 from cost_watchdog.scanners import scan_unassociated_waf_acls
@@ -46,7 +48,13 @@ class _FakeCloudFront:
 class _RaisingCloudFront:
     def get_paginator(self, name):
         raise ClientError(
-            {"Error": {"Code": "AccessDenied", "Message": "denied"}}, "ListDistributions"
+            {
+                "Error": {
+                    "Code": "AccessDenied",
+                    "Message": "User: arn:aws:iam::123456789012:user/x is not authorized to perform: cloudfront:ListDistributions on resource: *",
+                }
+            },
+            "ListDistributions",
         )
 
 
@@ -78,14 +86,21 @@ def test_cloudfront_acl_not_in_any_distribution_is_reported():
     assert findings[0].resource.ids == [ACL_ARN_ORPHAN]
 
 
-def test_cloudfront_client_error_emits_nothing():
+def test_a_refused_cloudfront_read_emits_nothing_and_is_recorded():
     # ACLs exist and would look unassociated if we couldn't determine the answer, but we
     # must report NOTHING rather than falsely flag an actively-protecting ACL for deletion.
     wafv2 = _FakeWafv2(acls=[{"Name": "orphan-acl", "ARN": ACL_ARN_ORPHAN}])
-    findings = scan_unassociated_waf_acls(
-        "us-east-1", wafv2, scope="CLOUDFRONT", cloudfront=_RaisingCloudFront()
+    r = run_scan(
+        PlannedScan(
+            "waf",
+            None,
+            lambda: scan_unassociated_waf_acls(
+                "us-east-1", wafv2, scope="CLOUDFRONT", cloudfront=_RaisingCloudFront()
+            ),
+        )
     )
-    assert findings == []
+    assert r.findings == [] and r.error is None
+    assert r.unread == {"cloudfront:ListDistributions": 1}
 
 
 def test_build_plan_passes_cloudfront_client_to_waf_unassoc_cloudfront(monkeypatch):
@@ -138,15 +153,14 @@ REGIONAL_ACL = "arn:aws:wafv2:us-east-1:111122223333:regional/webacl/my-acl/xyz"
 
 
 class _FakeWafv2WithErrors(_FakeWafv2):
-    def __init__(self, acls, resources_for_arn=None, errors=()):
+    def __init__(self, acls, resources_for_arn=None, errors=(), code="AccessDeniedException"):
         super().__init__(acls, resources_for_arn)
         self._errors = set(errors)  # resource types that raise
+        self._code = code
 
     def list_resources_for_web_acl(self, WebACLArn, ResourceType):
         if ResourceType in self._errors:
-            raise ClientError(
-                {"Error": {"Code": "AccessDeniedException"}}, "ListResourcesForWebACL"
-            )
+            raise ClientError({"Error": {"Code": self._code}}, "ListResourcesForWebACL")
         return super().list_resources_for_web_acl(WebACLArn, ResourceType)
 
 
@@ -183,7 +197,19 @@ def test_an_unreadable_resource_type_makes_the_regional_acl_unknown_not_waste():
         acls=[{"Name": "maybe-attached", "ARN": REGIONAL_ACL}],
         errors={"AGENTCORE_GATEWAY"},
     )
-    assert scan_unassociated_waf_acls("us-east-1", wafv2, scope="REGIONAL") == []
+    with capture_refusals() as unread:
+        assert scan_unassociated_waf_acls("us-east-1", wafv2, scope="REGIONAL") == []
+    assert unread == {"wafv2:ListResourcesForWebACL": 1}
+
+
+def test_a_throttled_resource_type_query_raises():
+    wafv2 = _FakeWafv2WithErrors(
+        acls=[{"Name": "maybe-attached", "ARN": REGIONAL_ACL}],
+        errors={"AGENTCORE_GATEWAY"},
+        code="ThrottlingException",
+    )
+    with pytest.raises(ClientError):
+        scan_unassociated_waf_acls("us-east-1", wafv2, scope="REGIONAL")
 
 
 def test_a_cloudfront_acl_attached_to_an_amplify_app_is_not_reported():
@@ -217,7 +243,11 @@ def test_an_unreadable_amplify_query_makes_the_cloudfront_acl_unknown():
         acls=[{"Name": "amplify-acl", "ARN": ACL_ARN_ORPHAN}], errors={"AMPLIFY"}
     )
     cloudfront = _FakeCloudFront([_distribution_page([])])
-    assert (
-        scan_unassociated_waf_acls("us-east-1", wafv2, scope="CLOUDFRONT", cloudfront=cloudfront)
-        == []
-    )
+    with capture_refusals() as unread:
+        assert (
+            scan_unassociated_waf_acls(
+                "us-east-1", wafv2, scope="CLOUDFRONT", cloudfront=cloudfront
+            )
+            == []
+        )
+    assert unread == {"wafv2:ListResourcesForWebACL": 1}

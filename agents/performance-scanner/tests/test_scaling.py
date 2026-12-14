@@ -203,10 +203,30 @@ def test_ddb_access_denied_on_one_table_still_reports_the_rest():
     # findings every run, which is the false all-clear shape.
     from performance_scanner.scanners import scan_dynamodb_provisioned_no_autoscaling
 
-    findings = scan_dynamodb_provisioned_no_autoscaling(
-        "us-east-1", _PartiallyDeniedDDB("AccessDeniedException"), _FakeAppScaling([])
-    )
+    from opsybots_agents.refusals import capture_refusals
+
+    with capture_refusals() as rec:
+        findings = scan_dynamodb_provisioned_no_autoscaling(
+            "us-east-1", _PartiallyDeniedDDB("AccessDeniedException"), _FakeAppScaling([])
+        )
     assert len(findings) == 1 and findings[0].resource.ids == ["table/orders"]
+    assert rec == {"dynamodb:DescribeTable": 1}
+
+
+def test_ddb_every_table_refused_is_recorded_not_a_pass():
+    from opsybots_agents.refusals import capture_refusals
+    from performance_scanner.scanners import scan_dynamodb_provisioned_no_autoscaling
+
+    class _AllDenied(_PartiallyDeniedDDB):
+        def describe_table(self, TableName):
+            raise ClientError({"Error": {"Code": "AccessDeniedException"}}, "DescribeTable")
+
+    with capture_refusals() as rec:
+        findings = scan_dynamodb_provisioned_no_autoscaling(
+            "us-east-1", _AllDenied("AccessDeniedException"), _FakeAppScaling([])
+        )
+    assert findings == []
+    assert rec == {"dynamodb:DescribeTable": 2}
 
 
 def test_ddb_non_access_errors_still_propagate():
@@ -280,7 +300,11 @@ def test_asg_denied_policy_read_does_not_become_a_no_policy_finding():
         {"web": _client_error("AccessDenied")},
     )
 
-    assert scan_asg_no_headroom("us-east-1", asg) == []
+    from opsybots_agents.refusals import capture_refusals
+
+    with capture_refusals() as rec:
+        assert scan_asg_no_headroom("us-east-1", asg) == []
+    assert rec == {"autoscaling:DescribePolicies": 1}
 
 
 def test_asg_denied_policy_read_still_flags_a_fixed_size_group():
@@ -294,10 +318,14 @@ def test_asg_denied_policy_read_still_flags_a_fixed_size_group():
         {"web": _client_error("AccessDenied")},
     )
 
-    findings = scan_asg_no_headroom("us-east-1", asg)
+    from opsybots_agents.refusals import capture_refusals
+
+    with capture_refusals() as rec:
+        findings = scan_asg_no_headroom("us-east-1", asg)
 
     assert [f.resource.ids for f in findings] == [["web"]]
     assert findings[0].resource.total_count == 1
+    assert rec == {"autoscaling:DescribePolicies": 1}
 
 
 def test_asg_denied_policy_read_skips_only_that_group():
@@ -313,9 +341,13 @@ def test_asg_denied_policy_read_skips_only_that_group():
         {"denied": _client_error("AccessDenied")},
     )
 
-    findings = scan_asg_no_headroom("us-east-1", asg)
+    from opsybots_agents.refusals import capture_refusals
+
+    with capture_refusals() as rec:
+        findings = scan_asg_no_headroom("us-east-1", asg)
 
     assert [f.resource.ids for f in findings] == [["stuck"]]
+    assert rec == {"autoscaling:DescribePolicies": 1}
 
 
 def test_asg_throttling_is_re_raised_not_swallowed():
@@ -485,8 +517,9 @@ def test_a_replica_service_beside_a_daemon_one_is_still_flagged():
     assert len(findings) == 1 and findings[0].resource.ids == ["service/prod/api"]
 
 
-def test_an_unreadable_describe_services_keeps_the_pre_fix_behaviour():
+def test_an_unreadable_describe_services_is_recorded_and_keeps_the_pre_fix_report():
     from botocore.exceptions import ClientError
+    from opsybots_agents.refusals import capture_refusals
     from performance_scanner.scanners import scan_ecs_no_autoscaling
 
     ecs = _FakeECSWithServices(
@@ -496,8 +529,24 @@ def test_an_unreadable_describe_services_keeps_the_pre_fix_behaviour():
             {"Error": {"Code": "AccessDeniedException"}}, "DescribeServices"
         ),
     )
-    findings = scan_ecs_no_autoscaling("us-east-1", ecs, _FakeAppScaling([]))
+    with capture_refusals() as rec:
+        findings = scan_ecs_no_autoscaling("us-east-1", ecs, _FakeAppScaling([]))
     assert len(findings) == 1 and findings[0].resource.ids == ["service/prod/api"]
+    # Counted per service the refused call covered, so the row can say how much went unread.
+    assert rec == {"ecs:DescribeServices": 1}
+
+
+def test_a_throttled_describe_services_propagates():
+    from botocore.exceptions import ClientError
+    from performance_scanner.scanners import scan_ecs_no_autoscaling
+
+    ecs = _FakeECSWithServices(
+        ["arn:aws:ecs:us-east-1:1:cluster/prod"],
+        {"prod": ["arn:aws:ecs:us-east-1:1:service/prod/api"]},
+        describe_error=ClientError({"Error": {"Code": "ThrottlingException"}}, "DescribeServices"),
+    )
+    with pytest.raises(ClientError):
+        scan_ecs_no_autoscaling("us-east-1", ecs, _FakeAppScaling([]))
 
 
 # --- ASG scheduled actions and Cluster Autoscaler tag excluded (L4) ---------------------------
@@ -581,8 +630,9 @@ def test_a_plain_unscaled_group_is_still_flagged():
     assert len(findings) == 1 and findings[0].resource.ids == ["web"]
 
 
-def test_an_unreadable_scheduled_action_list_keeps_the_pre_fix_behaviour():
+def test_an_unreadable_scheduled_action_list_is_recorded_and_keeps_the_pre_fix_report():
     from botocore.exceptions import ClientError
+    from opsybots_agents.refusals import capture_refusals
     from performance_scanner.scanners import scan_asg_no_headroom
 
     asg = _FakeASGWithSchedules(
@@ -592,5 +642,22 @@ def test_an_unreadable_scheduled_action_list_keeps_the_pre_fix_behaviour():
             {"Error": {"Code": "AccessDeniedException"}}, "DescribeScheduledActions"
         ),
     )
-    findings = scan_asg_no_headroom("us-east-1", asg)
+    with capture_refusals() as rec:
+        findings = scan_asg_no_headroom("us-east-1", asg)
     assert len(findings) == 1 and findings[0].resource.ids == ["web"]
+    assert rec == {"autoscaling:DescribeScheduledActions": 1}
+
+
+def test_a_throttled_scheduled_action_list_propagates():
+    from botocore.exceptions import ClientError
+    from performance_scanner.scanners import scan_asg_no_headroom
+
+    asg = _FakeASGWithSchedules(
+        [{"AutoScalingGroupName": "web", "MinSize": 1, "MaxSize": 5}],
+        {"web": [[]]},
+        schedule_error=ClientError(
+            {"Error": {"Code": "ThrottlingException"}}, "DescribeScheduledActions"
+        ),
+    )
+    with pytest.raises(ClientError):
+        scan_asg_no_headroom("us-east-1", asg)

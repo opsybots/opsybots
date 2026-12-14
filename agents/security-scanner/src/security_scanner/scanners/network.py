@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from botocore.exceptions import ClientError
 
+from opsybots_agents.refusals import skip_if_refused
 from opsybots_agents.schema import Finding
 
 from ._common import SENSITIVE_PORTS, _candidate
@@ -182,8 +183,10 @@ def scan_elb_tls_policies(region: str, elbv2) -> list[Finding]:
     try:
         for page in elbv2.get_paginator("describe_load_balancers").paginate():
             lbs.extend(page.get("LoadBalancers", []))
-    except ClientError:
-        return []
+    except ClientError as e:
+        if skip_if_refused(e, "elasticloadbalancing:DescribeLoadBalancers"):
+            return []
+        raise
     if not lbs:
         return []
     issues: list[dict] = []
@@ -198,8 +201,13 @@ def scan_elb_tls_policies(region: str, elbv2) -> list[Finding]:
                 )
                 for listener in page.get("Listeners", [])
             ]
-        except ClientError:
-            continue
+        except ClientError as e:
+            # A balancer deleted since the listing is gone, an answer; a refusal is recorded.
+            if e.response.get("Error", {}).get("Code", "") == "LoadBalancerNotFound":
+                continue
+            if skip_if_refused(e, "elasticloadbalancing:DescribeListeners"):
+                continue
+            raise
         for listener in listeners:
             if listener.get("Protocol") not in {"HTTPS", "TLS"}:
                 continue

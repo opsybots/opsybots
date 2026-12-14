@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from botocore.exceptions import ClientError
 
+from opsybots_agents.refusals import skip_if_refused
 from opsybots_agents.schema import Finding
 
 from ..severity import (
@@ -13,7 +14,7 @@ from ..severity import (
     RDS_BACKUPS_SHORT,
     S3_VERSIONING_DISABLED,
 )
-from ._common import _candidate, is_access_denied, signals_for
+from ._common import _candidate, signals_for
 
 
 def scan_rds_backups(region: str, rds) -> list[Finding]:
@@ -142,7 +143,9 @@ def scan_dynamodb_pitr(region: str, dynamodb) -> list[Finding]:
             # and a table this role may not read are both "skip one resource, keep scanning";
             # anything else is a genuine API failure and must surface as a scanner error rather
             # than silently shrinking the table set the finding is computed from.
-            if code == "ResourceNotFoundException" or is_access_denied(e):
+            if code == "ResourceNotFoundException":
+                continue
+            if skip_if_refused(e, "dynamodb:DescribeContinuousBackups"):
                 continue
             raise
         status = (
@@ -194,7 +197,7 @@ def scan_efs_backup(region: str, efs) -> list[Finding]:
             if code == "PolicyNotFound":
                 disabled.append(fsid)
                 continue
-            if is_access_denied(e):
+            if skip_if_refused(e, "elasticfilesystem:DescribeBackupPolicy"):
                 continue  # cannot confirm; unknown is not "disabled"
             raise  # throttling / genuine API failure: per-scanner error (partial run)
         if pol.get("BackupPolicy", {}).get("Status") != "ENABLED":
@@ -280,7 +283,9 @@ def scan_s3_versioning(s3) -> list[Finding]:
             # check, and from every future run's count, with no trace anywhere in the output.
             # That is an undercount on the check whose own rubric justifies its ceiling with
             # "buckets are also where data actually lives".
-            if code == "NoSuchBucket" or is_access_denied(e):
+            if code == "NoSuchBucket":
+                continue
+            if skip_if_refused(e, "s3:GetBucketVersioning"):
                 continue
             raise
         if v.get("Status") != "Enabled":

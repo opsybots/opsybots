@@ -72,15 +72,20 @@ class _DeniedAggregationSession:
 
 
 def test_a_denied_aggregation_read_degrades_the_region_visibly():
-    # The lens must not report "no vulnerabilities" when it could not read them. The run goes
-    # partial with the failing lens named, so the failure is on the dashboard rather than
-    # indistinguishable from a clean account.
+    # The lens must not report "no vulnerabilities" when it could not read them. The denial is
+    # now a refusal, so the check reads "not verified" (error / AccessDenied, with the refused
+    # operation recorded) rather than a pass.
     run, results = run_region(
         "111122223333", "us-east-1", use_llm=False, session=_DeniedAggregationSession()
     )
+    [check] = [c for c in run.checks if c.name == "inspector_vulnerabilities"]
+    assert (check.status, check.error_kind) == ("error", "AccessDenied")
+    assert check.unread == {"ListFindingAggregations": 1}
+    # The refusal also makes the whole run partial and says so in the run error.
     assert run.run_status == "partial"
-    assert "inspector_vulnerabilities" in (run.run_error or "")
-    assert "AccessDeniedException" in (run.run_error or "")
+    assert (
+        run.run_error == "inspector_vulnerabilities: refused ListFindingAggregations on 1 resource"
+    )
     # The other lenses still emit; one failing lens does not cost the whole region.
     assert "threat-securityhub-disabled-us-east-1" in {f.finding_id for f in run.findings}
 

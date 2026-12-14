@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from botocore.exceptions import ClientError
 
+from opsybots_agents.refusals import skip_if_refused
 from opsybots_agents.schema import Finding, Severity
 
 from ._common import EXTERNAL_ACCESS_ANALYZER_TYPES, _candidate
@@ -44,25 +45,11 @@ def scan_cloudtrail_posture(region: str, ct) -> list[Finding]:
     # once per region. Mirrors the account-global / us-east-1-only pattern used for the S3 checks.
     if region != "us-east-1":
         return []
-    try:
-        # includeShadowTrails=True so multi-region trails created in another region are visible here.
-        trails = ct.describe_trails(includeShadowTrails=True).get("trailList", [])
-    except ClientError as e:
-        return [
-            _candidate(
-                finding_id=f"sec-cloudtrail-error-{region}",
-                severity_str="high",
-                title=f"CloudTrail describe-trails failed in {region}",
-                description=f"Could not enumerate CloudTrail trails in {region}: {e}",
-                resource_type="aws:cloudtrail:trail",
-                resource_ids=["?"],
-                region=region,
-                evidence_query="cloudtrail.describe_trails",
-                evidence_raw={"error": str(e)},
-                rec_summary="Investigate CloudTrail API permissions and re-run.",
-                tags=["cloudtrail", "error"],
-            )
-        ]
+    # A refused read propagates: `run_scan` records the denial and the check reads "not
+    # verified" with the action named, and any other failure is a scanner error. Neither is a
+    # finding about the customer's account.
+    # includeShadowTrails=True so multi-region trails created in another region are visible here.
+    trails = ct.describe_trails(includeShadowTrails=True).get("trailList", [])
     multi_region = [t for t in trails if t.get("IsMultiRegionTrail")]
     if not multi_region:
         return [
@@ -107,9 +94,9 @@ def scan_cloudtrail_posture(region: str, ct) -> list[Finding]:
         # and continuing is the exact false all-clear LD9 exists to remove: an unreadable trail
         # would come out indistinguishable from a verified-healthy one, no finding and no error,
         # so a trail that is genuinely stopped or narrowed to WriteOnly reads clean and the run
-        # still reports success. Both actions are already granted in both tracks, so a denial
-        # here is transient or resource-level, not a permission gap, but "I could not check" is
-        # not the same claim as "this trail is fine", and only propagating says the true thing.
+        # still reports success. A refused read propagates too and `run_scan` records it, so
+        # the check reads not verified, and "I could not check" is not the same claim as "this
+        # trail is fine"; only propagating says the true thing.
         #
         # This deliberately differs from a per-resource skip such as cost-watchdog's idle-load-
         # balancer check, where staying silent on an unreadable resource is safe because the
@@ -191,28 +178,13 @@ def scan_cloudtrail_posture(region: str, ct) -> list[Finding]:
 
 
 def scan_guardduty_enabled(region: str, gd) -> list[Finding]:
-    try:
-        detector_ids = [
-            d
-            for page in gd.get_paginator("list_detectors").paginate()
-            for d in page.get("DetectorIds", [])
-        ]
-    except ClientError as e:
-        return [
-            _candidate(
-                finding_id=f"sec-guardduty-error-{region}",
-                severity_str="high",
-                title=f"GuardDuty list-detectors failed in {region}",
-                description=f"Could not enumerate GuardDuty detectors in {region}: {e}",
-                resource_type="aws:guardduty:detector",
-                resource_ids=["?"],
-                region=region,
-                evidence_query="guardduty.list_detectors",
-                evidence_raw={"error": str(e)},
-                rec_summary="Investigate API permissions and re-run.",
-                tags=["guardduty", "error"],
-            )
-        ]
+    # No handler: a refused ListDetectors is recorded by `run_scan` and any other failure is a
+    # scanner error, so neither can read as a finding about the account.
+    detector_ids = [
+        d
+        for page in gd.get_paginator("list_detectors").paginate()
+        for d in page.get("DetectorIds", [])
+    ]
     if not detector_ids:
         return [
             _candidate(
@@ -304,10 +276,9 @@ def _has_manually_managed_eks_agent(gd, detector_id: str) -> bool:
     remediation could clear short of switching to AUTO_MANAGED, which the account may have
     deliberately avoided.
 
-    Fails SOFT: any read failure answers False, which keeps the pre-fix behaviour of reporting
-    the gap rather than losing the scanner. guardduty:ListCoverage is already covered by the
-    existing guardduty:List* grant in both tracks, so this is a transient-failure guard rather
-    than an upgrade-lag one.
+    Fails SOFT on a refusal: the read is recorded as refused and the answer is False, which keeps
+    the pre-fix behaviour of reporting the gap rather than losing the scanner. Any other failure
+    (throttling, a genuine API error) raises, so it surfaces as a scanner error.
 
     ACCOUNT-WIDE, and that is a deliberate trade worth knowing: one MANUAL cluster suppresses
     the EKS_ADDON_MANAGEMENT gap for the whole detector, so an account with one MANUAL cluster
@@ -331,8 +302,10 @@ def _has_manually_managed_eks_agent(gd, detector_id: str) -> bool:
                 details = (resource.get("ResourceDetails") or {}).get("EksClusterDetails") or {}
                 if details.get("ManagementType") == "MANUAL":
                     return True
-    except ClientError:
-        return False
+    except ClientError as e:
+        if skip_if_refused(e, "guardduty:ListCoverage"):
+            return False
+        raise
     return False
 
 
@@ -344,10 +317,12 @@ def scan_guardduty_feature_coverage(region: str, gd) -> list[Finding]:
             for page in gd.get_paginator("list_detectors").paginate()
             for d in page.get("DetectorIds", [])
         ]
-    except ClientError:
-        # `scan_guardduty_enabled` runs against the same client and reports an API failure as its
-        # own finding; a second copy of that error would just be noise in the digest.
-        return []
+    except ClientError as e:
+        # A refusal is recorded here under this check as well as under `guardduty_enabled`: each
+        # check reports what it could not read, and neither can speak for the other.
+        if skip_if_refused(e, "guardduty:ListDetectors"):
+            return []
+        raise
     if not detector_ids:
         # "GuardDuty is off" belongs to scan_guardduty_enabled, and to it alone: a second finding
         # saying every feature is disabled is the double-report the pillar split exists to stop.
@@ -459,8 +434,10 @@ def scan_vpc_flow_logs_coverage(region: str, ec2) -> list[Finding]:
                         "name": vpc_name,
                     }
                 )
-        except ClientError:
-            continue
+        except ClientError as e:
+            if skip_if_refused(e, "ec2:DescribeFlowLogs"):
+                continue
+            raise
     if not uncovered:
         return []
     sev: Severity = "high"
@@ -491,11 +468,18 @@ def scan_vpc_flow_logs_coverage(region: str, ec2) -> list[Finding]:
 def scan_config_recorder_status(region: str, cfg) -> list[Finding]:
     try:
         recorders = cfg.describe_configuration_recorders().get("ConfigurationRecorders", [])
+    except ClientError as e:
+        if skip_if_refused(e, "config:DescribeConfigurationRecorders"):
+            return []
+        raise
+    try:
         statuses = cfg.describe_configuration_recorder_status().get(
             "ConfigurationRecordersStatus", []
         )
-    except ClientError:
-        return []
+    except ClientError as e:
+        if skip_if_refused(e, "config:DescribeConfigurationRecorderStatus"):
+            return []
+        raise
     if not recorders:
         return [
             _candidate(
@@ -562,8 +546,10 @@ def scan_access_analyzer_enabled(region: str, aa) -> list[Finding]:
             for page in aa.get_paginator("list_analyzers").paginate()
             for a in page.get("analyzers", [])
         ]
-    except ClientError:
-        return []
+    except ClientError as e:
+        if skip_if_refused(e, "access-analyzer:ListAnalyzers"):
+            return []
+        raise
     active = [
         a
         for a in analyzers

@@ -22,7 +22,7 @@ def test_render_starts_with_the_dashboards_licence_header():
 
 def test_every_template_resource_is_present():
     rows = _resources()
-    assert len(rows) == 76
+    assert len(rows) == 79
 
 
 def test_custom_resources_are_stack_actions_and_nothing_else_is():
@@ -30,7 +30,7 @@ def test_custom_resources_are_stack_actions_and_nothing_else_is():
     actions = [r for r in rows if r["kind"] == "stack-action"]
     assert len(actions) == 10
     assert all(r["type"] == "AWS::CloudFormation::CustomResource" for r in actions)
-    assert len([r for r in rows if r["kind"] == "standing"]) == 66
+    assert len([r for r in rows if r["kind"] == "standing"]) == 69
 
 
 def test_conditional_resources_carry_their_agent_id():
@@ -50,6 +50,8 @@ def test_name_expressions_come_from_the_right_property_per_type():
     assert rows["FindingsKeyAlias"]["nameExpression"] == "alias/${ResourcePrefix}-agent-findings"
     # KMS keys have no name property at all.
     assert rows["FindingsKey"]["nameExpression"] is None
+    assert rows["FindingsKeyAlertTopic"]["nameExpression"] == "${ResourcePrefix}-findings-key-alerts"
+    assert rows["FindingsKeyDeletionRule"]["nameExpression"] == "${ResourcePrefix}-findings-key-deletion"
 
 
 def test_attachments_are_flagged_as_naming_another_resource():

@@ -1,7 +1,18 @@
 # SPDX-License-Identifier: BUSL-1.1
+import pytest
 from botocore.exceptions import ClientError
+from opsybots_agents.refusals import capture_refusals
 
 _ERR = ClientError({"Error": {"Code": "AccessDenied", "Message": "denied"}}, "Op")
+_THROTTLE = ClientError({"Error": {"Code": "ThrottlingException", "Message": "slow"}}, "Op")
+
+
+def _denied(op):
+    return ClientError({"Error": {"Code": "AccessDenied", "Message": "x"}}, op)
+
+
+def _throttled(op):
+    return ClientError({"Error": {"Code": "ThrottlingException", "Message": "x"}}, op)
 
 
 class _FakePaginator:
@@ -47,14 +58,32 @@ def test_no_public_ebs_snapshots_is_empty():
     assert scan_public_ebs_snapshots("us-east-1", ec2) == []
 
 
-def test_ebs_snapshots_client_error_returns_empty():
+def test_ebs_snapshots_refused_records_the_action_and_reports_nothing():
     from security_scanner.scanners import scan_public_ebs_snapshots
 
     class _Raises:
         def get_paginator(self, name):
             return _RaisingPaginator()
 
-    assert scan_public_ebs_snapshots("us-east-1", _Raises()) == []
+    with capture_refusals() as rec:
+        assert scan_public_ebs_snapshots("us-east-1", _Raises()) == []
+    assert rec == {"ec2:DescribeSnapshots": 1}
+
+
+def test_ebs_snapshots_throttling_raises():
+    from security_scanner.scanners import scan_public_ebs_snapshots
+
+    class _Throttles:
+        def get_paginator(self, name):
+            class _P:
+                def paginate(self, **kwargs):
+                    raise _THROTTLE
+
+            return _P()
+
+    with capture_refusals():
+        with pytest.raises(ClientError):
+            scan_public_ebs_snapshots("us-east-1", _Throttles())
 
 
 class _FakeRDS:
@@ -179,14 +208,126 @@ def test_cluster_snapshot_shared_to_one_account_is_not_flagged():
     assert scan_public_rds_snapshots("us-east-1", rds) == []
 
 
-def test_rds_snapshots_client_error_returns_empty():
+def _rds_snap(sid):
+    return {"DBSnapshotIdentifier": sid, "DBInstanceIdentifier": "db-" + sid}
+
+
+def _cluster_snap(sid):
+    return {"DBClusterSnapshotIdentifier": sid, "DBClusterIdentifier": "c-" + sid}
+
+
+class _RDSRefusingAttributes(_FakeRDS):
+    """Refuses the per-snapshot attribute read for the named snapshots."""
+
+    def __init__(self, *args, refused=(), error=None, **kwargs):
+        super().__init__(*args, **kwargs)
+        self._refused = set(refused)
+        self._error = error or _denied("DescribeDBSnapshotAttributes")
+
+    def describe_db_snapshot_attributes(self, DBSnapshotIdentifier):
+        if DBSnapshotIdentifier in self._refused:
+            raise self._error
+        return super().describe_db_snapshot_attributes(DBSnapshotIdentifier)
+
+    def describe_db_cluster_snapshot_attributes(self, DBClusterSnapshotIdentifier):
+        if DBClusterSnapshotIdentifier in self._refused:
+            raise self._error
+        return super().describe_db_cluster_snapshot_attributes(DBClusterSnapshotIdentifier)
+
+
+def test_rds_snapshot_lists_refused_record_both_actions():
     from security_scanner.scanners import scan_public_rds_snapshots
 
     class _Raises:
         def get_paginator(self, name):
             return _RaisingPaginator()
 
-    assert scan_public_rds_snapshots("us-east-1", _Raises()) == []
+    with capture_refusals() as rec:
+        assert scan_public_rds_snapshots("us-east-1", _Raises()) == []
+    assert rec == {"rds:DescribeDBSnapshots": 1, "rds:DescribeDBClusterSnapshots": 1}
+
+
+def test_rds_every_snapshot_attribute_read_refused_records_the_count():
+    from security_scanner.scanners import scan_public_rds_snapshots
+
+    rds = _RDSRefusingAttributes(
+        pages=[{"DBSnapshots": [_rds_snap("a"), _rds_snap("b")]}],
+        attrs={},
+        cluster_pages=[{"DBClusterSnapshots": [_cluster_snap("c")]}],
+        refused={"a", "b", "c"},
+    )
+    with capture_refusals() as rec:
+        assert scan_public_rds_snapshots("us-east-1", rds) == []
+    assert rec == {
+        "rds:DescribeDBSnapshotAttributes": 2,
+        "rds:DescribeDBClusterSnapshotAttributes": 1,
+    }
+
+
+def test_rds_one_refused_snapshot_beside_readable_ones_keeps_their_verdicts():
+    from security_scanner.scanners import scan_public_rds_snapshots
+
+    rds = _RDSRefusingAttributes(
+        pages=[{"DBSnapshots": [_rds_snap("denied"), _rds_snap("open")]}],
+        attrs={"open": ["all"]},
+        cluster_pages=[
+            {"DBClusterSnapshots": [_cluster_snap("denied-c"), _cluster_snap("open-c")]}
+        ],
+        cluster_attrs={"open-c": ["all"]},
+        refused={"denied", "denied-c"},
+    )
+    with capture_refusals() as rec:
+        findings = scan_public_rds_snapshots("us-east-1", rds)
+    assert findings[0].resource.ids == ["open", "open-c"]
+    assert rec == {
+        "rds:DescribeDBSnapshotAttributes": 1,
+        "rds:DescribeDBClusterSnapshotAttributes": 1,
+    }
+
+
+def test_rds_throttled_attribute_read_raises():
+    from security_scanner.scanners import scan_public_rds_snapshots
+
+    rds = _RDSRefusingAttributes(
+        pages=[{"DBSnapshots": [_rds_snap("a")]}],
+        attrs={},
+        refused={"a"},
+        error=_throttled("DescribeDBSnapshotAttributes"),
+    )
+    with capture_refusals():
+        with pytest.raises(ClientError):
+            scan_public_rds_snapshots("us-east-1", rds)
+
+
+def test_rds_throttled_cluster_attribute_read_raises():
+    from security_scanner.scanners import scan_public_rds_snapshots
+
+    rds = _RDSRefusingAttributes(
+        pages=[{"DBSnapshots": []}],
+        attrs={},
+        cluster_pages=[{"DBClusterSnapshots": [_cluster_snap("c")]}],
+        refused={"c"},
+        error=_throttled("DescribeDBClusterSnapshotAttributes"),
+    )
+    with capture_refusals():
+        with pytest.raises(ClientError):
+            scan_public_rds_snapshots("us-east-1", rds)
+
+
+def test_rds_throttled_snapshot_lists_raise():
+    from security_scanner.scanners import scan_public_rds_snapshots
+
+    class _Throttles:
+        def get_paginator(self, name):
+            class _P:
+                def paginate(self, **kwargs):
+                    raise _THROTTLE
+
+            return _P()
+
+    with capture_refusals():
+        with pytest.raises(ClientError):
+            scan_public_rds_snapshots("us-east-1", _Throttles())
 
 
 class _FakeEC2Images:
@@ -231,14 +372,32 @@ def test_public_ami_on_second_page_is_found():
     assert findings[0].resource.ids == ["ami-pub"]
 
 
-def test_public_amis_client_error_returns_empty():
+def test_public_amis_refused_records_the_action_and_reports_nothing():
     from security_scanner.scanners import scan_public_amis
 
     class _Raises:
         def get_paginator(self, name):
             return _RaisingPaginator()
 
-    assert scan_public_amis("us-east-1", _Raises()) == []
+    with capture_refusals() as rec:
+        assert scan_public_amis("us-east-1", _Raises()) == []
+    assert rec == {"ec2:DescribeImages": 1}
+
+
+def test_public_amis_throttling_raises():
+    from security_scanner.scanners import scan_public_amis
+
+    class _Throttles:
+        def get_paginator(self, name):
+            class _P:
+                def paginate(self, **kwargs):
+                    raise _THROTTLE
+
+            return _P()
+
+    with capture_refusals():
+        with pytest.raises(ClientError):
+            scan_public_amis("us-east-1", _Throttles())
 
 
 class _FakeAA:
@@ -341,14 +500,79 @@ def test_resource_policy_exposure_skips_findings_without_id():
     assert [f.finding_id for f in findings] == ["resource-policy-exposure-f6"]
 
 
-def test_resource_policy_exposure_client_error_returns_empty():
+def test_resource_policy_exposure_list_analyzers_refused_records_the_action():
     from security_scanner.scanners import scan_resource_policy_exposure
 
     class _Raises:
         def get_paginator(self, name):
             return _RaisingPaginator()
 
-    assert scan_resource_policy_exposure("us-east-1", _Raises()) == []
+    with capture_refusals() as rec:
+        assert scan_resource_policy_exposure("us-east-1", _Raises()) == []
+    assert rec == {"access-analyzer:ListAnalyzers": 1}
+
+
+class _TwoExternalAnalyzers:
+    """Two ACTIVE external-access analyzers; ListFindings fails for `a-bad` with `error`."""
+
+    def __init__(self, error):
+        self._error = error
+
+    def get_paginator(self, name):
+        error = self._error
+        if name == "list_analyzers":
+            return _FakePaginator(
+                [
+                    {
+                        "analyzers": [
+                            {"arn": "a-bad", "status": "ACTIVE", "type": "ACCOUNT"},
+                            {"arn": "a-good", "status": "ACTIVE", "type": "ACCOUNT"},
+                        ]
+                    }
+                ]
+            )
+
+        class _P:
+            def paginate(self, analyzerArn):
+                if analyzerArn == "a-bad":
+                    raise error
+                return iter([{"findings": [_aa_finding("f1", "AWS::SQS::Queue", True)]}])
+
+        return _P()
+
+
+def test_resource_policy_exposure_one_refused_analyzer_beside_a_readable_one():
+    from security_scanner.scanners import scan_resource_policy_exposure
+
+    aa = _TwoExternalAnalyzers(_denied("ListFindings"))
+    with capture_refusals() as rec:
+        findings = scan_resource_policy_exposure("us-east-1", aa)
+    assert [f.finding_id for f in findings] == ["resource-policy-exposure-f1"]
+    assert rec == {"access-analyzer:ListFindings": 1}
+
+
+def test_resource_policy_exposure_throttled_list_findings_raises():
+    from security_scanner.scanners import scan_resource_policy_exposure
+
+    with capture_refusals():
+        with pytest.raises(ClientError):
+            scan_resource_policy_exposure("us-east-1", _TwoExternalAnalyzers(_throttled("X")))
+
+
+def test_resource_policy_exposure_throttled_list_analyzers_raises():
+    from security_scanner.scanners import scan_resource_policy_exposure
+
+    class _Throttles:
+        def get_paginator(self, name):
+            class _P:
+                def paginate(self, **kwargs):
+                    raise _THROTTLE
+
+            return _P()
+
+    with capture_refusals():
+        with pytest.raises(ClientError):
+            scan_resource_policy_exposure("us-east-1", _Throttles())
 
 
 def test_one_analyzers_list_findings_failure_does_not_discard_the_others():

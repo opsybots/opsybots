@@ -1,6 +1,11 @@
 # SPDX-License-Identifier: BUSL-1.1
 from datetime import date
 
+import pytest
+from botocore.exceptions import ClientError
+
+from opsybots_agents.refusals import capture_refusals
+
 from sunset_scanner.scanners.engine import (
     scan_eks_version_eol,
     scan_elasticache_engine_eol,
@@ -528,3 +533,70 @@ def test_msk_versions_past_eol_today_are_flagged_against_the_real_table():
         )
         assert len(findings) == 1, version
         assert findings[0].metadata["days_until"] <= 0, version
+
+
+class _RefusingVersionsPaginator:
+    def __init__(self, code, refused):
+        self._code = code
+        self._refused = refused
+
+    def paginate(self, Engine, EngineVersion):
+        if (Engine, EngineVersion) in self._refused:
+            raise ClientError(
+                {"Error": {"Code": self._code, "Message": "no"}}, "DescribeDBEngineVersions"
+            )
+        return iter(
+            [
+                {
+                    "DBEngineVersions": [
+                        {"Engine": Engine, "EngineVersion": EngineVersion, "Status": "deprecated"}
+                    ]
+                }
+            ]
+        )
+
+
+class _RefusingRDS(_FakeRDS):
+    def __init__(self, instances, refused, code="AccessDenied"):
+        super().__init__(instances=instances)
+        self._refused = refused
+        self._code = code
+
+    def get_paginator(self, name):
+        if name == "describe_db_engine_versions":
+            return _RefusingVersionsPaginator(self._code, self._refused)
+        return super().get_paginator(name)
+
+
+def _db(ident, engine, version):
+    return {"DBInstanceIdentifier": ident, "Engine": engine, "EngineVersion": version}
+
+
+def test_rds_engine_eol_whole_refusal_records_every_refused_read():
+    rds = _RefusingRDS(
+        [_db("a", "mysql", "5.7.1"), _db("b", "postgres", "11.1")],
+        refused={("mysql", "5.7.1"), ("postgres", "11.1")},
+    )
+    with capture_refusals() as rec:
+        assert scan_rds_engine_eol("us-east-1", rds) == []
+    assert rec == {"rds:DescribeDBEngineVersions": 2}
+
+
+def test_rds_engine_eol_one_refused_among_readable_keeps_the_other_verdict():
+    rds = _RefusingRDS(
+        [_db("a", "mysql", "5.7.1"), _db("b", "postgres", "11.1")],
+        refused={("mysql", "5.7.1")},
+    )
+    with capture_refusals() as rec:
+        findings = scan_rds_engine_eol("us-east-1", rds)
+    assert [f.resource.ids for f in findings] == [["b"]]
+    assert rec == {"rds:DescribeDBEngineVersions": 1}
+
+
+def test_rds_engine_eol_throttling_raises():
+    rds = _RefusingRDS(
+        [_db("a", "mysql", "5.7.1")], refused={("mysql", "5.7.1")}, code="ThrottlingException"
+    )
+    with capture_refusals() as rec, pytest.raises(ClientError):
+        scan_rds_engine_eol("us-east-1", rds)
+    assert rec == {}

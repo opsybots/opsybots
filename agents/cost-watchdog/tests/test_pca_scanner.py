@@ -1,7 +1,9 @@
 # SPDX-License-Identifier: BUSL-1.1
 from datetime import datetime, timezone
 
+import pytest
 from botocore.exceptions import ClientError
+from opsybots_agents.scanning import PlannedScan, run_scan
 
 from cost_watchdog.scanners import scan_unused_private_cas
 
@@ -100,9 +102,29 @@ def test_a_missing_usage_mode_falls_back_to_the_more_expensive_rate():
     assert findings[0].evidence.raw[0]["monthly_usd_estimate"] == 400.0
 
 
-def test_a_listing_failure_still_returns_cleanly():
-    error = ClientError({"Error": {"Code": "AccessDenied"}}, "ListCertificateAuthorities")
-    assert scan_unused_private_cas("us-east-1", _FakeACMPCA([], error=error)) == []
+def test_a_denied_listing_is_recorded_not_passed():
+    error = ClientError(
+        {
+            "Error": {
+                "Code": "AccessDenied",
+                "Message": "User: arn:aws:iam::123456789012:user/x is not authorized to perform: acm-pca:ListCertificateAuthorities on resource: *",
+            }
+        },
+        "ListCertificateAuthorities",
+    )
+    r = run_scan(
+        PlannedScan(
+            "pca", None, lambda: scan_unused_private_cas("us-east-1", _FakeACMPCA([], error=error))
+        )
+    )
+    assert r.findings == [] and r.error is None
+    assert r.unread == {"acm-pca:ListCertificateAuthorities": 1}
+
+
+def test_a_throttled_listing_raises():
+    error = ClientError({"Error": {"Code": "ThrottlingException"}}, "ListCertificateAuthorities")
+    with pytest.raises(ClientError):
+        scan_unused_private_cas("us-east-1", _FakeACMPCA([], error=error))
 
 
 def test_the_finding_never_claims_recoverable_waste():

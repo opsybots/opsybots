@@ -17,7 +17,9 @@ this scanner does not do, and building that is a capability rather than a consta
 
 from __future__ import annotations
 
+import pytest
 from botocore.exceptions import ClientError
+from opsybots_agents.scanning import PlannedScan, run_scan
 
 from cost_watchdog.scanners import scan_directory_service_inventory
 
@@ -55,7 +57,13 @@ class _FakeDs:
 class _RaisingDs:
     def get_paginator(self, name):
         raise ClientError(
-            {"Error": {"Code": "AccessDenied", "Message": "no"}}, "DescribeDirectories"
+            {
+                "Error": {
+                    "Code": "AccessDenied",
+                    "Message": "User: arn:aws:iam::123456789012:user/x is not authorized to perform: ds:DescribeDirectories on resource: *",
+                }
+            },
+            "DescribeDirectories",
         )
 
 
@@ -127,5 +135,19 @@ class TestPreservedBehaviour:
     def test_no_directories_means_no_finding(self):
         assert _scan([]) == []
 
-    def test_a_denied_call_yields_no_findings(self):
-        assert scan_directory_service_inventory("us-east-1", _RaisingDs()) == []
+    def test_a_denied_call_is_recorded_not_passed(self):
+        r = run_scan(
+            PlannedScan(
+                "ds", None, lambda: scan_directory_service_inventory("us-east-1", _RaisingDs())
+            )
+        )
+        assert r.findings == [] and r.error is None
+        assert r.unread == {"ds:DescribeDirectories": 1}
+
+    def test_a_throttled_call_raises(self):
+        class _Throttled:
+            def get_paginator(self, name):
+                raise ClientError({"Error": {"Code": "ThrottlingException"}}, "DescribeDirectories")
+
+        with pytest.raises(ClientError):
+            scan_directory_service_inventory("us-east-1", _Throttled())

@@ -297,7 +297,7 @@
     {
       "id": "maintenance-applied",
       "label": "Maintenance AWS has scheduled or required is applied before its deadline",
-      "why": "Required maintenance is applied for you in the end, during AWS's window rather than one you picked. An optional action is different: AWS does not apply it automatically and it simply expires, so it needs a decision either way.",
+      "why": "Required maintenance is applied for you in the end, during AWS's window rather than one you picked. An optional action is different: AWS does not apply it automatically and it simply expires, so it needs a decision either way. AWS Health events are read only on Business support or higher, so on a Basic support plan this row reflects RDS, EC2 and ElastiCache maintenance alone.",
       "pillar": "operations",
       "checks": [
         { "agent": "sunset-scanner", "check": "rds_pending_maintenance" },

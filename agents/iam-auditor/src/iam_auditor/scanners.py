@@ -14,6 +14,7 @@ from typing import Any
 import boto3
 from botocore.exceptions import ClientError
 
+from opsybots_agents.refusals import ScanRefused, is_access_denied, record_refusal
 from opsybots_agents.schema import Evidence, Finding, Recommendation, Resource, Severity
 
 from .severity import (
@@ -80,14 +81,23 @@ class IamContext:
     organization: dict | None = None
     org_policies: list[dict] = field(default_factory=list)
     access_analyzer_findings: list[dict] = field(default_factory=list)
-    # Regions whose Access Analyzer read failed. A PARTIAL failure is recorded here rather than
-    # in prefetch_errors: the findings that did come back are real, and raising would discard
-    # them. Only a total failure, which is the same outcome the old single-client code
-    # recorded, goes into prefetch_errors.
+    # Regions whose Access Analyzer read failed, for any reason. A region REFUSED is stored in
+    # `refusals` and replayed by the scan, which still reports the findings that did come back.
+    # A region that failed for any other reason goes into prefetch_errors, so the scan raises and
+    # the check reads error: a region never read must not pass. Either way the regions are kept
+    # here for the "lower bound" note.
     access_analyzer_failed_regions: list[str] = field(default_factory=list)
     # Source-keyed prefetch failures (e.g. "credential_report"). A scanner whose data
     # source is listed here must fail loudly rather than report a false all-clear.
     prefetch_errors: dict[str, str] = field(default_factory=dict)
+    # Source-keyed REFUSED reads: source -> {IAM action: refused count}. build_context runs before
+    # any planned scan, so it cannot record a refusal itself (there is no record to write to);
+    # it stores them here and `_require` replays them into the running scan's record. Holds the
+    # action only, never a resource id or message text.
+    refusals: dict[str, dict[str, int]] = field(default_factory=dict)
+    # The sources in `refusals` that came back with NO data at all because of the refusal (as
+    # opposed to Access Analyzer refused in only some regions, where the rest is real data).
+    refused_sources: set[str] = field(default_factory=set)
     # The IAM client build_context used, kept so a scanner can make a bounded number of
     # per-resource follow-up calls. None in a hand-built context, which every unit test uses,
     # and every consumer must treat that as "skip the enrichment".
@@ -105,11 +115,37 @@ class PrefetchUnavailable(RuntimeError):
     """
 
 
+def _store_refusal(
+    action: str, ctx: IamContext, source: str, count: int = 1, *, whole: bool = True
+) -> None:
+    """Store a refused prefetch read of `action` on the context, for `_require` to replay.
+
+    `whole` says the source has no data because of it. Named `_refusal` with the action first so
+    that `make check-agents` reads the literal action here, where it is written.
+    """
+    by_action = ctx.refusals.setdefault(source, {})
+    by_action[action] = by_action.get(action, 0) + count
+    if whole:
+        ctx.refused_sources.add(source)
+
+
 def _require(ctx: IamContext, *sources: str) -> None:
-    """Raise PrefetchUnavailable if any of the named prefetch sources failed to load."""
+    """Gate a scan on the prefetched data it reads.
+
+    Replays every stored refusal of the named sources into the running scan's record, so the
+    check names the IAM action to grant. Then raises PrefetchUnavailable for any other failed
+    source (a real failure, read as `error`), else ScanRefused when a source has no data because
+    of a refusal. A source refused in only some regions replays its refusals and returns, so the
+    scan still reports what it did read.
+    """
+    for s in sources:
+        for action, count in ctx.refusals.get(s, {}).items():
+            record_refusal(action, count)
     failed = [(s, ctx.prefetch_errors[s]) for s in sources if s in ctx.prefetch_errors]
     if failed:
         raise PrefetchUnavailable("; ".join(f"{s}: {err}" for s, err in failed))
+    if any(s in ctx.refused_sources for s in sources):
+        raise ScanRefused
 
 
 def _credential_report_to_rows(content: bytes) -> list[dict]:
@@ -139,14 +175,23 @@ def build_context(
     ctx.iam_client = iam
 
     # get-account-authorization-details: single call returns users/groups/roles/policies w/ attachments & inline
-    paginator = iam.get_paginator("get_account_authorization_details")
-    for page in paginator.paginate(
-        Filter=["User", "Group", "Role", "LocalManagedPolicy", "AWSManagedPolicy"]
-    ):
-        ctx.users.extend(page.get("UserDetailList", []))
-        ctx.groups.extend(page.get("GroupDetailList", []))
-        ctx.roles.extend(page.get("RoleDetailList", []))
-        ctx.managed_policies.extend(page.get("Policies", []))
+    # A refusal stores the action and leaves the four lists empty; every scan that reads them
+    # requires "authorization_details", so an empty list can never read as a clean account.
+    # Any other ClientError still raises out of build_context, unchanged.
+    try:
+        paginator = iam.get_paginator("get_account_authorization_details")
+        for page in paginator.paginate(
+            Filter=["User", "Group", "Role", "LocalManagedPolicy", "AWSManagedPolicy"]
+        ):
+            ctx.users.extend(page.get("UserDetailList", []))
+            ctx.groups.extend(page.get("GroupDetailList", []))
+            ctx.roles.extend(page.get("RoleDetailList", []))
+            ctx.managed_policies.extend(page.get("Policies", []))
+    except ClientError as e:
+        if not is_access_denied(e):
+            raise
+        ctx.users, ctx.groups, ctx.roles, ctx.managed_policies = [], [], [], []
+        _store_refusal("iam:GetAccountAuthorizationDetails", ctx, "authorization_details")
 
     # Credential report (sync — generate then read with brief retry). A failure here must be
     # recorded, not swallowed: it drives the entire Tier-1 credential-hygiene tier, and an
@@ -162,34 +207,52 @@ def build_context(
                 if "ReportNotPresent" in str(e) or "ReportInProgress" in str(e):
                     time.sleep(1.0)
                     continue
+                if is_access_denied(e):
+                    _store_refusal("iam:GetCredentialReport", ctx, "credential_report")
+                    break
                 raise
         else:
             ctx.prefetch_errors["credential_report"] = "report not ready after retries"
     except ClientError as e:
-        ctx.prefetch_errors["credential_report"] = f"{type(e).__name__}: {e}"
+        if is_access_denied(e):
+            _store_refusal("iam:GenerateCredentialReport", ctx, "credential_report")
+        else:
+            ctx.prefetch_errors["credential_report"] = f"{type(e).__name__}: {e}"
 
     # Virtual MFA devices (assigned + unassigned)
     try:
         for page in iam.get_paginator("list_virtual_mfa_devices").paginate():
             ctx.virtual_mfa_devices.extend(page.get("VirtualMFADevices", []))
     except ClientError as e:
-        ctx.prefetch_errors["virtual_mfa_devices"] = f"{type(e).__name__}: {e}"
+        if is_access_denied(e):
+            _store_refusal("iam:ListVirtualMFADevices", ctx, "virtual_mfa_devices")
+        else:
+            ctx.prefetch_errors["virtual_mfa_devices"] = f"{type(e).__name__}: {e}"
 
     try:
         ctx.oidc_providers = iam.list_open_id_connect_providers().get(
             "OpenIDConnectProviderList", []
         )
     except ClientError as e:
-        ctx.prefetch_errors["oidc_providers"] = f"{type(e).__name__}: {e}"
+        if is_access_denied(e):
+            _store_refusal("iam:ListOpenIDConnectProviders", ctx, "oidc_providers")
+        else:
+            ctx.prefetch_errors["oidc_providers"] = f"{type(e).__name__}: {e}"
     try:
         ctx.saml_providers = iam.list_saml_providers().get("SAMLProviderList", [])
     except ClientError as e:
-        ctx.prefetch_errors["saml_providers"] = f"{type(e).__name__}: {e}"
+        if is_access_denied(e):
+            _store_refusal("iam:ListSAMLProviders", ctx, "saml_providers")
+        else:
+            ctx.prefetch_errors["saml_providers"] = f"{type(e).__name__}: {e}"
     try:
         for page in iam.get_paginator("list_server_certificates").paginate():
             ctx.server_certificates.extend(page.get("ServerCertificateMetadataList", []))
     except ClientError as e:
-        ctx.prefetch_errors["server_certificates"] = f"{type(e).__name__}: {e}"
+        if is_access_denied(e):
+            _store_refusal("iam:ListServerCertificates", ctx, "server_certificates")
+        else:
+            ctx.prefetch_errors["server_certificates"] = f"{type(e).__name__}: {e}"
     try:
         ctx.account_summary = iam.get_account_summary().get("SummaryMap", {})
     except ClientError as e:
@@ -199,8 +262,11 @@ def build_context(
         # reads as "no root access keys" and the finding is simply absent, which is
         # indistinguishable from a clean account. That is the #175 shape the
         # PrefetchUnavailable contract exists to prevent, and this one call site was never
-        # wired into it.
-        ctx.prefetch_errors["account_summary"] = f"{type(e).__name__}: {e}"
+        # wired into it. A refusal is stored with its action instead, and read as "not verified".
+        if is_access_denied(e):
+            _store_refusal("iam:GetAccountSummary", ctx, "account_summary")
+        else:
+            ctx.prefetch_errors["account_summary"] = f"{type(e).__name__}: {e}"
 
     try:
         ctx.password_policy = iam.get_account_password_policy().get("PasswordPolicy")
@@ -213,6 +279,9 @@ def build_context(
         # modelled exception class is NoSuchEntityException; accept both spellings.
         if code in ("NoSuchEntity", "NoSuchEntityException"):
             ctx.password_policy = None
+        elif is_access_denied(e):
+            _store_refusal("iam:GetAccountPasswordPolicy", ctx, "password_policy")
+            ctx.password_policy = None
         else:
             ctx.prefetch_errors["password_policy"] = f"{type(e).__name__}: {e}"
             ctx.password_policy = None
@@ -220,15 +289,23 @@ def build_context(
     organizations = organizations or boto3.client("organizations")
     try:
         ctx.organization = organizations.describe_organization().get("Organization")
-    except ClientError:
+    except ClientError as e:
+        code = e.response.get("Error", {}).get("Code", "")
         ctx.organization = None
+        if code == "AWSOrganizationsNotInUseException":
+            # The documented signal that this account is not in an organization: an answer.
+            pass
+        elif is_access_denied(e):
+            _store_refusal("organizations:DescribeOrganization", ctx, "organization")
+        else:
+            ctx.prefetch_errors["organization"] = f"{type(e).__name__}: {e}"
     if ctx.organization is not None:
         try:
             for page in organizations.get_paginator("list_policies").paginate(
                 Filter="SERVICE_CONTROL_POLICY"
             ):
                 ctx.org_policies.extend(page.get("Policies", []))
-        except ClientError:
+        except ClientError as e:
             # Separate try, and that is the whole fix. AWS allows ListPolicies only from the
             # management account or a delegated Organizations administrator, while
             # DescribeOrganization can be called from any account in the organization. Sharing
@@ -237,6 +314,14 @@ def build_context(
             # organization at all, which is wrong on essentially every member account and can
             # send someone off to set up governance that already applies.
             ctx.org_policies = []
+            if is_access_denied(e):
+                # Told apart from DescribeOrganization's answer: only the management account
+                # is certain to be allowed this read, so a refusal there is a real one, while
+                # on any other account it is the expected answer and stays quiet.
+                if ctx.organization.get("MasterAccountId") == account_id:
+                    _store_refusal("organizations:ListPolicies", ctx, "org_policies")
+            else:
+                ctx.prefetch_errors["org_policies"] = f"{type(e).__name__}: {e}"
 
     if access_analyzer_by_region is None:
         # Back-compatible shape for the existing single-client call sites, including every
@@ -245,7 +330,10 @@ def build_context(
             _DEFAULT_ANALYZER_REGION: access_analyzer or boto3.client("accessanalyzer")
         }
     last_error = ""
+    failed_other: list[str] = []
     for aa_region, client in sorted(access_analyzer_by_region.items()):
+        # A region is labelled ListFindings only once it reached an active analyzer.
+        reading_findings = False
         try:
             analyzers = [
                 a
@@ -255,6 +343,7 @@ def build_context(
             for a in analyzers:
                 if a.get("status") != "ACTIVE":
                     continue
+                reading_findings = True
                 for page in client.get_paginator("list_findings").paginate(analyzerArn=a["arn"]):
                     for finding in page.get("findings", []):
                         # Tag the source region. scan_access_analyzer_findings set region=None
@@ -263,14 +352,30 @@ def build_context(
                         ctx.access_analyzer_findings.append({**finding, "region": aa_region})
         except ClientError as e:
             ctx.access_analyzer_failed_regions.append(aa_region)
-            last_error = f"{type(e).__name__}: {e}"
-    if ctx.access_analyzer_failed_regions and len(ctx.access_analyzer_failed_regions) == len(
+            if is_access_denied(e):
+                # Stored per region and never as a whole-source loss here: the other regions'
+                # findings are real, and the scan replays this count so the check cannot pass.
+                if reading_findings:
+                    _store_refusal(
+                        "access-analyzer:ListFindings", ctx, "access_analyzer", whole=False
+                    )
+                else:
+                    _store_refusal(
+                        "access-analyzer:ListAnalyzers", ctx, "access_analyzer", whole=False
+                    )
+            else:
+                failed_other.append(aa_region)
+                last_error = f"{type(e).__name__}: {e}"
+    if failed_other:
+        # A region that failed for any reason but a refusal was never read, whether or not the
+        # others were: passing over it is the false all-clear. Refusals are stored apart.
+        ctx.prefetch_errors["access_analyzer"] = (
+            f"{last_error} (failed in: {', '.join(failed_other)})"
+        )
+    elif ctx.access_analyzer_failed_regions and len(ctx.access_analyzer_failed_regions) == len(
         access_analyzer_by_region
     ):
-        ctx.prefetch_errors["access_analyzer"] = (
-            f"{last_error} (failed in every region: "
-            f"{', '.join(ctx.access_analyzer_failed_regions)})"
-        )
+        ctx.refused_sources.add("access_analyzer")
 
     return ctx
 
@@ -550,8 +655,9 @@ def _has_other_active_credentials(iam, username: str) -> bool:
 
     Called only for users that already cleared the password and access-key check, so the added
     call count is bounded by the number of zombie candidates rather than by the user count.
-    Fails SOFT: a read failure answers False, which keeps the pre-fix behaviour of reporting
-    the user rather than losing the scanner. iam:List* already covers both calls in both tracks.
+    A refused read is recorded and answers True: a user whose credentials could not be read is
+    not provably a zombie, and "safe to delete outright" must not be said about one. A user
+    deleted mid-scan (NoSuchEntity) is an answer. Anything else, throttling included, raises.
 
     list_ssh_public_keys IS paginated in botocore (Marker/MaxItems/IsTruncated); a single call
     reads only the first page, which check-agents' Check 9 catches. list_service_specific_credentials
@@ -565,8 +671,12 @@ def _has_other_active_credentials(iam, username: str) -> bool:
         ]
         if any(k.get("Status") == "Active" for k in keys):
             return True
-    except ClientError:
-        pass
+    except ClientError as e:
+        if is_access_denied(e):
+            record_refusal("iam:ListSSHPublicKeys")
+            return True
+        if e.response.get("Error", {}).get("Code") != "NoSuchEntity":
+            raise
     try:
         creds = (
             iam.list_service_specific_credentials(UserName=username).get(
@@ -576,8 +686,12 @@ def _has_other_active_credentials(iam, username: str) -> bool:
         )
         if any(c.get("Status") == "Active" for c in creds):
             return True
-    except ClientError:
-        pass
+    except ClientError as e:
+        if is_access_denied(e):
+            record_refusal("iam:ListServiceSpecificCredentials")
+            return True
+        if e.response.get("Error", {}).get("Code") != "NoSuchEntity":
+            raise
     return False
 
 
@@ -805,7 +919,7 @@ def scan_root_account(ctx: IamContext) -> list[Finding]:
 
 
 def scan_stale_users(ctx: IamContext) -> list[Finding]:
-    _require(ctx, "credential_report")
+    _require(ctx, "authorization_details", "credential_report")
     stale: list[dict] = []
     for row in ctx.credential_rows:
         username = row.get("user", "")
@@ -878,7 +992,7 @@ def scan_deprovisioned_users(ctx: IamContext) -> list[Finding]:
     Zombies: their group memberships and policy attachments persist, so re-enabling the password
     instantly grants whatever access they had. Better to delete the user object outright.
     """
-    _require(ctx, "credential_report")
+    _require(ctx, "authorization_details", "credential_report")
     zombies: list[dict] = []
     for row in ctx.credential_rows:
         username = row.get("user", "")
@@ -990,7 +1104,7 @@ def scan_users_without_mfa(ctx: IamContext) -> list[Finding]:
 
 
 def scan_old_access_keys(ctx: IamContext) -> list[Finding]:
-    _require(ctx, "credential_report")
+    _require(ctx, "authorization_details", "credential_report")
     rows: list[dict] = []
     for row in ctx.credential_rows:
         if row.get("user") == "<root_account>":
@@ -1163,6 +1277,7 @@ def scan_password_age(ctx: IamContext, threshold_days: int = 365) -> list[Findin
 
 
 def scan_cross_account_trust_no_extid(ctx: IamContext) -> list[Finding]:
+    _require(ctx, "authorization_details")
     # None whenever the org id is unknown or unreadable (no organization, or a denied
     # DescribeOrganization already leaves ctx.organization None). See
     # _trust_doc_external_principals_without_extid for why that must never accept
@@ -1240,6 +1355,7 @@ def scan_cross_account_trust_no_extid(ctx: IamContext) -> list[Finding]:
 
 def scan_wildcard_admin_attachments(ctx: IamContext) -> list[Finding]:
     """Find inline policies on roles/users that grant Action:* Resource:* without conditions."""
+    _require(ctx, "authorization_details")
     user_inlines: list[dict] = []
     role_inlines: list[dict] = []
     for u in ctx.users:
@@ -1314,6 +1430,7 @@ def scan_wildcard_admin_attachments(ctx: IamContext) -> list[Finding]:
 
 
 def scan_passrole_wildcard(ctx: IamContext) -> list[Finding]:
+    _require(ctx, "authorization_details")
     hits: list[dict] = []
 
     def _check_doc(owner_kind: str, owner_name: str, policy_name: str, doc: dict) -> None:
@@ -1380,6 +1497,7 @@ def scan_passrole_wildcard(ctx: IamContext) -> list[Finding]:
 def scan_unattached_managed_policies(
     ctx: IamContext, age_threshold_days: int = 30
 ) -> list[Finding]:
+    _require(ctx, "authorization_details")
     cutoff = _now() - timedelta(days=age_threshold_days)
     unattached: list[dict] = []
     for mp in ctx.managed_policies:
@@ -1454,6 +1572,7 @@ def _classify_role(role: dict) -> str:
 
 
 def scan_unused_roles(ctx: IamContext, threshold_days: int = 180) -> list[Finding]:
+    _require(ctx, "authorization_details")
     findings: list[Finding] = []
     clusters: dict[str, list[dict]] = defaultdict(list)
     for r in ctx.roles:
@@ -1553,6 +1672,7 @@ def scan_unused_roles(ctx: IamContext, threshold_days: int = 180) -> list[Findin
 
 def scan_user_inline_policies(ctx: IamContext) -> list[Finding]:
     """Inline policies on USERS (not roles) are an anti-pattern — unmanageable at scale."""
+    _require(ctx, "authorization_details")
     offenders: list[dict] = []
     for u in ctx.users:
         inlines = u.get("UserPolicyList", []) or []
@@ -1645,7 +1765,7 @@ def scan_service_users_with_passwords(ctx: IamContext) -> list[Finding]:
 
 
 def scan_orphan_virtual_mfa(ctx: IamContext) -> list[Finding]:
-    _require(ctx, "virtual_mfa_devices")
+    _require(ctx, "authorization_details", "virtual_mfa_devices")
     orphans: list[dict] = []
     for d in ctx.virtual_mfa_devices:
         user = d.get("User") or {}
@@ -1842,6 +1962,7 @@ def scan_identity_providers(ctx: IamContext) -> list[Finding]:
 
 
 def scan_groups_inventory(ctx: IamContext) -> list[Finding]:
+    _require(ctx, "authorization_details")
     if not ctx.groups:
         return []
     members_by_group: dict[str, list[str]] = {g.get("GroupName"): [] for g in ctx.groups}
@@ -1890,6 +2011,7 @@ def scan_groups_inventory(ctx: IamContext) -> list[Finding]:
 
 
 def scan_organization_state(ctx: IamContext) -> list[Finding]:
+    _require(ctx, "organization", "org_policies")
     if ctx.organization is None:
         return [
             _candidate(

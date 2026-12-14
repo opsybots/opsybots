@@ -10,7 +10,14 @@ from ulid import ULID
 from opsybots_agents import inference
 from opsybots_agents import output_contract
 from opsybots_agents import suppressions as suppressions_module
-from opsybots_agents.scanning import PlannedScan, ScannerResult, build_check_results, run_scan
+from opsybots_agents.scanning import (
+    PlannedScan,
+    ScannerResult,
+    build_check_results,
+    run_error_of,
+    run_scan,
+    run_status_of,
+)
 from opsybots_agents.session import build_session
 from opsybots_agents.schema import (
     AgentRun,
@@ -160,13 +167,8 @@ def run_account(
     headline = _compose_headline(findings, narrative)
 
     completed = datetime.now(timezone.utc)
-    if not errors:
-        status: RunStatus = "success"
-    elif len(errors) == len(results):
-        status = "failure"
-    else:
-        status = "partial"
-    error_msg = None if not errors else "; ".join(f"{r.name}: {r.error}" for r in errors)
+    status: RunStatus = run_status_of(errors, len(results), checks)
+    error_msg = run_error_of(errors, checks)
 
     counts = SeverityCounts.from_findings(findings)
 

@@ -146,9 +146,47 @@ def test_ec2_credit_spec_error_fails_closed():
                 )
             raise AssertionError(name)
 
-    res = [{"Instances": [{"InstanceId": "i-1", "InstanceType": "t3.small", "Tags": []}]}]
+    from opsybots_agents.refusals import capture_refusals
+
+    res = [
+        {
+            "Instances": [
+                {"InstanceId": "i-1", "InstanceType": "t3.small", "Tags": []},
+                {"InstanceId": "i-2", "InstanceType": "t3.small", "Tags": []},
+            ]
+        }
+    ]
     cw = _CW({"CPUCreditBalance": 0.5})
-    assert scan_ec2_burst_credit_exhaustion("us-east-1", _RaisingEC2(res), cw) == []
+    with capture_refusals() as rec:
+        assert scan_ec2_burst_credit_exhaustion("us-east-1", _RaisingEC2(res), cw) == []
+    # Not verified, not a pass: both instances' credit modes went unread.
+    assert rec == {"ec2:DescribeInstanceCreditSpecifications": 2}
+
+
+def test_ec2_credit_spec_throttling_propagates():
+    import pytest
+    from botocore.exceptions import ClientError
+
+    from performance_scanner.scanners import scan_ec2_burst_credit_exhaustion
+
+    class _ThrottledEC2:
+        def get_paginator(self, name):
+            if name == "describe_instances":
+                return _FakePaginator(
+                    [
+                        {
+                            "Reservations": [
+                                {"Instances": [{"InstanceId": "i-1", "InstanceType": "t3.small"}]}
+                            ]
+                        }
+                    ]
+                )
+            raise ClientError(
+                {"Error": {"Code": "ThrottlingException"}}, "DescribeInstanceCreditSpecifications"
+            )
+
+    with pytest.raises(ClientError):
+        scan_ec2_burst_credit_exhaustion("us-east-1", _ThrottledEC2(), _CW({}))
 
 
 class _FakeSQS:
@@ -220,16 +258,17 @@ def test_sqs_backlog_on_second_page_is_flagged():
 
 
 class _FakeSQSWithAttributes(_FakeSQS):
-    def __init__(self, url_pages, attributes=None, errors=()):
+    def __init__(self, url_pages, attributes=None, errors=(), error_code="AccessDeniedException"):
         super().__init__(url_pages)
         self._attributes = attributes or {}  # url -> attributes dict
         self._errors = set(errors)  # urls that raise
+        self._error_code = error_code
 
     def get_queue_attributes(self, QueueUrl, AttributeNames):
         if QueueUrl in self._errors:
             from botocore.exceptions import ClientError
 
-            raise ClientError({"Error": {"Code": "AccessDeniedException"}}, "GetQueueAttributes")
+            raise ClientError({"Error": {"Code": self._error_code}}, "GetQueueAttributes")
         return {"Attributes": self._attributes.get(QueueUrl, {})}
 
 
@@ -277,12 +316,38 @@ def test_a_real_backlog_beside_a_dlq_is_still_reported():
     assert len(findings) == 1 and findings[0].resource.ids == ["prod-jobs"]
 
 
-def test_an_unreadable_queue_attribute_keeps_the_pre_fix_behaviour():
-    """FAIL SOFT: an account that has not yet upgraded its stack has no sqs:GetQueueAttributes,
-    so the DLQ set comes back empty and every backed-up queue is reported, exactly as before."""
+def test_an_unreadable_queue_attribute_is_recorded_and_the_queue_still_reported():
+    """An account that has not yet upgraded its stack has no sqs:GetQueueAttributes, so the DLQ
+    set comes back empty and every backed-up queue is reported, and the refusal is recorded so
+    the check reads "not verified" rather than pass."""
+    from opsybots_agents.refusals import capture_refusals
     from performance_scanner.scanners import scan_sqs_backlog
 
     sqs = _FakeSQSWithAttributes([[_DLQ]], errors={_DLQ})
     cw = _CWByQueue({"prod-jobs-failures": 86400})
-    findings = scan_sqs_backlog("us-east-1", sqs, cw)
+    with capture_refusals() as rec:
+        findings = scan_sqs_backlog("us-east-1", sqs, cw)
     assert len(findings) == 1 and findings[0].resource.ids == ["prod-jobs-failures"]
+    assert rec == {"sqs:GetQueueAttributes": 1}
+
+
+def test_one_refused_queue_among_many_records_one():
+    from opsybots_agents.refusals import capture_refusals
+    from performance_scanner.scanners import scan_sqs_backlog
+
+    sqs = _FakeSQSWithAttributes([[_MAIN, _DLQ]], errors={_DLQ})
+    cw = _CWByQueue({"prod-jobs": 3600})
+    with capture_refusals() as rec:
+        findings = scan_sqs_backlog("us-east-1", sqs, cw)
+    assert [f.resource.ids for f in findings] == [["prod-jobs"]]
+    assert rec == {"sqs:GetQueueAttributes": 1}
+
+
+def test_throttled_queue_attributes_propagate():
+    import pytest
+    from botocore.exceptions import ClientError
+    from performance_scanner.scanners import scan_sqs_backlog
+
+    sqs = _FakeSQSWithAttributes([[_DLQ]], errors={_DLQ}, error_code="ThrottlingException")
+    with pytest.raises(ClientError):
+        scan_sqs_backlog("us-east-1", sqs, _CWByQueue({}))

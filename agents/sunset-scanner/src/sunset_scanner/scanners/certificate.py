@@ -5,6 +5,7 @@ from datetime import date, datetime, timezone
 
 from botocore.exceptions import ClientError
 
+from opsybots_agents.refusals import skip_if_refused
 from opsybots_agents.schema import Finding
 
 from ..severity import base_severity
@@ -20,12 +21,12 @@ def _ca_expiry_by_identifier(rds) -> dict[str, date]:
     with no customer action, so its date is not a deadline anyone must meet; the CA's own
     expiry is.
 
-    Best effort: a read failure yields an empty map, and because the caller skips any instance
+    A refused read yields an empty map and is recorded, and because the caller skips any instance
     whose CA expiry is unknown, the scanner then reports NOTHING rather than falling back to
     the server-certificate date. That is deliberate and it is the safe direction here: the
     defect being fixed is false urgency, so guessing from the wrong date is worse than staying
-    silent for one run. rds:DescribeCertificates is already granted in both tracks, so this is
-    a transient-failure guard rather than an upgrade-lag one.
+    silent for one run. Any other failure (throttling, an API error) propagates as a scanner
+    error.
     """
     out: dict[str, date] = {}
     try:
@@ -37,8 +38,10 @@ def _ca_expiry_by_identifier(rds) -> dict[str, date]:
                     out[identifier] = (
                         valid_till.date() if isinstance(valid_till, datetime) else valid_till
                     )
-    except ClientError:
-        return {}
+    except ClientError as e:
+        if skip_if_refused(e, "rds:DescribeCertificates"):
+            return {}
+        raise
     return out
 
 

@@ -3392,3 +3392,252 @@ def test_check_25_names_a_choice_no_agent_has(tmp_path):
     (root / check_agents.DASHBOARD_TEMPLATE).write_text(_dashboard_template(_version(root), choices=both))
     errors = [e for e in run_checks(root) if "opsybots-dashboard.yaml" in e]
     assert any("DeployGhost" in e and "no agent in the manifest" in e for e in errors), errors
+
+
+# --- Check 26: every action an agent records as refused is granted by its role -----------------
+
+
+def _with_refusal_repo(tmp_path, source: str, grants: str = '"guardduty:Get*", "s3:ListBucket"'):
+    """A fake repo whose cost-watchdog role grants `grants` and whose scanner source is `source`."""
+    root = _make_repo(tmp_path, _good_manifest())
+    _cfn_path(root).write_text(
+        _cfn_path(root).read_text()
+        + '  Check26Role:\n    Type: AWS::IAM::Role\n    Properties:\n'
+        '      RoleName: !Sub "${ResourcePrefix}-cost-watchdog"\n'
+        f"      Policies: [{{PolicyDocument: {{Statement: [{{Action: [{grants}]}}]}}}}]\n"
+    )
+    scanner = root / "agents" / "cost-watchdog" / "src" / "cost_watchdog" / "scanners.py"
+    scanner.parent.mkdir(parents=True, exist_ok=True)
+    scanner.write_text(source)
+    return root
+
+
+def _check_26(root):
+    return [e for e in run_checks(root) if e.startswith("check 26")]
+
+
+def test_check_26_fails_on_an_ungranted_refused_action(tmp_path):
+    root = _with_refusal_repo(
+        tmp_path,
+        "def scan(err):\n    skip_if_refused(err, 'kms:GetKeyRotationStatus')\n",
+    )
+    errors = _check_26(root)
+    assert len(errors) == 1, errors
+    assert "cost-watchdog" in errors[0] and "kms:GetKeyRotationStatus" in errors[0]
+
+
+def test_check_26_accepts_a_wildcard_grant_case_insensitively(tmp_path):
+    root = _with_refusal_repo(
+        tmp_path,
+        "def scan(err):\n"
+        "    skip_if_refused(err, 'GuardDuty:GetDetector')\n"
+        "    record_refusal('s3:ListBucket', 2)\n"
+        "    record_refusal(action='guardduty:GetFindings')\n",
+    )
+    assert _check_26(root) == []
+
+
+def test_check_26_is_not_satisfied_by_a_commented_grant(tmp_path):
+    root = _with_refusal_repo(
+        tmp_path, "def scan(err):\n    record_refusal('kms:Decrypt')\n", grants='"s3:ListBucket"'
+    )
+    cfn = _cfn_path(root)
+    cfn.write_text(cfn.read_text() + '      # "kms:Decrypt"\n')
+    assert len(_check_26(root)) == 1
+
+
+def test_check_26_reads_a_refusal_named_helper(tmp_path):
+    root = _with_refusal_repo(
+        tmp_path, "def scan():\n    note_iam_refusal('iam:GetAccountSummary')\n"
+    )
+    errors = _check_26(root)
+    assert len(errors) == 1 and "iam:GetAccountSummary" in errors[0]
+
+
+def test_check_26_fails_on_a_non_literal_action(tmp_path):
+    root = _with_refusal_repo(
+        tmp_path, "def scan(err, act):\n    skip_if_refused(err, act)\n    record_refusal()\n"
+    )
+    errors = _check_26(root)
+    assert len(errors) == 2 and all("cannot read" in e for e in errors), errors
+
+
+def test_check_26_accepts_an_exempted_non_literal_action_and_reports_a_stale_one(
+    tmp_path, monkeypatch
+):
+    root = _with_refusal_repo(tmp_path, "def scan(err, act):\n    skip_if_refused(err, act)\n")
+    rel = "agents/cost-watchdog/src/cost_watchdog/scanners.py"
+    monkeypatch.setitem(check_agents._REFUSAL_ACTION_EXEMPT, (rel, "scan"), "reviewed")
+    assert _check_26(root) == []
+    monkeypatch.setitem(check_agents._REFUSAL_ACTION_EXEMPT, (rel, "gone"), "stale")
+    errors = _check_26(root)
+    assert len(errors) == 1 and "gone" in errors[0] and "Delete the entry" in errors[0]
+
+
+def test_check_26_is_vacuous_with_no_refusal_calls(tmp_path):
+    root = _with_refusal_repo(tmp_path, "def scan():\n    return []\n")
+    assert _check_26(root) == []
+
+
+def test_check_26_reports_an_exemption_for_a_file_that_is_gone(tmp_path, monkeypatch):
+    root = _with_refusal_repo(tmp_path, "def scan():\n    return []\n")
+    gone = "agents/cost-watchdog/src/cost_watchdog/deleted.py"
+    monkeypatch.setitem(check_agents._REFUSAL_ACTION_EXEMPT, (gone, "scan"), "stale")
+    errors = _check_26(root)
+    assert len(errors) == 1 and gone in errors[0] and "does not exist" in errors[0], errors
+
+
+def test_check_26_reads_an_attribute_style_call(tmp_path):
+    root = _with_refusal_repo(
+        tmp_path, "def scan():\n    refusals.record_refusal('kms:Decrypt')\n"
+    )
+    errors = _check_26(root)
+    assert len(errors) == 1 and "kms:Decrypt" in errors[0], errors
+
+
+def test_check_26_reads_an_action_keyword_on_skip_if_refused(tmp_path):
+    root = _with_refusal_repo(
+        tmp_path, "def scan(err):\n    skip_if_refused(err, action='kms:Decrypt')\n"
+    )
+    errors = _check_26(root)
+    assert len(errors) == 1 and "kms:Decrypt" in errors[0], errors
+
+
+# --- Check 27: no except clause that catches ClientError may swallow it -------------------------
+
+
+def _with_handler_repo(tmp_path, source: str, rel: str = "agents/cost-watchdog/src/cost_watchdog/scanners.py"):
+    root = _make_repo(tmp_path, _good_manifest())
+    path = root / rel
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(source)
+    return root
+
+
+def _check_27(root):
+    return [e for e in run_checks(root) if e.startswith("check 27")]
+
+
+_SWALLOW_HEAD = "from botocore.exceptions import ClientError\n\n\n"
+
+
+def test_check_27_fails_a_bare_name_handler_that_passes(tmp_path):
+    root = _with_handler_repo(
+        tmp_path,
+        _SWALLOW_HEAD + "def scan(c):\n    try:\n        c.x()\n    except ClientError:\n        pass\n",
+    )
+    errors = _check_27(root)
+    assert len(errors) == 1 and "scanners.py" in errors[0] and "scan" in errors[0], errors
+
+
+def test_check_27_fails_a_named_handler_that_falls_through(tmp_path):
+    root = _with_handler_repo(
+        tmp_path,
+        _SWALLOW_HEAD
+        + "def scan(c):\n    try:\n        c.x()\n    except ClientError as e:\n        out = str(e)\n",
+    )
+    assert len(_check_27(root)) == 1
+
+
+def test_check_27_fails_a_tuple_handler(tmp_path):
+    root = _with_handler_repo(
+        tmp_path,
+        _SWALLOW_HEAD
+        + "def scan(c):\n    try:\n        c.x()\n    except (ClientError, KeyError):\n        return []\n",
+    )
+    assert len(_check_27(root)) == 1
+
+
+def test_check_27_fails_an_attribute_handler(tmp_path):
+    root = _with_handler_repo(
+        tmp_path,
+        "import botocore.exceptions\n\n\ndef scan(c):\n    try:\n        c.x()\n"
+        "    except botocore.exceptions.ClientError:\n        return []\n",
+    )
+    assert len(_check_27(root)) == 1
+
+
+def test_check_27_passes_a_handler_that_records_a_refusal(tmp_path):
+    root = _with_handler_repo(
+        tmp_path,
+        _SWALLOW_HEAD
+        + "def scan(c):\n    try:\n        c.x()\n    except ClientError as e:\n"
+        "        skip_if_refused(e, 'kms:Decrypt')\n",
+    )
+    assert _check_27(root) == []
+
+
+def test_check_27_passes_a_refusal_named_helper(tmp_path):
+    root = _with_handler_repo(
+        tmp_path,
+        _SWALLOW_HEAD
+        + "def scan(c):\n    try:\n        c.x()\n    except ClientError as e:\n"
+        "        _store_refusal(e)\n",
+    )
+    assert _check_27(root) == []
+
+
+def test_check_27_passes_a_handler_that_raises_even_nested(tmp_path):
+    root = _with_handler_repo(
+        tmp_path,
+        _SWALLOW_HEAD
+        + "def scan(c):\n    try:\n        c.x()\n    except ClientError as e:\n"
+        "        if e.response['Error']['Code'] != 'NoSuchThing':\n            raise\n",
+    )
+    assert _check_27(root) == []
+
+
+def test_check_27_ignores_a_raise_in_a_nested_function(tmp_path):
+    root = _with_handler_repo(
+        tmp_path,
+        _SWALLOW_HEAD
+        + "def scan(c):\n    try:\n        c.x()\n    except ClientError:\n"
+        "        def later():\n            raise ValueError()\n",
+    )
+    assert len(_check_27(root)) == 1
+
+
+def test_check_27_does_not_count_a_comment_as_a_raise(tmp_path):
+    root = _with_handler_repo(
+        tmp_path,
+        _SWALLOW_HEAD
+        + "def scan(c):\n    try:\n        c.x()\n    except ClientError:\n        pass  # raise\n",
+    )
+    assert len(_check_27(root)) == 1
+
+
+def test_check_27_leaves_a_broad_exception_handler_alone(tmp_path):
+    root = _with_handler_repo(
+        tmp_path,
+        "def scan(c):\n    try:\n        c.x()\n    except Exception:\n        return []\n",
+    )
+    assert _check_27(root) == []
+
+
+def test_check_27_reads_the_shared_library_too(tmp_path):
+    root = _with_handler_repo(
+        tmp_path,
+        _SWALLOW_HEAD + "def go(c):\n    try:\n        c.x()\n    except ClientError:\n        pass\n",
+        rel="shared/opsybots_agents/src/opsybots_agents/thing.py",
+    )
+    errors = _check_27(root)
+    assert len(errors) == 1 and "shared/opsybots_agents" in errors[0], errors
+
+
+def test_check_27_passes_an_exempted_handler_and_fails_a_stale_one(tmp_path, monkeypatch):
+    src = _SWALLOW_HEAD + "def scan(c):\n    try:\n        c.x()\n    except ClientError:\n        pass\n"
+    root = _with_handler_repo(tmp_path, src)
+    rel = "agents/cost-watchdog/src/cost_watchdog/scanners.py"
+    monkeypatch.setitem(check_agents._CLIENT_ERROR_HANDLER_EXEMPTIONS, (rel, "scan"), "reviewed")
+    assert _check_27(root) == []
+    monkeypatch.setitem(check_agents._CLIENT_ERROR_HANDLER_EXEMPTIONS, (rel, "gone"), "stale")
+    errors = _check_27(root)
+    assert len(errors) == 1 and "gone" in errors[0] and "no longer" in errors[0], errors
+
+
+def test_check_27_reports_an_exemption_for_a_file_that_is_gone(tmp_path, monkeypatch):
+    root = _with_handler_repo(tmp_path, "def scan():\n    return []\n")
+    gone = "agents/cost-watchdog/src/cost_watchdog/deleted.py"
+    monkeypatch.setitem(check_agents._CLIENT_ERROR_HANDLER_EXEMPTIONS, (gone, "scan"), "stale")
+    errors = _check_27(root)
+    assert len(errors) == 1 and gone in errors[0] and "does not exist" in errors[0], errors

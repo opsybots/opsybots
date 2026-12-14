@@ -178,16 +178,51 @@ def test_fetch_reraises_access_denied():
         co.fetch_recommendations(_Denied(), "us-east-1")
 
 
-def test_fetch_skips_nonfatal_per_type_error():
+def test_fetch_skips_a_type_the_account_has_not_opted_in_to():
+    class _NotOptedIn(_FakeCO):
+        def get_rds_database_recommendations(self, **kwargs):
+            raise ClientError(
+                {"Error": {"Code": "OptInRequiredException"}}, "GetRDSDatabaseRecommendations"
+            )
+
+    recs = co.fetch_recommendations(_NotOptedIn(pages={"ec2": _EC2_PAGE}), "us-east-1")
+    # ec2 recs still returned even though rds said the account is not opted in
+    assert any(r.resource_type == "ec2" for r in recs)
+
+
+def test_fetch_reraises_throttling_instead_of_dropping_a_type():
     class _Throttled(_FakeCO):
         def get_rds_database_recommendations(self, **kwargs):
             raise ClientError(
                 {"Error": {"Code": "ThrottlingException"}}, "GetRDSDatabaseRecommendations"
             )
 
-    recs = co.fetch_recommendations(_Throttled(pages={"ec2": _EC2_PAGE}), "us-east-1")
-    # ec2 recs still returned even though rds threw a non-fatal error
-    assert any(r.resource_type == "ec2" for r in recs)
+    import pytest
+
+    with pytest.raises(ClientError):
+        co.fetch_recommendations(_Throttled(pages={"ec2": _EC2_PAGE}), "us-east-1")
+
+
+def test_a_denial_propagating_out_of_a_scan_is_recorded_under_the_named_action():
+    from opsybots_agents.scanning import PlannedScan, run_scan
+
+    class _Denied(_FakeCO):
+        def get_ec2_instance_recommendations(self, **kwargs):
+            raise ClientError(
+                {
+                    "Error": {
+                        "Code": "AccessDeniedException",
+                        "Message": "User is not authorized to perform: "
+                        "compute-optimizer:GetEC2InstanceRecommendations on resource: *",
+                    }
+                },
+                "GetEC2InstanceRecommendations",
+            )
+
+    result = run_scan(
+        PlannedScan("co", None, lambda: co.fetch_recommendations(_Denied(), "us-east-1"))
+    )
+    assert result.unread == {"compute-optimizer:GetEC2InstanceRecommendations": 1}
 
 
 _ECS_PAGE = {

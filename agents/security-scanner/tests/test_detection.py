@@ -1,5 +1,15 @@
 # SPDX-License-Identifier: BUSL-1.1
+import pytest
 from botocore.exceptions import ClientError
+from opsybots_agents.refusals import capture_refusals
+
+
+def _denied(op, message="x"):
+    return ClientError({"Error": {"Code": "AccessDenied", "Message": message}}, op)
+
+
+def _throttled(op):
+    return ClientError({"Error": {"Code": "ThrottlingException", "Message": "x"}}, op)
 
 
 class _FakePaginator:
@@ -93,6 +103,69 @@ def test_vpc_with_no_active_flow_log_at_all_is_flagged():
     assert findings[0].resource.ids == ["vpc-2"]
 
 
+class _FlowLogsRefusedFor(_FakeEC2VpcFlowLogs):
+    """Refuses (or throttles) the flow-log read for the named VPCs."""
+
+    def __init__(self, vpc_pages, flow_log_pages_by_vpc_id, refused, error):
+        super().__init__(vpc_pages, flow_log_pages_by_vpc_id)
+        self._refused = set(refused)
+        self._error = error
+
+    def get_paginator(self, name):
+        if name != "describe_flow_logs":
+            return super().get_paginator(name)
+        refused, error, pages = self._refused, self._error, self._flow_log_pages_by_vpc_id
+
+        class _P:
+            def paginate(self, Filter):
+                vpc_id = Filter[0]["Values"][0]
+                if vpc_id in refused:
+                    raise error
+                return iter(pages[vpc_id])
+
+        return _P()
+
+
+def test_vpc_flow_logs_every_vpc_refused_records_the_count():
+    from security_scanner.scanners import scan_vpc_flow_logs_coverage
+
+    ec2 = _FlowLogsRefusedFor(
+        [{"Vpcs": [{"VpcId": "vpc-1"}, {"VpcId": "vpc-2"}]}],
+        {},
+        {"vpc-1", "vpc-2"},
+        _denied("DescribeFlowLogs"),
+    )
+    with capture_refusals() as rec:
+        assert scan_vpc_flow_logs_coverage("us-east-1", ec2) == []
+    assert rec == {"ec2:DescribeFlowLogs": 2}
+
+
+def test_vpc_flow_logs_one_refused_vpc_beside_readable_ones():
+    from security_scanner.scanners import scan_vpc_flow_logs_coverage
+
+    ec2 = _FlowLogsRefusedFor(
+        [{"Vpcs": [{"VpcId": "vpc-1"}, {"VpcId": "vpc-2"}]}],
+        {"vpc-2": [{"FlowLogs": []}]},
+        {"vpc-1"},
+        _denied("DescribeFlowLogs"),
+    )
+    with capture_refusals() as rec:
+        findings = scan_vpc_flow_logs_coverage("us-east-1", ec2)
+    assert findings[0].resource.ids == ["vpc-2"]
+    assert rec == {"ec2:DescribeFlowLogs": 1}
+
+
+def test_vpc_flow_logs_throttling_raises():
+    from security_scanner.scanners import scan_vpc_flow_logs_coverage
+
+    ec2 = _FlowLogsRefusedFor(
+        [{"Vpcs": [{"VpcId": "vpc-1"}]}], {}, {"vpc-1"}, _throttled("DescribeFlowLogs")
+    )
+    with capture_refusals():
+        with pytest.raises(ClientError):
+            scan_vpc_flow_logs_coverage("us-east-1", ec2)
+
+
 def test_guardduty_detector_on_the_second_page_is_not_reported_as_disabled():
     from security_scanner.scanners import scan_guardduty_enabled
 
@@ -115,13 +188,39 @@ def test_guardduty_with_no_detector_on_any_page_is_flagged():
     assert findings[0].resource.ids == ["(none)"]
 
 
-def test_guardduty_client_error_while_paging_still_yields_the_error_finding():
+def test_guardduty_refused_writes_no_error_finding_and_records_the_action():
+    from opsybots_agents.scanning import PlannedScan, run_scan
     from security_scanner.scanners import scan_guardduty_enabled
 
-    error = ClientError({"Error": {"Code": "AccessDenied", "Message": "x"}}, "ListDetectors")
+    error = _denied(
+        "ListDetectors",
+        "User: arn:aws:sts::123456789012:assumed-role/scan/s is not authorized to perform: "
+        "guardduty:ListDetectors because no identity-based policy allows it",
+    )
     gd = _FakeSingleOperationClient("list_detectors", error=error)
-    findings = scan_guardduty_enabled("us-east-1", gd)
-    assert [f.finding_id for f in findings] == ["sec-guardduty-error-us-east-1"]
+    res = run_scan(
+        PlannedScan(
+            "guardduty_enabled", "detection", lambda: scan_guardduty_enabled("us-east-1", gd)
+        )
+    )
+    assert res.findings == []
+    assert res.error is None
+    assert res.unread == {"guardduty:ListDetectors": 1}
+
+
+def test_guardduty_throttling_is_a_scanner_error_not_a_finding():
+    from opsybots_agents.scanning import PlannedScan, run_scan
+    from security_scanner.scanners import scan_guardduty_enabled
+
+    gd = _FakeSingleOperationClient("list_detectors", error=_throttled("ListDetectors"))
+    res = run_scan(
+        PlannedScan(
+            "guardduty_enabled", "detection", lambda: scan_guardduty_enabled("us-east-1", gd)
+        )
+    )
+    assert res.findings == []
+    assert res.error_kind == "ClientError"
+    assert res.unread == {}
 
 
 def test_active_access_analyzer_on_the_second_page_is_not_reported_as_missing():
@@ -154,12 +253,22 @@ def test_access_analyzer_with_no_active_analyzer_on_any_page_is_flagged():
     assert findings[0].resource.ids == ["(none)"]
 
 
-def test_access_analyzer_client_error_while_paging_returns_no_findings():
+def test_access_analyzer_refused_records_the_action_and_reports_nothing():
     from security_scanner.scanners import scan_access_analyzer_enabled
 
-    error = ClientError({"Error": {"Code": "AccessDenied", "Message": "x"}}, "ListAnalyzers")
-    aa = _FakeSingleOperationClient("list_analyzers", error=error)
-    assert scan_access_analyzer_enabled("us-east-1", aa) == []
+    aa = _FakeSingleOperationClient("list_analyzers", error=_denied("ListAnalyzers"))
+    with capture_refusals() as rec:
+        assert scan_access_analyzer_enabled("us-east-1", aa) == []
+    assert rec == {"access-analyzer:ListAnalyzers": 1}
+
+
+def test_access_analyzer_throttling_raises():
+    from security_scanner.scanners import scan_access_analyzer_enabled
+
+    aa = _FakeSingleOperationClient("list_analyzers", error=_throttled("ListAnalyzers"))
+    with capture_refusals():
+        with pytest.raises(ClientError):
+            scan_access_analyzer_enabled("us-east-1", aa)
 
 
 def test_an_unused_access_only_analyzer_does_not_satisfy_the_check():
@@ -509,17 +618,30 @@ def test_an_account_with_no_eks_coverage_at_all_is_still_a_gap():
     assert findings[0].evidence.raw["disabled"] == ["EKS Runtime Monitoring"]
 
 
-def test_a_failed_coverage_read_keeps_the_pre_fix_behaviour():
-    """Fails soft. The enrichment is the new thing here; losing the whole scanner because one
-    extra read was denied would be far worse than the false positive being fixed."""
+def test_a_refused_coverage_read_keeps_the_pre_fix_behaviour_and_records_it():
+    """Fails soft on the finding: the gap is still reported. But the refusal is recorded, so
+    the check reads as not fully verified instead of passing on a read it never made."""
     from security_scanner.scanners import scan_guardduty_feature_coverage
 
-    error = ClientError({"Error": {"Code": "AccessDenied", "Message": "x"}}, "ListCoverage")
+    error = _denied("ListCoverage")
     gd = _FakeGuardDutyWithCoverage(
         ["d1"], _runtime_with_eks_addon("DISABLED"), coverage_error=error
     )
-    findings = scan_guardduty_feature_coverage("us-east-1", gd)
+    with capture_refusals() as rec:
+        findings = scan_guardduty_feature_coverage("us-east-1", gd)
     assert findings[0].evidence.raw["disabled"] == ["EKS Runtime Monitoring"]
+    assert rec == {"guardduty:ListCoverage": 1}
+
+
+def test_a_throttled_coverage_read_raises():
+    from security_scanner.scanners import scan_guardduty_feature_coverage
+
+    gd = _FakeGuardDutyWithCoverage(
+        ["d1"], _runtime_with_eks_addon("DISABLED"), coverage_error=_throttled("ListCoverage")
+    )
+    with capture_refusals():
+        with pytest.raises(ClientError):
+            scan_guardduty_feature_coverage("us-east-1", gd)
 
 
 def test_coverage_is_not_read_when_the_addon_is_enabled():
@@ -537,16 +659,22 @@ def test_coverage_is_not_read_when_the_addon_is_enabled():
     assert scan_guardduty_feature_coverage("us-east-1", gd) == []
 
 
-def test_a_list_detectors_failure_stays_silent():
-    """scan_guardduty_enabled, in this same agent, runs against the same client and already
-    reports an API failure as its own finding. Letting this one raise would make the region
-    partial AND put a duplicate error in the digest: a double-report within this agent, not the
-    security-pillar carve-out (that split is between threat-scanner and security-scanner)."""
+def test_a_refused_list_detectors_records_the_action_and_reports_nothing():
     from security_scanner.scanners import scan_guardduty_feature_coverage
 
-    error = ClientError({"Error": {"Code": "AccessDenied", "Message": "x"}}, "ListDetectors")
-    gd = _FakeSingleOperationClient("list_detectors", error=error)
-    assert scan_guardduty_feature_coverage("us-east-1", gd) == []
+    gd = _FakeSingleOperationClient("list_detectors", error=_denied("ListDetectors"))
+    with capture_refusals() as rec:
+        assert scan_guardduty_feature_coverage("us-east-1", gd) == []
+    assert rec == {"guardduty:ListDetectors": 1}
+
+
+def test_a_throttled_list_detectors_raises_in_feature_coverage():
+    from security_scanner.scanners import scan_guardduty_feature_coverage
+
+    gd = _FakeSingleOperationClient("list_detectors", error=_throttled("ListDetectors"))
+    with capture_refusals():
+        with pytest.raises(ClientError):
+            scan_guardduty_feature_coverage("us-east-1", gd)
 
 
 def test_the_finding_is_not_severity_pinned():
@@ -703,16 +831,46 @@ def test_config_recorder_with_no_matching_status_row_is_flagged():
     assert findings[0].resource.ids == ["orphan"]
 
 
-def test_config_client_error_returns_no_findings():
-    """Pins CURRENT behaviour, which is a false all-clear: a denied or throttled Config read
-    is reported as nothing to say rather than as unknown. Left as-is deliberately, because the
-    same swallow sits on every top-level enumeration call in this agent and changing one in
-    isolation would be inconsistent. Tracked separately, not fixed here."""
+class _FakeConfigFailingStatus(_FakeConfig):
+    def __init__(self, error):
+        super().__init__([_recorder()])
+        self._status_error = error
+
+    def describe_configuration_recorder_status(self):
+        raise self._status_error
+
+
+def test_config_refused_recorder_read_records_the_action_and_reports_nothing():
     from security_scanner.scanners import scan_config_recorder_status
 
-    err = ClientError({"Error": {"Code": "AccessDeniedException", "Message": "x"}}, "Describe")
+    err = _denied("DescribeConfigurationRecorders")
+    with capture_refusals() as rec:
+        assert scan_config_recorder_status("us-east-1", _FakeConfig([], error=err)) == []
+    assert rec == {"config:DescribeConfigurationRecorders": 1}
 
-    assert scan_config_recorder_status("us-east-1", _FakeConfig([], error=err)) == []
+
+def test_config_refused_status_read_records_the_action_and_reports_nothing():
+    from security_scanner.scanners import scan_config_recorder_status
+
+    cfg = _FakeConfigFailingStatus(_denied("DescribeConfigurationRecorderStatus"))
+    with capture_refusals() as rec:
+        assert scan_config_recorder_status("us-east-1", cfg) == []
+    assert rec == {"config:DescribeConfigurationRecorderStatus": 1}
+
+
+def test_config_throttling_raises_on_either_read():
+    from security_scanner.scanners import scan_config_recorder_status
+
+    with capture_refusals():
+        with pytest.raises(ClientError):
+            scan_config_recorder_status(
+                "us-east-1", _FakeConfig([], error=_throttled("DescribeConfigurationRecorders"))
+            )
+        with pytest.raises(ClientError):
+            scan_config_recorder_status(
+                "us-east-1",
+                _FakeConfigFailingStatus(_throttled("DescribeConfigurationRecorderStatus")),
+            )
 
 
 # --- scan_detection_coverage_map ---------------------------------------------------------------

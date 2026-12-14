@@ -77,7 +77,10 @@ Parameters:
     Type: String
     Default: ""
     AllowedPattern: "^$|^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$"
-    Description: Optional. An address for the dashboard's alarms. AWS emails it a confirmation link first.
+    Description: >-
+      Optional. An address for the dashboard's alarms and, when Scan this account is yes, for a warning
+      if anyone schedules this account's findings key for deletion. AWS emails it a confirmation link
+      for each.
   EnableWaf:
     Type: String
     Default: "no"
@@ -235,7 +238,7 @@ Mappings:
   # an upgrade is a stack update with the new version's template.
   Release:
     Opsybots:
-      Version: v1.0.0
+      Version: v1.1.0
   # The release profile version ARN per home region. The repository holds placeholders; the release
   # pipeline renders the pinned versions into the published copy (release engineering spec 4.5).
   RegionToSigningProfile:
@@ -268,6 +271,8 @@ Conditions:
   UseWaf: !Equals [!Ref EnableWaf, "yes"]
   WafAlarm: !And [!Condition UseWaf, !Condition HasAlarmEmail]
   ScansThisAccount: !Equals [!Ref ScanThisAccount, "yes"]
+  # Exists only under ScansThisAccount, so adopting an agents stack by import leaves it out.
+  AlertsThisAccount: !And [!Condition ScansThisAccount, !Condition HasAlarmEmail]
   # These five only pick a value. A template test keeps them from deciding what exists or what waits.
   HasScanRegions: !Not [!Equals [!Ref ScanRegions, ""]]
   HasAgentsResourcePrefix: !Not [!Equals [!Ref AgentsResourcePrefix, ""]]
@@ -1068,7 +1073,7 @@ Resources:
   # One deployment per release AND per DisableExecuteApiEndpoint setting: API Gateway applies that
   # setting, like every API change, only through a new deployment. make
   # sync-agents writes both ids and the stage's line from agents.manifest.json.
-  ApiDeploymentV1x0x0:
+  ApiDeploymentV1x1x0:
     Type: AWS::ApiGateway::Deployment
     Condition: KeepEndpoint
     DependsOn: [RootAny, ProxyAny, StaticGet, BrandGet, GatewayResponse4xx, GatewayResponse5xx, WebInvokePermission]
@@ -1078,7 +1083,7 @@ Resources:
         - "Opsybots ${Version}"
         - Version: !FindInMap [Release, Opsybots, Version]
 
-  ApiDeploymentV1x0x0Closed:
+  ApiDeploymentV1x1x0Closed:
     Type: AWS::ApiGateway::Deployment
     Condition: DisableEndpoint
     DependsOn: [RootAny, ProxyAny, StaticGet, BrandGet, GatewayResponse4xx, GatewayResponse5xx, WebInvokePermission]
@@ -1094,7 +1099,7 @@ Resources:
     Properties:
       RestApiId: !Ref Api
       StageName: app
-      DeploymentId: !If [DisableEndpoint, !Ref ApiDeploymentV1x0x0Closed, !Ref ApiDeploymentV1x0x0]
+      DeploymentId: !If [DisableEndpoint, !Ref ApiDeploymentV1x1x0Closed, !Ref ApiDeploymentV1x1x0]
 
   # ---- The custom domain (spec 4.8 item 2) --------------------------------------
   Certificate:
@@ -1418,6 +1423,17 @@ Resources:
       TreatMissingData: notBreaching
       AlarmActions: [!Ref AlarmTopic]
 
+  # This account's findings key warning (the agents template's FindingsKeyAlertTopic), to the same
+  # address. It reads AgentsStack, so it exists only under ScansThisAccount like everything else that
+  # does, and an import that adopts an agents stack leaves it to the next update.
+  FindingsKeyAlertEmail:
+    Type: AWS::SNS::Subscription
+    Condition: AlertsThisAccount
+    Properties:
+      TopicArn: !GetAtt AgentsStack.Outputs.FindingsKeyAlertTopicArn
+      Protocol: email
+      Endpoint: !Ref AlarmEmail
+
   WafBlockedAlarm:
     Type: AWS::CloudWatch::Alarm
     Condition: WafAlarm
@@ -1495,6 +1511,9 @@ Resources:
         - [!Ref AlarmTopic, !Ref JobsErrorsAlarm, !Ref JobsHeartbeatAlarm, !Ref WebErrorsAlarm]
         - !Ref "AWS::NoValue"
       SignInAlarm: !If [WafAlarm, !Ref WafBlockedAlarm, !Ref "AWS::NoValue"]
+      # A property of its own rather than an item in Alarms: it exists only under ScansThisAccount, and
+      # an import drops a whole optional property, the form adopting an agents stack has been proven on.
+      FindingsKeyAlert: !If [AlertsThisAccount, !Ref FindingsKeyAlertEmail, !Ref "AWS::NoValue"]
       # This account's agents. StackId also orders Install after AgentsStack, so the account is
       # registered only once its agents exist. The install function reads the first five keys; the
       # last three are here so that changing them reruns the smoke check. Everything Scan this account

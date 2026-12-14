@@ -17,7 +17,17 @@ import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 
-from .schema import CheckResult, Finding, Severity
+from botocore.exceptions import ClientError
+
+from .refusals import (
+    UNREAD_ERROR_KIND,
+    ScanRefused,
+    capture_refusals,
+    is_access_denied,
+    record_refusal,
+    refused_action,
+)
+from .schema import CheckResult, Finding, RunStatus, Severity
 from .severity import max_severity
 
 CHECK_TAG_PREFIX = "check:"
@@ -49,6 +59,8 @@ class ScannerResult:
     error: str | None = None
     error_kind: str | None = None
     duration_s: float = 0.0
+    # AWS reads the scan was refused, by IAM action and count (see refusals.py).
+    unread: dict[str, int] = field(default_factory=dict)
 
 
 def run_scan(scan: PlannedScan) -> ScannerResult:
@@ -58,16 +70,27 @@ def run_scan(scan: PlannedScan) -> ScannerResult:
     writing, and a customer's account is the wrong place to be brittle.
     """
     t0 = time.perf_counter()
-    try:
-        findings = scan.fn()
-    except Exception as e:
-        return ScannerResult(
-            name=scan.name,
-            findings=[],
-            error=f"{type(e).__name__}: {e}",
-            error_kind=type(e).__name__,
-            duration_s=time.perf_counter() - t0,
-        )
+    with capture_refusals() as unread:
+        try:
+            findings = scan.fn()
+        except ScanRefused:
+            if not unread:
+                # Raised with nothing recorded: a misuse, and reading it as a pass would be the
+                # false green this machinery exists to stop. Treat it as the crash it is.
+                return _crashed(scan, ScanRefused("raised with nothing recorded"), unread, t0)
+            return ScannerResult(
+                name=scan.name, unread=dict(unread), duration_s=time.perf_counter() - t0
+            )
+        except ClientError as e:
+            if not is_access_denied(e):
+                return _crashed(scan, e, unread, t0)
+            record_refusal(refused_action(e))
+            return ScannerResult(
+                name=scan.name, unread=dict(unread), duration_s=time.perf_counter() - t0
+            )
+        except Exception as e:
+            return _crashed(scan, e, unread, t0)
+        recorded = dict(unread)
     tags = [f"{CHECK_TAG_PREFIX}{scan.name}"]
     if scan.domain:
         tags.append(f"{DOMAIN_TAG_PREFIX}{scan.domain}")
@@ -75,7 +98,20 @@ def run_scan(scan: PlannedScan) -> ScannerResult:
         for tag in tags:
             if tag not in f.tags:
                 f.tags.append(tag)
-    return ScannerResult(name=scan.name, findings=findings, duration_s=time.perf_counter() - t0)
+    return ScannerResult(
+        name=scan.name, findings=findings, unread=recorded, duration_s=time.perf_counter() - t0
+    )
+
+
+def _crashed(scan: PlannedScan, e: Exception, unread: dict[str, int], t0: float) -> ScannerResult:
+    return ScannerResult(
+        name=scan.name,
+        findings=[],
+        error=f"{type(e).__name__}: {e}",
+        error_kind=type(e).__name__,
+        unread=dict(unread),
+        duration_s=time.perf_counter() - t0,
+    )
 
 
 def check_name_of(f: Finding) -> str | None:
@@ -133,6 +169,13 @@ def build_check_results(
     `findings_count` and `worst_severity` describe what the status is about, so they count the
     actionable findings only. Suppression is unaffected: it is applied to the same filtered lists,
     so a check whose actionable findings all vanish under suppression still reads `accepted`.
+
+    **A refused read outranks `accepted` and `pass`, never `fail`.** A scan that was refused any
+    AWS read did not look at everything, so a check with no remaining actionable findings reads
+    `error` with kind `AccessDenied` ("not verified") rather than a green tick. It also outranks
+    `accepted`: accepting a gap claims every resource was checked and the gap was chosen, which is
+    false when something went unread, so a refusal can never be accepted away. A found gap stays
+    `fail` (a gap is real whatever else went unread) and carries the record.
     """
     reviewed_by = _by_check(reviewed)
     final_by = _by_check(final)
@@ -140,28 +183,76 @@ def build_check_results(
     out: list[CheckResult] = []
     for r in results:
         if r.error:
-            out.append(CheckResult(name=r.name, status="error", error_kind=r.error_kind))
+            out.append(
+                CheckResult(
+                    name=r.name, status="error", error_kind=r.error_kind, unread=dict(r.unread)
+                )
+            )
             continue
         rev = _actionable(reviewed_by.get(r.name, []))
         fin = _actionable(final_by.get(r.name, []))
-        if not rev:
-            out.append(CheckResult(name=r.name, status="pass"))
-        elif not fin:
-            out.append(
-                CheckResult(
-                    name=r.name,
-                    status="accepted",
-                    findings_count=len(rev),
-                    worst_severity=_worst(rev),
-                )
-            )
-        else:
+        if fin:
             out.append(
                 CheckResult(
                     name=r.name,
                     status="fail",
                     findings_count=len(fin),
                     worst_severity=_worst(fin),
+                    unread=dict(r.unread),
                 )
             )
+        elif r.unread:
+            out.append(
+                CheckResult(
+                    name=r.name,
+                    status="error",
+                    error_kind=UNREAD_ERROR_KIND,
+                    unread=dict(r.unread),
+                )
+            )
+        elif rev:
+            out.append(
+                CheckResult(
+                    name=r.name,
+                    status="accepted",
+                    findings_count=len(rev),
+                    worst_severity=_worst(rev),
+                    unread={},
+                )
+            )
+        else:
+            out.append(CheckResult(name=r.name, status="pass", unread={}))
     return out
+
+
+def _refusal_summary(unread: dict[str, int]) -> str:
+    return ", ".join(
+        f"{action} on {n} resource{'' if n == 1 else 's'}" for action, n in sorted(unread.items())
+    )
+
+
+def run_status_of(
+    errors: Sequence[ScannerResult], denominator: int, checks: Sequence[CheckResult]
+) -> RunStatus:
+    """The run's status, the one rule every runner shares.
+
+    `errors` is the runner's list of failed entries, which includes its llm_review and
+    suppressions entries, and `denominator` is the count it has always compared against, so the
+    arithmetic is today's, kept exactly (a quirk: those extra entries count towards "failure").
+
+    A refused read makes the run `partial` even with no error, because a check that could not
+    read everything did not verify everything. It is never `failure` on refusals alone: the
+    checks that did read still have answers worth writing.
+    """
+    if errors:
+        return "failure" if len(errors) == denominator else "partial"
+    if any(c.unread for c in checks):
+        return "partial"
+    return "success"
+
+
+def run_error_of(errors: Sequence[ScannerResult], checks: Sequence[CheckResult]) -> str | None:
+    """The run's one-line error: each failed entry, then each check that was refused a read."""
+    parts = [f"{r.name}: {r.error}" for r in errors]
+    parts += [f"{c.name}: refused {_refusal_summary(c.unread)}" for c in checks if c.unread]
+    return "; ".join(parts) or None

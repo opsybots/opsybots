@@ -5,6 +5,7 @@ import json
 
 from botocore.exceptions import ClientError
 
+from opsybots_agents.refusals import skip_if_refused
 from opsybots_agents.schema import Finding
 
 from ..severity import (
@@ -18,7 +19,7 @@ from ..severity import (
     SQS_BACKLOG,
     SQS_BACKLOG_ACUTE_SECONDS,
 )
-from ._common import _candidate, is_access_denied, metric_stat, prod_signal_for
+from ._common import _candidate, metric_stat, prod_signal_for
 
 CPU_SATURATION_PCT = 80.0
 LOOKBACK_DAYS = 14
@@ -111,7 +112,7 @@ def scan_dynamodb_throttling(
         try:
             desc = dynamodb.describe_table(TableName=name).get("Table", {})
         except ClientError as e:
-            if not is_access_denied(e):
+            if not skip_if_refused(e, "dynamodb:DescribeTable"):
                 raise  # throttling / genuine API failure: per-scanner error (partial run)
             desc = {}  # not readable by this role: check the table scope only
         for gsi in desc.get("GlobalSecondaryIndexes") or []:
@@ -332,8 +333,10 @@ def scan_ec2_burst_credit_exhaustion(
             for spec in page.get("InstanceCreditSpecifications", []):
                 if str(spec.get("CpuCredits", "")).lower() == "standard":
                     standard.add(spec["InstanceId"])
-    except ClientError:
-        return []
+    except ClientError as e:
+        if skip_if_refused(e, "ec2:DescribeInstanceCreditSpecifications", count=len(ids_all)):
+            return []
+        raise  # throttling / genuine API failure: per-scanner error (partial run)
     if not standard:
         return []
     starved: list[dict] = []
@@ -422,8 +425,10 @@ def _queue_arns_and_dlq_targets(sqs, urls: list[str]) -> tuple[dict[str, str], s
             attributes = sqs.get_queue_attributes(
                 QueueUrl=url, AttributeNames=["RedrivePolicy", "QueueArn"]
             ).get("Attributes", {})
-        except ClientError:
-            continue
+        except ClientError as e:
+            if skip_if_refused(e, "sqs:GetQueueAttributes"):
+                continue
+            raise  # throttling / genuine API failure: per-scanner error (partial run)
         queue_arn = attributes.get("QueueArn")
         if queue_arn:
             arn_by_url[url] = queue_arn

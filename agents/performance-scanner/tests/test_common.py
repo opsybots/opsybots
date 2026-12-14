@@ -77,20 +77,84 @@ def test_metric_stat_none_when_empty():
     )
 
 
-def test_is_access_denied_covers_the_three_aws_shapes():
+def _cw_error(code):
     from botocore.exceptions import ClientError
 
-    from performance_scanner.scanners import is_access_denied
-
-    for code in ("AccessDenied", "AccessDeniedException", "UnauthorizedOperation"):
-        assert is_access_denied(ClientError({"Error": {"Code": code}}, "Op")) is True
+    return ClientError({"Error": {"Code": code, "Message": "x"}}, "GetMetricStatistics")
 
 
-def test_is_access_denied_is_false_for_throttling_and_malformed_errors():
+class _RefusingCW:
+    def __init__(self, code):
+        self._code = code
+
+    def get_metric_statistics(self, **kwargs):
+        raise _cw_error(self._code)
+
+
+def test_metric_stat_records_a_refused_read_and_answers_none():
+    from opsybots_agents.refusals import capture_refusals
+    from performance_scanner.scanners import metric_stat
+
+    with capture_refusals() as rec:
+        got = metric_stat(
+            _RefusingCW("AccessDenied"),
+            namespace="AWS/SQS",
+            metric="ApproximateAgeOfOldestMessage",
+            dimensions=[],
+            stat="Maximum",
+        )
+    assert got is None
+    assert rec == {"cloudwatch:GetMetricStatistics": 1}
+
+
+def test_metric_stat_reraises_throttling():
+    import pytest
     from botocore.exceptions import ClientError
+    from performance_scanner.scanners import metric_stat
 
-    from performance_scanner.scanners import is_access_denied
+    with pytest.raises(ClientError):
+        metric_stat(
+            _RefusingCW("ThrottlingException"),
+            namespace="AWS/SQS",
+            metric="ApproximateAgeOfOldestMessage",
+            dimensions=[],
+            stat="Maximum",
+        )
 
-    assert is_access_denied(ClientError({"Error": {"Code": "Throttling"}}, "Op")) is False
-    assert is_access_denied(ClientError({"Error": {}}, "Op")) is False
-    assert is_access_denied(ClientError({}, "Op")) is False
+
+def test_a_refused_metric_read_lands_in_the_record_of_the_scan_that_made_it():
+    """metric_stat feeds five checks; each planned scan must see only its own refusals."""
+    from opsybots_agents.scanning import PlannedScan, run_scan
+    from performance_scanner.scanners import scan_dynamodb_throttling, scan_rds_cpu_saturation
+
+    class _Paginator:
+        def __init__(self, pages):
+            self._pages = pages
+
+        def paginate(self, **kwargs):
+            return iter(self._pages)
+
+    class _RDS:
+        def get_paginator(self, name):
+            return _Paginator(
+                [{"DBInstances": [{"DBInstanceIdentifier": "a", "DBInstanceClass": "x"}]}]
+            )
+
+    class _DDB:
+        def get_paginator(self, name):
+            return _Paginator([{"TableNames": ["t1", "t2", "t3"]}])
+
+        def describe_table(self, TableName):
+            return {"Table": {}}
+
+    cw = _RefusingCW("AccessDenied")
+    rds_scan = run_scan(
+        PlannedScan("rds_cpu_saturation", None, lambda: scan_rds_cpu_saturation("r", _RDS(), cw))
+    )
+    ddb_scan = run_scan(
+        PlannedScan("dynamodb_throttling", None, lambda: scan_dynamodb_throttling("r", _DDB(), cw))
+    )
+    assert rds_scan.error is None and ddb_scan.error is None
+    assert rds_scan.unread == {"cloudwatch:GetMetricStatistics": 1}
+    # three tables, each read for reads and writes
+    assert ddb_scan.unread == {"cloudwatch:GetMetricStatistics": 6}

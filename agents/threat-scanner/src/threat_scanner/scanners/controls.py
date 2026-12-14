@@ -5,6 +5,7 @@ import re
 
 from botocore.exceptions import ClientError
 
+from opsybots_agents.refusals import skip_if_refused
 from opsybots_agents.schema import Finding
 from opsybots_agents.severity import SEVERITY_CEILING_KEY, max_severity
 
@@ -151,7 +152,7 @@ def scan_securityhub_controls(region: str, sh) -> list[Finding]:
                     tags=["securityhub", "controls", "coverage", "disabled"],
                 )
             ]
-        raise  # a real error (e.g. AccessDenied) surfaces as a per-scanner error
+        raise  # a denial is recorded by run_scan as a refusal; anything else is a scanner error
 
     raw: list[dict] = []
     stopped_at_cap = False
@@ -174,8 +175,10 @@ def scan_securityhub_controls(region: str, sh) -> list[Finding]:
             if len(raw) > _CAP:
                 stopped_at_cap = True
                 break
-    except ClientError:
-        return []
+    except ClientError as e:
+        if skip_if_refused(e, "securityhub:GetFindings"):
+            return []
+        raise
     raw = raw[:_CAP]  # HARD cap to prevent overshoot
     if not raw:
         return []

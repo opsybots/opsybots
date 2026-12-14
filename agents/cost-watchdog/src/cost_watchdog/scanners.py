@@ -8,6 +8,7 @@ from botocore.exceptions import ClientError
 
 from . import pricing
 from opsybots_agents import compute_optimizer as compute_optimizer_module
+from opsybots_agents.refusals import skip_if_refused
 from opsybots_agents.schema import Evidence, Finding, Recommendation, Resource
 from .severity import severity_from_active_waste
 
@@ -16,16 +17,6 @@ NON_PROD_PATTERNS = re.compile(
 )
 NON_PROD_TAG_VALUES = {"dev", "development", "staging", "stg", "test", "qa", "sandbox", "preview"}
 _ENV_TAG_KEYS = {"environment", "env", "stage"}
-
-# The three shapes AWS uses to say "you may not read this resource". Mirrors
-# reliability-scanner's and performance-scanner's `_common.is_access_denied`; cost-watchdog has
-# no shared _common module of its own.
-_ACCESS_DENIED_CODES = frozenset({"AccessDenied", "AccessDeniedException", "UnauthorizedOperation"})
-
-
-def is_access_denied(err: ClientError) -> bool:
-    """True when the caller is not permitted to read THIS resource."""
-    return err.response.get("Error", {}).get("Code", "") in _ACCESS_DENIED_CODES
 
 
 def _candidate(
@@ -288,7 +279,7 @@ def scan_idle_load_balancers(region: str, elbv2) -> list[Finding]:
                 # scanner, but the load balancer is then UNKNOWN rather than idle and is not
                 # reported. Anything else propagates, the same skip-or-raise shape Task 8
                 # applies to three sibling scanners.
-                if not is_access_denied(e):
+                if not skip_if_refused(e, "elasticloadbalancing:DescribeTargetHealth"):
                     raise
                 unknown_health = True
         if unknown_health:
@@ -375,7 +366,9 @@ def scan_idle_nat_gateways(region: str, ec2, cloudwatch, lookback_days: int = 7)
                 Statistics=["Sum"],
             )
             total_bytes = sum(p["Sum"] for p in resp["Datapoints"])
-        except ClientError:
+        except ClientError as e:
+            if not skip_if_refused(e, "cloudwatch:GetMetricStatistics"):
+                raise
             total_bytes = -1
         if total_bytes == 0:
             idle.append(
@@ -541,7 +534,11 @@ def scan_rds_multiaz_nonprod(region: str, rds) -> list[Finding]:
         name = db["DBInstanceIdentifier"]
         try:
             tags = rds.list_tags_for_resource(ResourceName=db["DBInstanceArn"])["TagList"]
-        except ClientError:
+        except ClientError as e:
+            if not skip_if_refused(e, "rds:ListTagsForResource"):
+                raise
+            # A name match decides non-prod before tags are consulted, so the name alone is
+            # still judged when the tags were refused.
             tags = []
         if _is_non_prod(name, tags):
             env_tag = next(
@@ -611,7 +608,9 @@ def scan_rds_oversized_storage(
             avg_free_bytes = sum(p["Average"] for p in resp["Datapoints"]) / len(resp["Datapoints"])
             free_gb = avg_free_bytes / (1024**3)
             free_pct = free_gb / allocated_gb
-        except ClientError:
+        except ClientError as e:
+            if not skip_if_refused(e, "cloudwatch:GetMetricStatistics"):
+                raise
             continue
         if free_pct >= free_pct_threshold:
             candidates.append(
@@ -691,7 +690,9 @@ def scan_rds_idle_cpu(
                 continue
             max_cpu = max(p["Maximum"] for p in resp["Datapoints"])
             avg_cpu = sum(p["Average"] for p in resp["Datapoints"]) / len(resp["Datapoints"])
-        except ClientError:
+        except ClientError as e:
+            if not skip_if_refused(e, "cloudwatch:GetMetricStatistics"):
+                raise
             continue
         if max_cpu < cpu_threshold:
             candidates.append(
@@ -810,7 +811,10 @@ def scan_dms_idle_replication_instances(region: str, dms) -> list[Finding]:
         for page in dms.get_paginator("describe_replication_instances").paginate():
             instances.extend(page["ReplicationInstances"])
     except ClientError as e:
-        if "OptInRequired" in str(e) or "AccessDenied" in str(e):
+        # Not opted in to DMS is an answer no permission can change. A refusal is recorded.
+        if e.response.get("Error", {}).get("Code") == "OptInRequired":
+            return []
+        if skip_if_refused(e, "dms:DescribeReplicationInstances"):
             return []
         raise
     if not instances:
@@ -819,8 +823,12 @@ def scan_dms_idle_replication_instances(region: str, dms) -> list[Finding]:
         tasks = []
         for page in dms.get_paginator("describe_replication_tasks").paginate():
             tasks.extend(page["ReplicationTasks"])
-    except ClientError:
-        tasks = []
+    except ClientError as e:
+        # Without the task list every instance would read idle, a delete recommendation made
+        # on a read that never happened. Record the refusal and report nothing.
+        if skip_if_refused(e, "dms:DescribeReplicationTasks"):
+            return []
+        raise
     busy_instance_arns = {
         t["ReplicationInstanceArn"]
         for t in tasks
@@ -876,12 +884,9 @@ def scan_dms_idle_replication_instances(region: str, dms) -> list[Finding]:
 def scan_transfer_family_idle(
     region: str, transfer, cloudwatch, lookback_days: int = 14
 ) -> list[Finding]:
-    try:
-        servers = []
-        for page in transfer.get_paginator("list_servers").paginate():
-            servers.extend(page["Servers"])
-    except ClientError:
-        return []
+    servers = []
+    for page in transfer.get_paginator("list_servers").paginate():
+        servers.extend(page["Servers"])
     if not servers:
         return []
     end = datetime.now(timezone.utc)
@@ -910,7 +915,9 @@ def scan_transfer_family_idle(
                     Period=86400,
                     Statistics=["Sum"],
                 )
-            except ClientError:
+            except ClientError as e:
+                if not skip_if_refused(e, "cloudwatch:GetMetricStatistics"):
+                    raise
                 totals.append(None)
                 continue
             points = resp["Datapoints"]
@@ -981,12 +988,9 @@ def scan_unused_private_cas(region: str, acm_pca) -> list[Finding]:
     The finding_id is deliberately unchanged. It is the suppression key, so renaming it would
     orphan every suppression written against it and bring the finding back.
     """
-    try:
-        cas = []
-        for page in acm_pca.get_paginator("list_certificate_authorities").paginate():
-            cas.extend(page["CertificateAuthorities"])
-    except ClientError:
-        return []
+    cas = []
+    for page in acm_pca.get_paginator("list_certificate_authorities").paginate():
+        cas.extend(page["CertificateAuthorities"])
     items: list[dict] = []
     total_monthly = 0.0
     for ca in cas:
@@ -1047,12 +1051,9 @@ def scan_unused_private_cas(region: str, acm_pca) -> list[Finding]:
 
 
 def scan_global_accelerator_no_endpoints(region: str, ga) -> list[Finding]:
-    try:
-        accels = []
-        for page in ga.get_paginator("list_accelerators").paginate():
-            accels.extend(page["Accelerators"])
-    except ClientError:
-        return []
+    accels = []
+    for page in ga.get_paginator("list_accelerators").paginate():
+        accels.extend(page["Accelerators"])
     empty = []
     for a in accels:
         if a.get("Status") != "DEPLOYED":
@@ -1063,9 +1064,14 @@ def scan_global_accelerator_no_endpoints(region: str, ga) -> list[Finding]:
                 AcceleratorArn=a["AcceleratorArn"]
             ):
                 listeners.extend(page["Listeners"])
-        except ClientError:
-            listeners = []
+        except ClientError as e:
+            # Unknown, not empty: an accelerator whose listeners were never read must not be
+            # reported as having no endpoints.
+            if not skip_if_refused(e, "globalaccelerator:ListListeners"):
+                raise
+            continue
         endpoint_count = 0
+        unknown_endpoints = False
         for lst in listeners:
             try:
                 eg = []
@@ -1073,10 +1079,13 @@ def scan_global_accelerator_no_endpoints(region: str, ga) -> list[Finding]:
                     ListenerArn=lst["ListenerArn"]
                 ):
                     eg.extend(page["EndpointGroups"])
-            except ClientError:
-                eg = []
+            except ClientError as e:
+                if not skip_if_refused(e, "globalaccelerator:ListEndpointGroups"):
+                    raise
+                unknown_endpoints = True
+                continue
             endpoint_count += sum(len(g.get("EndpointDescriptions", [])) for g in eg)
-        if endpoint_count == 0:
+        if endpoint_count == 0 and not unknown_endpoints:
             empty.append(
                 {
                     "arn": a["AcceleratorArn"],
@@ -1142,10 +1151,7 @@ def _all_web_acls(wafv2, scope: str) -> list[dict]:
 def scan_unassociated_waf_acls(
     region: str, wafv2, scope: str = "REGIONAL", cloudfront=None
 ) -> list[Finding]:
-    try:
-        acls = _all_web_acls(wafv2, scope)
-    except ClientError:
-        return []
+    acls = _all_web_acls(wafv2, scope)
     if not acls:
         return []
 
@@ -1168,15 +1174,12 @@ def scan_unassociated_waf_acls(
         # (new IAM permission, wider scope); if you hit this, that is the gap.
         if cloudfront is None:
             return []
-        try:
-            associated_arns: set[str] = set()
-            for page in cloudfront.get_paginator("list_distributions").paginate():
-                for item in page.get("DistributionList", {}).get("Items", []):
-                    web_acl_id = item.get("WebACLId")
-                    if web_acl_id:
-                        associated_arns.add(web_acl_id)
-        except ClientError:
-            return []
+        associated_arns: set[str] = set()
+        for page in cloudfront.get_paginator("list_distributions").paginate():
+            for item in page.get("DistributionList", {}).get("Items", []):
+                web_acl_id = item.get("WebACLId")
+                if web_acl_id:
+                    associated_arns.add(web_acl_id)
         unassociated = []
         for acl in acls:
             if acl["ARN"] in associated_arns:
@@ -1189,8 +1192,10 @@ def scan_unassociated_waf_acls(
                 amplify_arns = wafv2.list_resources_for_web_acl(
                     WebACLArn=acl["ARN"], ResourceType="AMPLIFY"
                 ).get("ResourceArns", [])
-            except ClientError:
+            except ClientError as e:
                 # Unknown, not unassociated. Same rule as the CloudFront read above.
+                if not skip_if_refused(e, "wafv2:ListResourcesForWebACL"):
+                    raise
                 continue
             if amplify_arns:
                 continue
@@ -1222,7 +1227,9 @@ def scan_unassociated_waf_acls(
                 try:
                     resp = wafv2.list_resources_for_web_acl(WebACLArn=acl["ARN"], ResourceType=rt)
                     total_assoc += len(resp.get("ResourceArns", []))
-                except ClientError:
+                except ClientError as e:
+                    if not skip_if_refused(e, "wafv2:ListResourcesForWebACL"):
+                        raise
                     # Unknown, not zero. Swallowing this left total_assoc unchanged, so a
                     # denied query reported a genuinely protecting ACL as waste, and
                     # bedrock-agentcore:GatewayListResourcesForWebACL is new in this release,
@@ -1329,13 +1336,17 @@ def scan_ecs_idle_services(region: str, ecs, idle_days: int = 30) -> list[Findin
         try:
             for page in ecs.get_paginator("list_services").paginate(cluster=ca):
                 svc_arns.extend(page["serviceArns"])
-        except ClientError:
+        except ClientError as e:
+            if not skip_if_refused(e, "ecs:ListServices"):
+                raise
             continue
         for i in range(0, len(svc_arns), 10):
             batch = svc_arns[i : i + 10]
             try:
                 resp = ecs.describe_services(cluster=ca, services=batch)
-            except ClientError:
+            except ClientError as e:
+                if not skip_if_refused(e, "ecs:DescribeServices"):
+                    raise
                 continue
             for s in resp.get("services", []):
                 if s.get("status") != "ACTIVE":
@@ -1385,11 +1396,8 @@ def scan_ecs_idle_services(region: str, ecs, idle_days: int = 30) -> list[Findin
 
 def scan_amplify_stale_apps(region: str, amplify, stale_days: int = 90) -> list[Finding]:
     apps: list[dict] = []
-    try:
-        for page in amplify.get_paginator("list_apps").paginate():
-            apps.extend(page["apps"])
-    except ClientError:
-        return []
+    for page in amplify.get_paginator("list_apps").paginate():
+        apps.extend(page["apps"])
     if not apps:
         return []
     cutoff = datetime.now(timezone.utc) - timedelta(days=stale_days)
@@ -1404,8 +1412,12 @@ def scan_amplify_stale_apps(region: str, amplify, stale_days: int = 90) -> list[
                 deploy_t = b.get("updateTime") or b.get("createTime")
                 if deploy_t and (most_recent is None or deploy_t > most_recent):
                     most_recent = deploy_t
-        except ClientError:
-            most_recent = app.get("updateTime") or app.get("createTime")
+        except ClientError as e:
+            if not skip_if_refused(e, "amplify:ListBranches"):
+                raise
+            # The branches are the evidence of recent deploys, so an app whose branches could
+            # not be read is unknown, never stale ("delete this").
+            continue
         if most_recent is None or most_recent < cutoff:
             stale.append(
                 {
@@ -1445,12 +1457,9 @@ def scan_amplify_stale_apps(region: str, amplify, stale_days: int = 90) -> list[
 
 
 def scan_directory_service_inventory(region: str, ds) -> list[Finding]:
-    try:
-        directories: list[dict] = []
-        for page in ds.get_paginator("describe_directories").paginate():
-            directories.extend(page["DirectoryDescriptions"])
-    except ClientError:
-        return []
+    directories: list[dict] = []
+    for page in ds.get_paginator("describe_directories").paginate():
+        directories.extend(page["DirectoryDescriptions"])
     if not directories:
         return []
     items: list[dict] = []
@@ -1523,12 +1532,15 @@ def scan_directory_service_inventory(region: str, ds) -> list[Finding]:
 
 
 def scan_quicksight_stale_dashboards(account_id: str, qs, stale_days: int = 180) -> list[Finding]:
+    dashboards: list[dict] = []
     try:
-        dashboards: list[dict] = []
         for page in qs.get_paginator("list_dashboards").paginate(AwsAccountId=account_id):
             dashboards.extend(page["DashboardSummaryList"])
-    except ClientError:
-        return []
+    except ClientError as e:
+        # An account with no QuickSight subscription is an answer no permission can change.
+        if e.response.get("Error", {}).get("Code") == "UnsupportedUserEditionException":
+            return []
+        raise
     if not dashboards:
         return []
     cutoff = datetime.now(timezone.utc) - timedelta(days=stale_days)
@@ -1573,12 +1585,15 @@ def scan_quicksight_stale_dashboards(account_id: str, qs, stale_days: int = 180)
 
 
 def scan_quicksight_stale_datasets(account_id: str, qs, stale_days: int = 90) -> list[Finding]:
+    datasets: list[dict] = []
     try:
-        datasets: list[dict] = []
         for page in qs.get_paginator("list_data_sets").paginate(AwsAccountId=account_id):
             datasets.extend(page["DataSetSummaries"])
-    except ClientError:
-        return []
+    except ClientError as e:
+        # An account with no QuickSight subscription is an answer no permission can change.
+        if e.response.get("Error", {}).get("Code") == "UnsupportedUserEditionException":
+            return []
+        raise
     if not datasets:
         return []
     cutoff = datetime.now(timezone.utc) - timedelta(days=stale_days)
@@ -1639,8 +1654,11 @@ def scan_quicksight_user_inventory(
             AwsAccountId=account_id, Namespace=namespace
         ):
             users.extend(page["UserList"])
-    except ClientError:
-        return []
+    except ClientError as e:
+        # No QuickSight subscription means no namespace to list: an answer, not a refusal.
+        if e.response.get("Error", {}).get("Code") == "ResourceNotFoundException":
+            return []
+        raise
     if not users:
         return []
     by_role: dict[str, int] = {}
@@ -1709,15 +1727,12 @@ def scan_cross_region_drift(
     customer their spend fell outside a scope they had never configured.
     """
     scoped = set(scoped_regions)
-    try:
-        resp = ce.get_cost_and_usage(
-            TimePeriod={"Start": lookback_start, "End": lookback_end},
-            Granularity="MONTHLY",
-            Metrics=["UnblendedCost"],
-            GroupBy=[{"Type": "DIMENSION", "Key": "REGION"}],
-        )
-    except ClientError:
-        return []
+    resp = ce.get_cost_and_usage(
+        TimePeriod={"Start": lookback_start, "End": lookback_end},
+        Granularity="MONTHLY",
+        Metrics=["UnblendedCost"],
+        GroupBy=[{"Type": "DIMENSION", "Key": "REGION"}],
+    )
     drift = []
     for tp in resp.get("ResultsByTime", []):
         for g in tp.get("Groups", []):
@@ -1774,15 +1789,12 @@ def scan_cross_region_drift(
 def scan_top_spenders(
     ce_region: str, ce, lookback_start: str, lookback_end: str, top_n: int = 10
 ) -> list[Finding]:
-    try:
-        resp = ce.get_cost_and_usage(
-            TimePeriod={"Start": lookback_start, "End": lookback_end},
-            Granularity="MONTHLY",
-            Metrics=["UnblendedCost"],
-            GroupBy=[{"Type": "DIMENSION", "Key": "SERVICE"}],
-        )
-    except ClientError:
-        return []
+    resp = ce.get_cost_and_usage(
+        TimePeriod={"Start": lookback_start, "End": lookback_end},
+        Granularity="MONTHLY",
+        Metrics=["UnblendedCost"],
+        GroupBy=[{"Type": "DIMENSION", "Key": "SERVICE"}],
+    )
     rows = []
     for tp in resp.get("ResultsByTime", []):
         for g in tp.get("Groups", []):

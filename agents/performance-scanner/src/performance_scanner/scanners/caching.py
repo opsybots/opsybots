@@ -6,7 +6,9 @@ from botocore.exceptions import ClientError
 from opsybots_agents.schema import Finding
 
 from ..severity import APIGW_NO_CACHING, CLOUDFRONT_ABSENT
-from ._common import _candidate, is_access_denied, prod_signal_for
+from opsybots_agents.refusals import skip_if_refused
+
+from ._common import _candidate, prod_signal_for
 
 
 def scan_apigw_stage_no_caching(region: str, apigateway) -> list[Finding]:
@@ -68,8 +70,8 @@ def scan_cloudfront_absent(s3, cloudfront) -> list[Finding]:
             except ClientError as e:
                 if e.response.get("Error", {}).get("Code") == "NoSuchWebsiteConfiguration":
                     continue  # genuinely not a website bucket
-                if is_access_denied(e):
-                    continue  # not readable by this role: skip the bucket, keep scanning the rest
+                if skip_if_refused(e, "s3:GetBucketWebsite"):
+                    continue  # not readable by this role: recorded, keep scanning the rest
                 raise  # throttling / genuine API failure: per-scanner error (partial run)
             # Anchored match: the bucket's website endpoint origin is "<name>.s3-website-...".
             # Substring containment would false-negative (drop) a short bucket name that appears

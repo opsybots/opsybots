@@ -40,6 +40,7 @@ NAME_PROPERTY = {
     "AWS::KMS::Alias": ("AliasName", True),
     "AWS::Events::Rule": ("Name", True),
     "AWS::Logs::LogGroup": ("LogGroupName", True),
+    "AWS::SNS::Topic": ("TopicName", True),
     "AWS::Lambda::EventInvokeConfig": ("FunctionName", False),
     "AWS::Lambda::Permission": ("FunctionName", False),
 }

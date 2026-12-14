@@ -205,3 +205,250 @@ def test_cfn_stack_detail_protection_found_on_second_page():
     findings = scan_cfn_termination_protection("us-east-1", cfn)
     assert len(findings) == 1
     assert findings[0].resource.ids == ["s-known-unprotected"]
+
+
+# --- refused reads are recorded, not passed (#903) ---------------------------------------------
+
+
+def _client_error(code, op="Describe"):
+    from botocore.exceptions import ClientError
+
+    return ClientError({"Error": {"Code": code, "Message": code}}, op)
+
+
+class _RaisingPaginator:
+    def __init__(self, err):
+        self._err = err
+
+    def paginate(self, **kwargs):
+        raise self._err
+
+
+class _RaisingClient:
+    def __init__(self, err):
+        self._err = err
+
+    def get_paginator(self, name):
+        return _RaisingPaginator(self._err)
+
+
+class _ELBWithErrors(_FakeELB):
+    def __init__(self, lbs, attrs, errors):
+        super().__init__(lbs, attrs)
+        self._errors = errors  # dict arn -> ClientError
+
+    def describe_load_balancer_attributes(self, LoadBalancerArn):
+        err = self._errors.get(LoadBalancerArn)
+        if err:
+            raise err
+        return super().describe_load_balancer_attributes(LoadBalancerArn)
+
+
+_TWO_LBS = [
+    {"LoadBalancerName": "a", "LoadBalancerArn": "arn:a"},
+    {"LoadBalancerName": "b", "LoadBalancerArn": "arn:b"},
+]
+_OFF = [{"Key": "deletion_protection.enabled", "Value": "false"}]
+
+
+def test_elb_deletion_protection_list_refused_is_recorded():
+    from opsybots_agents.refusals import capture_refusals
+    from reliability_scanner.scanners import scan_elb_deletion_protection
+
+    client = _RaisingClient(_client_error("AccessDenied", "DescribeLoadBalancers"))
+    with capture_refusals() as rec:
+        assert scan_elb_deletion_protection("us-east-1", client) == []
+    assert rec == {"elasticloadbalancing:DescribeLoadBalancers": 1}
+
+
+def test_elb_deletion_protection_list_throttling_propagates():
+    import pytest
+    from botocore.exceptions import ClientError
+    from reliability_scanner.scanners import scan_elb_deletion_protection
+
+    client = _RaisingClient(_client_error("ThrottlingException", "DescribeLoadBalancers"))
+    with pytest.raises(ClientError):
+        scan_elb_deletion_protection("us-east-1", client)
+
+
+def test_elb_deletion_protection_every_attribute_read_refused():
+    from opsybots_agents.refusals import capture_refusals
+    from reliability_scanner.scanners import scan_elb_deletion_protection
+
+    err = _client_error("AccessDenied", "DescribeLoadBalancerAttributes")
+    elbv2 = _ELBWithErrors(_TWO_LBS, {}, {"arn:a": err, "arn:b": err})
+    with capture_refusals() as rec:
+        assert scan_elb_deletion_protection("us-east-1", elbv2) == []
+    assert rec == {"elasticloadbalancing:DescribeLoadBalancerAttributes": 2}
+
+
+def test_elb_deletion_protection_one_refused_among_readable():
+    from opsybots_agents.refusals import capture_refusals
+    from reliability_scanner.scanners import scan_elb_deletion_protection
+
+    err = _client_error("AccessDenied", "DescribeLoadBalancerAttributes")
+    elbv2 = _ELBWithErrors(_TWO_LBS, {"arn:b": _OFF}, {"arn:a": err})
+    with capture_refusals() as rec:
+        findings = scan_elb_deletion_protection("us-east-1", elbv2)
+    assert len(findings) == 1 and findings[0].resource.ids == ["arn:b"]
+    assert rec == {"elasticloadbalancing:DescribeLoadBalancerAttributes": 1}
+
+
+def test_elb_deletion_protection_deleted_balancer_is_an_answer():
+    from opsybots_agents.refusals import capture_refusals
+    from reliability_scanner.scanners import scan_elb_deletion_protection
+
+    err = _client_error("LoadBalancerNotFound", "DescribeLoadBalancerAttributes")
+    elbv2 = _ELBWithErrors(_TWO_LBS, {"arn:b": _OFF}, {"arn:a": err})
+    with capture_refusals() as rec:
+        findings = scan_elb_deletion_protection("us-east-1", elbv2)
+    assert [f.resource.ids for f in findings] == [["arn:b"]]
+    assert rec == {}
+
+
+def test_elb_deletion_protection_attribute_throttling_propagates():
+    import pytest
+    from botocore.exceptions import ClientError
+    from reliability_scanner.scanners import scan_elb_deletion_protection
+
+    err = _client_error("ThrottlingException", "DescribeLoadBalancerAttributes")
+    elbv2 = _ELBWithErrors(_TWO_LBS, {}, {"arn:a": err})
+    with pytest.raises(ClientError):
+        scan_elb_deletion_protection("us-east-1", elbv2)
+
+
+class _DynamoWithErrors(_FakeDynamo):
+    def __init__(self, tables, descs, errors):
+        super().__init__(tables, descs)
+        self._errors = errors
+
+    def describe_table(self, TableName):
+        err = self._errors.get(TableName)
+        if err:
+            raise err
+        return super().describe_table(TableName)
+
+
+def test_dynamodb_deletion_protection_every_table_refused():
+    from opsybots_agents.refusals import capture_refusals
+    from reliability_scanner.scanners import scan_dynamodb_deletion_protection
+
+    err = _client_error("AccessDeniedException", "DescribeTable")
+    dynamo = _DynamoWithErrors(["t1", "t2"], {}, {"t1": err, "t2": err})
+    with capture_refusals() as rec:
+        assert scan_dynamodb_deletion_protection("us-east-1", dynamo) == []
+    assert rec == {"dynamodb:DescribeTable": 2}
+
+
+def test_dynamodb_deletion_protection_one_refused_among_readable():
+    from opsybots_agents.refusals import capture_refusals
+    from reliability_scanner.scanners import scan_dynamodb_deletion_protection
+
+    err = _client_error("AccessDeniedException", "DescribeTable")
+    dynamo = _DynamoWithErrors(["t1", "t2"], {"t2": False}, {"t1": err})
+    with capture_refusals() as rec:
+        findings = scan_dynamodb_deletion_protection("us-east-1", dynamo)
+    assert len(findings) == 1 and findings[0].resource.ids == ["t2"]
+    assert rec == {"dynamodb:DescribeTable": 1}
+
+
+def test_dynamodb_deletion_protection_deleted_table_is_an_answer():
+    from opsybots_agents.refusals import capture_refusals
+    from reliability_scanner.scanners import scan_dynamodb_deletion_protection
+
+    err = _client_error("ResourceNotFoundException", "DescribeTable")
+    dynamo = _DynamoWithErrors(["t1", "t2"], {"t2": False}, {"t1": err})
+    with capture_refusals() as rec:
+        findings = scan_dynamodb_deletion_protection("us-east-1", dynamo)
+    assert [f.resource.ids for f in findings] == [["t2"]]
+    assert rec == {}
+
+
+def test_dynamodb_deletion_protection_throttling_propagates():
+    import pytest
+    from botocore.exceptions import ClientError
+    from reliability_scanner.scanners import scan_dynamodb_deletion_protection
+
+    err = _client_error("ThrottlingException", "DescribeTable")
+    dynamo = _DynamoWithErrors(["t1"], {}, {"t1": err})
+    with pytest.raises(ClientError):
+        scan_dynamodb_deletion_protection("us-east-1", dynamo)
+
+
+class _CFNWithDetailErrors(_FakeCFN):
+    def __init__(self, stacks, prot, errors):
+        super().__init__(stacks, prot)
+        self._errors = errors  # dict stack name -> ClientError on the detail fetch
+
+    def get_paginator(self, name):
+        outer = self
+
+        class _Pag:
+            def paginate(self, StackName=None):
+                if StackName in outer._errors:
+                    raise outer._errors[StackName]
+                return _StackDetailPaginator(outer).paginate(StackName=StackName)
+
+        return _Pag()
+
+
+_NO_FIELD = [{"StackName": "s1"}, {"StackName": "s2"}]
+
+
+def test_cfn_termination_protection_every_detail_read_refused():
+    from opsybots_agents.refusals import capture_refusals
+    from reliability_scanner.scanners import scan_cfn_termination_protection
+
+    err = _client_error("AccessDenied", "DescribeStacks")
+    cfn = _CFNWithDetailErrors(_NO_FIELD, {}, {"s1": err, "s2": err})
+    with capture_refusals() as rec:
+        assert scan_cfn_termination_protection("us-east-1", cfn) == []
+    assert rec == {"cloudformation:DescribeStacks": 2}
+
+
+def test_cfn_termination_protection_one_refused_among_readable():
+    from opsybots_agents.refusals import capture_refusals
+    from reliability_scanner.scanners import scan_cfn_termination_protection
+
+    err = _client_error("AccessDenied", "DescribeStacks")
+    cfn = _CFNWithDetailErrors(_NO_FIELD, {"s2": False}, {"s1": err})
+    with capture_refusals() as rec:
+        findings = scan_cfn_termination_protection("us-east-1", cfn)
+    assert len(findings) == 1 and findings[0].resource.ids == ["s2"]
+    assert rec == {"cloudformation:DescribeStacks": 1}
+
+
+def test_cfn_termination_protection_deleted_stack_is_an_answer():
+    from opsybots_agents.refusals import capture_refusals
+    from reliability_scanner.scanners import scan_cfn_termination_protection
+
+    err = _client_error("ValidationError", "DescribeStacks")
+    err.response["Error"]["Message"] = "Stack with id s1 does not exist"
+    cfn = _CFNWithDetailErrors(_NO_FIELD, {"s2": False}, {"s1": err})
+    with capture_refusals() as rec:
+        findings = scan_cfn_termination_protection("us-east-1", cfn)
+    assert [f.resource.ids for f in findings] == [["s2"]]
+    assert rec == {}
+
+
+def test_cfn_termination_protection_throttling_propagates():
+    import pytest
+    from botocore.exceptions import ClientError
+    from reliability_scanner.scanners import scan_cfn_termination_protection
+
+    err = _client_error("Throttling", "DescribeStacks")
+    cfn = _CFNWithDetailErrors(_NO_FIELD, {}, {"s1": err})
+    with pytest.raises(ClientError):
+        scan_cfn_termination_protection("us-east-1", cfn)
+
+
+def test_cfn_termination_protection_other_validation_error_raises():
+    import pytest
+    from botocore.exceptions import ClientError
+    from reliability_scanner.scanners import scan_cfn_termination_protection
+
+    err = _client_error("ValidationError", "DescribeStacks")
+    err.response["Error"]["Message"] = "1 validation error detected"
+    cfn = _CFNWithDetailErrors(_NO_FIELD, {}, {"s1": err})
+    with pytest.raises(ClientError):
+        scan_cfn_termination_protection("us-east-1", cfn)

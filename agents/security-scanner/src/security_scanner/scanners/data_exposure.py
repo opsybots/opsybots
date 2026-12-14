@@ -5,6 +5,7 @@ from typing import Any
 
 from botocore.exceptions import ClientError
 
+from opsybots_agents.refusals import skip_if_refused
 from opsybots_agents.schema import Finding, Severity
 
 from ..severity import bump_for_phi, looks_phi_adjacent
@@ -26,8 +27,10 @@ def scan_public_ebs_snapshots(region: str, ec2: Any) -> list[Finding]:
             OwnerIds=["self"], RestorableByUserIds=["all"]
         ):
             public.extend(page.get("Snapshots", []))
-    except ClientError:
-        return []
+    except ClientError as e:
+        if skip_if_refused(e, "ec2:DescribeSnapshots"):
+            return []
+        raise
     if not public:
         return []
     ids = [s["SnapshotId"] for s in public]
@@ -86,8 +89,10 @@ def scan_public_rds_snapshots(region: str, rds: Any) -> list[Finding]:
                 sid = snap["DBSnapshotIdentifier"]
                 try:
                     result = rds.describe_db_snapshot_attributes(DBSnapshotIdentifier=sid)
-                except ClientError:
-                    continue
+                except ClientError as e:
+                    if skip_if_refused(e, "rds:DescribeDBSnapshotAttributes"):
+                        continue
+                    raise
                 attrs = result.get("DBSnapshotAttributesResult", {}).get("DBSnapshotAttributes", [])
                 if _restore_all(attrs):
                     public_ids.append(sid)
@@ -97,8 +102,9 @@ def scan_public_rds_snapshots(region: str, rds: Any) -> list[Finding]:
                             "DBInstanceIdentifier": snap.get("DBInstanceIdentifier"),
                         }
                     )
-    except ClientError:
-        pass
+    except ClientError as e:
+        if not skip_if_refused(e, "rds:DescribeDBSnapshots"):
+            raise
 
     # Aurora DB cluster snapshots
     try:
@@ -111,8 +117,10 @@ def scan_public_rds_snapshots(region: str, rds: Any) -> list[Finding]:
                     result = rds.describe_db_cluster_snapshot_attributes(
                         DBClusterSnapshotIdentifier=sid
                     )
-                except ClientError:
-                    continue
+                except ClientError as e:
+                    if skip_if_refused(e, "rds:DescribeDBClusterSnapshotAttributes"):
+                        continue
+                    raise
                 attrs = result.get("DBClusterSnapshotAttributesResult", {}).get(
                     "DBClusterSnapshotAttributes", []
                 )
@@ -124,8 +132,9 @@ def scan_public_rds_snapshots(region: str, rds: Any) -> list[Finding]:
                             "DBClusterIdentifier": snap.get("DBClusterIdentifier"),
                         }
                     )
-    except ClientError:
-        pass
+    except ClientError as e:
+        if not skip_if_refused(e, "rds:DescribeDBClusterSnapshots"):
+            raise
 
     if not public_ids:
         return []
@@ -167,8 +176,10 @@ def scan_public_amis(region: str, ec2: Any) -> list[Finding]:
             for page in ec2.get_paginator("describe_images").paginate(Owners=["self"])
             for i in page.get("Images", [])
         ]
-    except ClientError:
-        return []
+    except ClientError as e:
+        if skip_if_refused(e, "ec2:DescribeImages"):
+            return []
+        raise
     public = [i for i in images if i.get("Public") is True]
     if not public:
         return []
@@ -235,8 +246,10 @@ def scan_resource_policy_exposure(region: str, accessanalyzer: Any) -> list[Find
             for page in accessanalyzer.get_paginator("list_analyzers").paginate()
             for a in page.get("analyzers", [])
         ]
-    except ClientError:
-        return []
+    except ClientError as e:
+        if skip_if_refused(e, "access-analyzer:ListAnalyzers"):
+            return []
+        raise
     for a in analyzers:
         if a.get("status") != "ACTIVE":
             continue
@@ -249,12 +262,16 @@ def scan_resource_policy_exposure(region: str, accessanalyzer: Any) -> list[Find
                 analyzerArn=a["arn"]
             ):
                 active.extend(page.get("findings", []))
-        except ClientError:
+        except ClientError as e:
             # Per ANALYZER, not per loop. The try used to wrap every analyzer together, so one
             # analyzer's failure returned [] and discarded every finding already collected from
             # the analyzers before it, including public and critical ones, cleanly enough that
-            # the runner recorded no error. Skipping just the failing analyzer keeps the rest.
-            continue
+            # the runner recorded no error. Skipping just the refused analyzer keeps the rest;
+            # the refusal is recorded so the check cannot read as verified. Anything else
+            # (throttling, a genuine failure) is a scanner error.
+            if skip_if_refused(e, "access-analyzer:ListFindings"):
+                continue
+            raise
     findings: list[Finding] = []
     for f in active:
         if f.get("status") != "ACTIVE":

@@ -113,6 +113,7 @@ def test_one_regions_failure_does_not_lose_another_regions_findings():
 
     from iam_auditor import scanners
     from iam_auditor.scanners import build_context
+    from opsybots_agents.refusals import capture_refusals
 
     from tests.test_prefetch_failfast import FakeAccessAnalyzer, FakeIam, FakeOrganizations
 
@@ -146,19 +147,23 @@ def test_one_regions_failure_does_not_lose_another_regions_findings():
     )
     assert "access_analyzer" not in ctx.prefetch_errors
     assert ctx.access_analyzer_failed_regions == ["eu-west-1"]
-    findings = scanners.scan_access_analyzer_findings(ctx)
+    with capture_refusals() as rec:
+        findings = scanners.scan_access_analyzer_findings(ctx)
     assert findings[0].evidence.raw[0]["id"] == "f-us"
+    assert rec == {"access-analyzer:ListAnalyzers": 1}
 
 
-def test_every_region_failing_is_still_recorded_as_a_prefetch_error():
-    """Total loss is the same outcome the single-client version recorded, so it must keep
-    failing loud: a security check reporting nothing because it could read nothing is the
-    false all-clear this agent's prefetch contract exists to prevent."""
+def test_every_region_refused_is_a_refusal_that_cannot_pass():
+    """Total loss must keep failing loud: a security check reporting nothing because it could
+    read nothing is the false all-clear this agent's prefetch contract exists to prevent. A
+    refusal reads "not verified" and names the action; any other failure is a prefetch error
+    (see test_refused_reads)."""
     import pytest
     from botocore.exceptions import ClientError
 
     from iam_auditor import scanners
-    from iam_auditor.scanners import PrefetchUnavailable, build_context
+    from iam_auditor.scanners import build_context
+    from opsybots_agents.refusals import ScanRefused, capture_refusals
 
     from tests.test_prefetch_failfast import FakeIam, FakeOrganizations
 
@@ -172,6 +177,8 @@ def test_every_region_failing_is_still_recorded_as_a_prefetch_error():
         organizations=FakeOrganizations(),
         access_analyzer_by_region={"us-east-1": _DeniedRegion(), "eu-west-1": _DeniedRegion()},
     )
-    assert "access_analyzer" in ctx.prefetch_errors
-    with pytest.raises(PrefetchUnavailable):
-        scanners.scan_access_analyzer_findings(ctx)
+    assert "access_analyzer" not in ctx.prefetch_errors
+    with capture_refusals() as rec:
+        with pytest.raises(ScanRefused):
+            scanners.scan_access_analyzer_findings(ctx)
+    assert rec == {"access-analyzer:ListAnalyzers": 2}

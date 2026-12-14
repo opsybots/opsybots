@@ -3,10 +3,11 @@ from __future__ import annotations
 
 from botocore.exceptions import ClientError
 
+from opsybots_agents.refusals import skip_if_refused
 from opsybots_agents.schema import Finding
 
 from ..severity import ASG_NO_HEADROOM, DYNAMODB_NO_AUTOSCALING, ECS_NO_AUTOSCALING
-from ._common import _candidate, is_access_denied, prod_signal_for
+from ._common import _candidate, prod_signal_for
 
 # The EKS Cluster Autoscaler controls an Auto Scaling group's DesiredCapacity directly rather
 # than through a scaling policy, so a node group it manages has no ScalingPolicies at all and
@@ -41,7 +42,7 @@ def scan_asg_no_headroom(region: str, autoscaling) -> list[Finding]:
                 for p in page.get("ScalingPolicies", [])
             ]
         except ClientError as e:
-            if not is_access_denied(e):
+            if not skip_if_refused(e, "autoscaling:DescribePolicies"):
                 raise  # throttling / genuine API failure: per-scanner error (partial run)
             # Not readable by this role. This used to fall through with `pols = []`, which the
             # test below is named for: an unreadable policy list is UNKNOWN, but an empty one
@@ -64,7 +65,9 @@ def scan_asg_no_headroom(region: str, autoscaling) -> list[Finding]:
                 )
                 for a in page.get("ScheduledUpdateGroupActions", [])
             ]
-        except ClientError:
+        except ClientError as e:
+            if not skip_if_refused(e, "autoscaling:DescribeScheduledActions"):
+                raise  # throttling / genuine API failure: per-scanner error (partial run)
             scheduled = []
         if fixed_size:
             # Provable from describe_auto_scaling_groups alone: a group whose Min equals its
@@ -134,7 +137,9 @@ def scan_ecs_no_autoscaling(region: str, ecs, appscaling) -> list[Finding]:
                 described = ecs.describe_services(cluster=c, services=svc_arns[i : i + 10]).get(
                     "services", []
                 )
-            except ClientError:
+            except ClientError as e:
+                if not skip_if_refused(e, "ecs:DescribeServices", count=len(svc_arns[i : i + 10])):
+                    raise  # throttling / genuine API failure: per-scanner error (partial run)
                 # Fails SOFT: ecs:DescribeServices is new in this release, so an account that
                 # has not upgraded its stack cannot read schedulingStrategy and keeps the
                 # pre-fix behaviour of reporting every unscaled service.
@@ -212,8 +217,8 @@ def scan_dynamodb_provisioned_no_autoscaling(region: str, dynamodb, appscaling) 
         try:
             desc = dynamodb.describe_table(TableName=name).get("Table", {})
         except ClientError as e:
-            if is_access_denied(e):
-                continue  # not readable by this role: skip the table, keep scanning the rest
+            if skip_if_refused(e, "dynamodb:DescribeTable"):
+                continue  # not readable by this role: recorded, keep scanning the rest
             raise  # throttling / genuine API failure: per-scanner error (partial run)
         mode = (desc.get("BillingModeSummary") or {}).get("BillingMode", "PROVISIONED")
         if mode == "PAY_PER_REQUEST":

@@ -7,7 +7,10 @@ not change any other resource, output or the description, and it needs DeletionP
 imported resource. So this tool:
 
   * drops every `Fn::If` on ScansThisAccount (false branch AWS::NoValue) outside AgentsStack, which
-    flipping the condition would otherwise change;
+    flipping the condition would otherwise change, and every resource and output other than
+    AgentsStack that exists only under it, which an import cannot create. A condition counts as
+    ScansThisAccount when it is an `Fn::And` with ScansThisAccount (or another such condition) among
+    its operands, since it cannot hold without it (AlertsThisAccount, for one);
   * sets AgentsStack's DeletionPolicy to Retain (the next ordinary update restores the template's);
   * writes JSON template syntax, because the import template is uploaded as JSON.
 
@@ -34,34 +37,52 @@ STACK = "AgentsStack"
 NO_VALUE = {"Ref": "AWS::NoValue"}
 
 
-def _is_optional_if(node) -> bool:
+def scan_conditions(conditions: dict) -> set[str]:
+    """ScansThisAccount and every condition that cannot hold without it: an `Fn::And` with one of
+    them among its operands, to any depth."""
+    found = {CONDITION}
+    grew = True
+    while grew:
+        grew = False
+        for name, expr in conditions.items():
+            if name in found or not (isinstance(expr, dict) and "Fn::And" in expr):
+                continue
+            operands = expr["Fn::And"]
+            # `Fn::Condition` as the YAML short form loads, `Condition` as JSON writes it.
+            if any(
+                isinstance(o, dict) and (o.get("Fn::Condition") or o.get("Condition")) in found
+                for o in operands
+            ):
+                found.add(name)
+                grew = True
+    return found
+
+
+def _is_optional_if(node, gated: set[str]) -> bool:
     if not (isinstance(node, dict) and len(node) == 1 and "Fn::If" in node):
         return False
     args = node["Fn::If"]
-    return isinstance(args, list) and len(args) == 3 and args[0] == CONDITION and args[2] == NO_VALUE
+    return isinstance(args, list) and len(args) == 3 and args[0] in gated and args[2] == NO_VALUE
 
 
-def _convert(node, drop_optional=True):
-    """JSON template syntax, and (unless told otherwise) the optional Ifs on the condition removed.
+def _convert(node, gated: set[str]):
+    """JSON template syntax, and the optional Ifs on the `gated` conditions removed (none when it is
+    empty).
 
     Only `Fn::Condition`, the YAML short form's key, is renamed; every other node is copied as is.
     """
     if isinstance(node, dict):
         out = {}
         for key, value in node.items():
-            if drop_optional and _is_optional_if(value):
+            if _is_optional_if(value, gated):
                 continue
             if key == "Fn::Condition":
-                out["Condition"] = _convert(value, drop_optional)
+                out["Condition"] = _convert(value, gated)
             else:
-                out[key] = _convert(value, drop_optional)
+                out[key] = _convert(value, gated)
         return out
     if isinstance(node, list):
-        return [
-            _convert(item, drop_optional)
-            for item in node
-            if not (drop_optional and _is_optional_if(item))
-        ]
+        return [_convert(item, gated) for item in node if not _is_optional_if(item, gated)]
     return node
 
 
@@ -70,13 +91,22 @@ def import_template(text: str) -> dict:
     resources = template.get("Resources") or {}
     if STACK not in resources:
         raise ValueError(f"the template has no {STACK} resource to import")
+    gated = scan_conditions(template.get("Conditions") or {})
     # AgentsStack is converted on its own so the condition's own Ifs inside it are kept.
-    agents = _convert(resources[STACK], drop_optional=False)
+    agents = _convert(resources[STACK], set())
     agents["DeletionPolicy"] = "Retain"
-    out = _convert({k: v for k, v in template.items() if k != "Resources"})
+    out = _convert({k: v for k, v in template.items() if k not in ("Resources", "Outputs")}, gated)
     out["Resources"] = {
-        name: agents if name == STACK else _convert(body) for name, body in resources.items()
+        name: agents if name == STACK else _convert(body, gated)
+        for name, body in resources.items()
+        if name == STACK or body.get("Condition") not in gated
     }
+    if "Outputs" in template:
+        out["Outputs"] = {
+            name: _convert(body, gated)
+            for name, body in template["Outputs"].items()
+            if body.get("Condition") not in gated
+        }
     return out
 
 

@@ -1,5 +1,11 @@
 # SPDX-License-Identifier: BUSL-1.1
 import pytest
+from botocore.exceptions import ClientError
+from opsybots_agents.refusals import capture_refusals
+
+
+def _err(code, op="Op"):
+    return ClientError({"Error": {"Code": code, "Message": "x"}}, op)
 
 
 class _FakePaginator:
@@ -110,6 +116,120 @@ def test_no_findings_when_only_modern_tls_policy_in_use():
         },
     )
     assert scan_elb_tls_policies("us-east-1", elbv2) == []
+
+
+class _ELBFailing:
+    """Serves one internet-facing LB per name in `lbs`; the listener read fails for the named
+    LBs with `error`, and the LB listing itself fails with `list_error` when given."""
+
+    def __init__(self, lbs, failing=(), error=None, list_error=None):
+        self._lbs = lbs
+        self._failing = set(failing)
+        self._error = error
+        self._list_error = list_error
+
+    def get_paginator(self, name):
+        outer = self
+        if name == "describe_load_balancers":
+
+            class _LBs:
+                def paginate(self):
+                    if outer._list_error is not None:
+                        raise outer._list_error
+                    return iter(
+                        [
+                            {
+                                "LoadBalancers": [
+                                    {
+                                        "LoadBalancerArn": f"{_LB_ARN}-{n}",
+                                        "LoadBalancerName": n,
+                                        "Scheme": "internet-facing",
+                                    }
+                                    for n in outer._lbs
+                                ]
+                            }
+                        ]
+                    )
+
+            return _LBs()
+
+        class _Listeners:
+            def paginate(self, LoadBalancerArn):
+                n = LoadBalancerArn.rsplit("-", 1)[1]
+                if n in outer._failing:
+                    raise outer._error
+                return iter(
+                    [
+                        {
+                            "Listeners": [
+                                {
+                                    "ListenerArn": f"{LoadBalancerArn}/l",
+                                    "Protocol": "HTTPS",
+                                    "Port": 443,
+                                    "SslPolicy": "ELBSecurityPolicy-2016-08",
+                                }
+                            ]
+                        }
+                    ]
+                )
+
+        return _Listeners()
+
+
+def test_elb_every_listener_read_refused_records_the_count():
+    from security_scanner.scanners import scan_elb_tls_policies
+
+    elbv2 = _ELBFailing(["a", "b"], failing=["a", "b"], error=_err("AccessDenied"))
+    with capture_refusals() as rec:
+        assert scan_elb_tls_policies("us-east-1", elbv2) == []
+    assert rec == {"elasticloadbalancing:DescribeListeners": 2}
+
+
+def test_elb_one_refused_load_balancer_beside_a_readable_one():
+    from security_scanner.scanners import scan_elb_tls_policies
+
+    elbv2 = _ELBFailing(["a", "b"], failing=["a"], error=_err("AccessDenied"))
+    with capture_refusals() as rec:
+        findings = scan_elb_tls_policies("us-east-1", elbv2)
+    assert [f.resource.ids for f in findings] == [[f"{_LB_ARN}-b/l"]]
+    assert rec == {"elasticloadbalancing:DescribeListeners": 1}
+
+
+def test_elb_a_load_balancer_deleted_mid_scan_is_skipped_not_refused():
+    from security_scanner.scanners import scan_elb_tls_policies
+
+    elbv2 = _ELBFailing(["a", "b"], failing=["a"], error=_err("LoadBalancerNotFound"))
+    with capture_refusals() as rec:
+        findings = scan_elb_tls_policies("us-east-1", elbv2)
+    assert [f.resource.ids for f in findings] == [[f"{_LB_ARN}-b/l"]]
+    assert rec == {}
+
+
+def test_elb_throttled_listener_read_raises():
+    from security_scanner.scanners import scan_elb_tls_policies
+
+    elbv2 = _ELBFailing(["a"], failing=["a"], error=_err("Throttling"))
+    with capture_refusals():
+        with pytest.raises(ClientError):
+            scan_elb_tls_policies("us-east-1", elbv2)
+
+
+def test_elb_refused_load_balancer_listing_records_the_action():
+    from security_scanner.scanners import scan_elb_tls_policies
+
+    elbv2 = _ELBFailing([], list_error=_err("AccessDenied"))
+    with capture_refusals() as rec:
+        assert scan_elb_tls_policies("us-east-1", elbv2) == []
+    assert rec == {"elasticloadbalancing:DescribeLoadBalancers": 1}
+
+
+def test_elb_throttled_load_balancer_listing_raises():
+    from security_scanner.scanners import scan_elb_tls_policies
+
+    elbv2 = _ELBFailing([], list_error=_err("Throttling"))
+    with capture_refusals():
+        with pytest.raises(ClientError):
+            scan_elb_tls_policies("us-east-1", elbv2)
 
 
 # --- scan_sg_internet_exposure: the posture logic, not just pagination (#298) -------------------

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from botocore.exceptions import ClientError
 
+from opsybots_agents.refusals import skip_if_refused
 from opsybots_agents.schema import Finding
 from opsybots_agents.severity import SEVERITY_CEILING_KEY
 
@@ -46,8 +47,12 @@ def scan_guardduty_threats(region: str, gd) -> list[Finding]:
             for page in gd.get_paginator("list_detectors").paginate()
             for d in page.get("DetectorIds", [])
         ]
-    except ClientError:
-        return []
+    except ClientError as e:
+        # A refusal is recorded (the check reads "not verified"); anything else, throttling
+        # included, is a real failure and propagates.
+        if skip_if_refused(e, "guardduty:ListDetectors"):
+            return []
+        raise
     if not detector_ids:
         return []  # security-scanner owns "GuardDuty not enabled"; stay silent
     detector_id = detector_ids[0]
@@ -60,8 +65,10 @@ def scan_guardduty_threats(region: str, gd) -> list[Finding]:
             SortCriteria={"AttributeName": "severity", "OrderBy": "DESC"},
         ):
             active_ids.extend(page.get("FindingIds", []))
-    except ClientError:
-        return []
+    except ClientError as e:
+        if skip_if_refused(e, "guardduty:ListFindings"):
+            return []
+        raise
     if not active_ids:
         return []
     total_active = len(active_ids)

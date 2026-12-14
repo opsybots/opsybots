@@ -174,3 +174,48 @@ def test_a_failed_event_selectors_read_propagates_instead_of_reading_clean():
     ct = _FakeCT([_healthy_trail()], event_selectors_error=error)
     with pytest.raises(ClientError):
         scan_cloudtrail_posture("us-east-1", ct)
+
+
+class _CTDescribeFails:
+    def __init__(self, error):
+        self._error = error
+
+    def describe_trails(self, **_):
+        raise self._error
+
+
+def _run_cloudtrail(ct):
+    from opsybots_agents.scanning import PlannedScan, run_scan
+
+    return run_scan(
+        PlannedScan(
+            "cloudtrail_posture", "detection", lambda: scan_cloudtrail_posture("us-east-1", ct)
+        )
+    )
+
+
+def test_a_refused_describe_trails_writes_no_finding_and_records_the_action():
+    error = ClientError(
+        {
+            "Error": {
+                "Code": "AccessDeniedException",
+                "Message": "User: arn:aws:sts::123456789012:assumed-role/scan/s is not "
+                "authorized to perform: cloudtrail:DescribeTrails on resource: *",
+            }
+        },
+        "DescribeTrails",
+    )
+    res = _run_cloudtrail(_CTDescribeFails(error))
+    assert res.findings == []
+    assert res.error is None
+    assert res.unread == {"cloudtrail:DescribeTrails": 1}
+
+
+def test_a_throttled_describe_trails_is_a_scanner_error_not_a_finding():
+    error = ClientError(
+        {"Error": {"Code": "ThrottlingException", "Message": "x"}}, "DescribeTrails"
+    )
+    res = _run_cloudtrail(_CTDescribeFails(error))
+    assert res.findings == []
+    assert res.error_kind == "ClientError"
+    assert res.unread == {}

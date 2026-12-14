@@ -12,6 +12,8 @@ from dataclasses import dataclass
 
 from botocore.exceptions import ClientError
 
+from opsybots_agents.refusals import is_access_denied
+
 
 @dataclass
 class RightsizingRec:
@@ -33,8 +35,9 @@ def resource_key(arn_or_id: str) -> str:
     return tail.rsplit(":", 1)[-1]
 
 
-def _is_access_denied(err: ClientError) -> bool:
-    return err.response.get("Error", {}).get("Code") == "AccessDeniedException"
+# Compute Optimizer answers this when the account has not opted in. No permission can fix it,
+# so it is an answer ("nothing to report for this type"), not a refusal.
+_NOT_OPTED_IN_CODES = frozenset({"OptInRequiredException"})
 
 
 def enrollment_status(compute_optimizer) -> str:
@@ -315,17 +318,24 @@ def _paginate(compute_optimizer, method_name: str, list_key: str) -> list[dict]:
 
 
 def fetch_recommendations(compute_optimizer, region: str) -> list[RightsizingRec]:
-    """Fetch and normalize every supported resource type. Re-raises AccessDeniedException
-    (an IAM gap the run should surface as an error); other per-type ClientErrors are skipped
-    so one throttled/unsupported type does not sink the rest."""
+    """Fetch and normalize every supported resource type.
+
+    A type the account has not opted in to is skipped by name. An access denial re-raises
+    (an IAM gap the run should surface): it propagates out of the scan, and `run_scan` records
+    it under the action the denial message names (compute-optimizer:Get...Recommendations),
+    so no per-type recorder is needed here. Every other code, throttling included, also
+    re-raises rather than quietly dropping one resource type from the answer.
+    """
     recs: list[RightsizingRec] = []
     for method_name, list_key, normalizer in _TYPE_SPECS:
         try:
             items = _paginate(compute_optimizer, method_name, list_key)
         except ClientError as err:
-            if _is_access_denied(err):
+            if is_access_denied(err):
                 raise
-            continue
+            if err.response.get("Error", {}).get("Code") in _NOT_OPTED_IN_CODES:
+                continue
+            raise
         recs.extend(normalizer(items))
     return recs
 

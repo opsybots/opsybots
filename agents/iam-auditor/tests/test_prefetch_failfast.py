@@ -11,6 +11,7 @@ from botocore.exceptions import ClientError
 
 from iam_auditor import runner, scanners
 from iam_auditor.scanners import IamContext, PrefetchUnavailable, build_context
+from opsybots_agents.refusals import ScanRefused, capture_refusals
 
 
 def _client_error(code: str, op: str = "GenerateCredentialReport") -> ClientError:
@@ -213,8 +214,10 @@ def test_build_context_records_credential_report_access_denied():
         organizations=FakeOrganizations(),
         access_analyzer=FakeAccessAnalyzer(),
     )
-    assert "credential_report" in ctx.prefetch_errors
-    assert "AccessDenied" in ctx.prefetch_errors["credential_report"]
+    # A refusal is stored with its IAM action, not as a message string (#903).
+    assert ctx.refusals["credential_report"] == {"iam:GenerateCredentialReport": 1}
+    assert "credential_report" in ctx.refused_sources
+    assert "credential_report" not in ctx.prefetch_errors
     assert ctx.credential_rows == []
 
 
@@ -345,8 +348,9 @@ def test_build_context_records_an_account_summary_failure():
         organizations=FakeOrganizations(),
         access_analyzer=FakeAccessAnalyzer(),
     )
-    assert "account_summary" in ctx.prefetch_errors
-    assert "AccessDenied" in ctx.prefetch_errors["account_summary"]
+    assert ctx.refusals["account_summary"] == {"iam:GetAccountSummary": 1}
+    assert "account_summary" in ctx.refused_sources
+    assert "account_summary" not in ctx.prefetch_errors
 
 
 def test_root_account_fails_loud_when_the_account_summary_is_unavailable():
@@ -370,9 +374,10 @@ def test_password_policy_access_denied_fails_loud_instead_of_fabricating_missing
         organizations=FakeOrganizations(),
         access_analyzer=FakeAccessAnalyzer(),
     )
-    assert "password_policy" in ctx.prefetch_errors
-    with pytest.raises(PrefetchUnavailable):
-        scanners.scan_password_policy(ctx)
+    assert ctx.refusals["password_policy"] == {"iam:GetAccountPasswordPolicy": 1}
+    with capture_refusals():
+        with pytest.raises(ScanRefused):
+            scanners.scan_password_policy(ctx)
 
 
 def test_password_policy_genuinely_absent_still_produces_the_finding():
