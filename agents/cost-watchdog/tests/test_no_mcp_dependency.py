@@ -2,7 +2,7 @@
 """The bundle ships without `mcp`, so nothing in our import graph may reach for it (#463).
 
 `mcp` is a hard dependency of `strands-agents` that we never import. The build prunes it from
-both deploy tracks. This is the test that makes that prune safe: if a Strands upgrade ever
+the deployed zips. This is the test that makes that prune safe: if a Strands upgrade ever
 starts importing `strands.tools.mcp` eagerly, or one of our modules grows an `import mcp`, the
 failure has to surface here rather than as a cold-start ImportError on every agent Lambda in a
 customer's account.

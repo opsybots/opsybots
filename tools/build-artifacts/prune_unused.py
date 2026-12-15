@@ -9,7 +9,7 @@ outside that package imports, so importing `strands` loads zero `mcp` modules.
 
 It is not free to carry. It contributes four HIGH AWS Inspector `CODE_VULNERABILITY` findings
 per agent, raised inside the CUSTOMER's account against Lambdas our onboarding installed there,
-plus about 1.9 MB of dead payload on both deploy tracks. None of the four is reachable, and one
+plus about 1.9 MB of dead payload in every deployed zip. None of the four is reachable, and one
 is wrong on its own terms: the flagged `hashlib.sha256` is the PKCE S256 challenge from RFC
 7636, the mandated algorithm, not password hashing. We cannot suppress any of it, because the
 finding is raised under the customer's own Inspector configuration, not ours. That asymmetry is
@@ -63,11 +63,10 @@ gone. The installer's own RECORD lists all of it. pip --target spells a script
 `../../bin/mcp` there, and the leading `..` is resolved back into the target rather than
 followed out of it.
 
-Both deploy tracks call this, the zip builder and every agent Dockerfile, so the container image
-and the customer zip cannot disagree about what ships. That is the #254 lesson: three declaration
-sites with nothing comparing them shipped different dependency sets from the same commit.
-`check_agents.py` Check 18 enforces that both tracks keep calling it. The Dockerfiles copy this
-file alone into the image, so it stays standard-library only.
+The zip builder calls this, so the customer zip ships only what the agents import. That is the
+#254 lesson: separate declaration sites with nothing comparing them shipped different dependency
+sets from the same commit. `check_agents.py` Check 18 enforces that the builder keeps calling it.
+It stays standard-library only, so it runs before any dependency is installed.
 """
 
 from __future__ import annotations

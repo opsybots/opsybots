@@ -47,9 +47,9 @@ def _runs_check_agents(step: dict) -> bool:
     run = step.get("run")
     if not isinstance(run, str):
         return False
-    # Comment lines are stripped first: agents-deploy.yml's tfvars script explains itself by
-    # naming a check-agents check inside a shell comment, and matching that would pull an
-    # unrelated job into this invariant and make the test fail on correct workflows.
+    # Comment lines are stripped first: a workflow script may explain itself by naming a
+    # check-agents check inside a shell comment, and matching that would pull an unrelated
+    # job into this invariant and make the test fail on correct workflows.
     code = "\n".join(ln for ln in run.splitlines() if not ln.lstrip().startswith("#"))
     return "check_agents.py" in code or "check-agents" in code
 

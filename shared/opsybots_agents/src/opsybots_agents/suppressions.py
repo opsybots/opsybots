@@ -232,7 +232,7 @@ def build_notice_finding(
             f"This run filtered {len(applied)} finding(s) per the suppressions file at "
             f"`s3://{bucket}/_config/{agent_id}/suppressions.json`. "
             "ack-mode suppressions remain in the JSON record (downgraded to info) but are excluded from "
-            "the Slack top-5 and from headline counts. drop-mode suppressions are omitted entirely."
+            "the headline counts. drop-mode suppressions are omitted entirely."
         ),
         resource=Resource(
             type="aws:meta:suppression",

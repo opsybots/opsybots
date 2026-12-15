@@ -90,8 +90,7 @@ def test_every_exemption_has_a_reason():
 
 
 def test_every_exemption_is_still_read_by_the_real_fleet():
-    # An entry nothing reads is a rename that dodged review or dead weight. Stage 4 deletes agent
-    # Slack; this test is what reminds that change to delete the SLACK_SECRET_ARN entry too.
+    # An entry nothing reads is a rename that dodged review or dead weight.
     ids = [a.id for a in load_manifest(REPO / "agents.manifest.json").agents]
     read = set().union(*reads_by_agent(REPO, ids).values())
     assert set(ENV_ABSENT_OK) <= read, set(ENV_ABSENT_OK) - read

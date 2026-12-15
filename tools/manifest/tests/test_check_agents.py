@@ -19,7 +19,6 @@ from check_agents import (
     _finding_id_sites,
     _finding_id_template,
     _iam_actions,
-    _strip_hcl_comments,
     Probe,
     _http_head_probe,
     _probe_error,
@@ -69,7 +68,7 @@ def _make_repo(
     if with_practices:
         # Appended rather than mutating the caller's dict, and added here (before any per-agent
         # scaffolding below) rather than only in the `if with_practices:` block further down, so
-        # security-scanner gets the SAME terraform/CFN/Dockerfile/MAX_DELTA/etc. treatment every
+        # security-scanner gets the SAME CFN/MAX_DELTA/etc. treatment every
         # other manifest agent gets - anything less and Check 3/3b/6/8b would flag it as broken
         # rather than merely uncatalogued.
         manifest = {
@@ -91,7 +90,7 @@ def _make_repo(
     (root / "tools" / "dashboard" / "lib").mkdir(parents=True)
     (root / "cloudformation").mkdir(parents=True)
     (root / "agents.manifest.json").write_text(json.dumps(manifest))
-    # per-agent dirs + terraform + a CFN block for each agent
+    # per-agent dirs + a CFN block for each agent
     cfn_params, cfn_conds, cfn_res = [], [], []
     max_delta_entries = []
     for a in manifest["agents"]:
@@ -99,14 +98,6 @@ def _make_repo(
         (root / "agents" / a["id"] / "pyproject.toml").write_text("[project]\n")
         (root / "agents" / a["id"] / "requirements.lock.txt").write_text(
             "boto3==1.43.64 \\\n    --hash=sha256:aaaa\n"
-        )
-        (root / "agents" / a["id"] / "Dockerfile").write_text(
-            "FROM public.ecr.aws/lambda/python:3.12\n"
-            f"COPY agents/{a['id']}/requirements.lock.txt /tmp/requirements.lock.txt\n"
-            "COPY tools/build-artifacts/prune_unused.py /tmp/prune_unused.py\n"
-            "RUN pip install --no-cache-dir --require-hashes --target ${LAMBDA_TASK_ROOT} "
-            "-r /tmp/requirements.lock.txt "
-            "&& python /tmp/prune_unused.py ${LAMBDA_TASK_ROOT}\n"
         )
         if a["usesBedrock"]:
             pkg_src = root / "agents" / a["id"] / "src" / a["package"]
@@ -123,16 +114,6 @@ def _make_repo(
                 "    return output_contract.apply_review(AGENT_ID, candidates, review)\n"
             )
             max_delta_entries.append(f'    "{a["id"]}": 2,  # test fixture default\n')
-        (root / "terraform" / a["id"]).mkdir(parents=True)
-        (root / "terraform" / a["id"] / "main.tf").write_text(
-            'AWS_RETRY_MODE = "standard"\n'
-            'AWS_MAX_ATTEMPTS = "5"\n'
-            + ('MODEL_TIER = var.model_tier\n' if a["usesBedrock"] else "") +
-            'resource "aws_lambda_function_event_invoke_config" "x" {\n'
-            "  maximum_retry_attempts = 0\n"
-            "}\n"
-            'actions = ["s3:ListBucket"]\n'
-        )
         base = a["cfnParam"].removeprefix("Deploy")
         default = "yes" if a["onboardable"] else "no"
         cfn_params.append(f'  {a["cfnParam"]}:\n    Type: String\n    Default: "{default}"')
@@ -269,19 +250,7 @@ def _make_repo(
         '  { id: "sustainability", label: "Sustainability" },\n'
         '];\n'
     )
-    # .github/workflows/agents-deploy.yml with an in-sync choice list (ids + "all")
     (root / ".github" / "workflows").mkdir(parents=True)
-    opt_lines = "\n".join(f"          - {a['id']}" for a in manifest["agents"])
-    (root / ".github" / "workflows" / "agents-deploy.yml").write_text(
-        "on:\n"
-        "  workflow_dispatch:\n"
-        "    inputs:\n"
-        "      agent:\n"
-        "        type: choice\n"
-        "        options:\n"
-        f"{opt_lines}\n"
-        "          - all\n"
-    )
     (root / "uv.lock").write_text(
         'version = 1\nrequires-python = ">=3.12"\n\n'
         '[[package]]\nname = "boto3"\nversion = "1.43.64"\n'
@@ -453,13 +422,6 @@ def test_clean_tree_with_fixes_passes(tmp_path):
     # passes every offline check, rather than leaving it true by accident.
     root = _make_repo(tmp_path, _good_manifest(), with_fixes=True)
     assert run_checks(root, online=False) == []
-
-
-def test_missing_terraform_dir_fails(tmp_path):
-    root = _make_repo(tmp_path, _good_manifest())
-    shutil.rmtree(root / "terraform" / "cost-watchdog")
-    errs = run_checks(root, online=False)
-    assert any("terraform" in e and "cost-watchdog" in e for e in errs)
 
 
 def test_missing_cfn_param_fails(tmp_path):
@@ -747,54 +709,6 @@ def test_function_without_condition_fails(tmp_path):
     assert any("CostWatchdogFunction" in e and "unconditionally" in e for e in errs)
 
 
-def test_deploy_choice_list_in_sync_passes(tmp_path):
-    root = _make_repo(tmp_path, _good_manifest())
-    errors = run_checks(root)
-    assert not any("choice list" in e for e in errors), errors
-
-
-def test_deploy_choice_list_missing_agent_fails(tmp_path):
-    root = _make_repo(tmp_path, _good_manifest())
-    wf = root / ".github" / "workflows" / "agents-deploy.yml"
-    dropped = _good_manifest()["agents"][0]["id"]
-    kept = [ln for ln in wf.read_text().splitlines() if ln.strip() != f"- {dropped}"]
-    wf.write_text("\n".join(kept) + "\n")
-    errors = run_checks(root)
-    assert any("choice list is out of sync" in e and dropped in e for e in errors), errors
-
-
-def test_deploy_choice_list_extra_agent_fails(tmp_path):
-    root = _make_repo(tmp_path, _good_manifest())
-    wf = root / ".github" / "workflows" / "agents-deploy.yml"
-    wf.write_text(wf.read_text().replace("          - all\n", "          - ghost\n          - all\n"))
-    errors = run_checks(root)
-    assert any("choice list is out of sync" in e and "ghost" in e for e in errors), errors
-
-
-def test_missing_terraform_retry_env_fails(tmp_path):
-    root = _make_repo(tmp_path, _good_manifest())
-    tf = root / "terraform" / "cost-watchdog" / "main.tf"
-    tf.write_text(tf.read_text().replace('AWS_RETRY_MODE = "standard"', ""))
-    errors = run_checks(root)
-    assert any("AWS_RETRY_MODE" in e and "cost-watchdog" in e for e in errors), errors
-
-
-def test_missing_terraform_invoke_config_fails(tmp_path):
-    root = _make_repo(tmp_path, _good_manifest())
-    tf = root / "terraform" / "cost-watchdog" / "main.tf"
-    tf.write_text(tf.read_text().replace("maximum_retry_attempts = 0", ""))
-    errors = run_checks(root)
-    assert any("maximum_retry_attempts" in e for e in errors), errors
-
-
-def test_missing_terraform_listbucket_fails(tmp_path):
-    root = _make_repo(tmp_path, _good_manifest())
-    tf = root / "terraform" / "cost-watchdog" / "main.tf"
-    tf.write_text(tf.read_text().replace('actions = ["s3:ListBucket"]', ""))
-    errors = run_checks(root)
-    assert any("s3:ListBucket" in e for e in errors), errors
-
-
 def test_missing_cfn_invoke_config_fails(tmp_path):
     root = _make_repo(tmp_path, _good_manifest())
     cfn = root / "cloudformation" / "opsybots-onboarding.yaml"
@@ -809,6 +723,22 @@ def test_missing_cfn_retry_env_fails(tmp_path):
     cfn.write_text(cfn.read_text().replace("AWS_RETRY_MODE: standard", "", 1))
     errors = run_checks(root)
     assert any("AWS_RETRY_MODE" in e for e in errors), errors
+
+
+def test_cfn_role_listbucket_present_only_in_a_comment_fails(tmp_path):
+    # The grant is named in a YAML comment and granted nowhere. A grep over the raw block is
+    # satisfied by the comment, which is how performance-scanner once passed Check 6 while
+    # granting no s3:ListBucket at all.
+    root = _make_repo(tmp_path, _good_manifest())
+    cfn = root / "cloudformation" / "opsybots-onboarding.yaml"
+    old = '      Policies: [{PolicyDocument: {Statement: [{Action: "s3:ListBucket"}]}}]'
+    text = cfn.read_text()
+    assert text.count(old) == len(_good_manifest()["agents"])  # sanity: matches the fixture
+    cfn.write_text(
+        text.replace(old, "      # s3:ListBucket is not needed here, the loader fails open\n      Policies: []", 1)
+    )
+    errors = run_checks(root, online=False)
+    assert any("CostWatchdogRole is missing s3:ListBucket" in e for e in errors), errors
 
 
 def test_agent_constructing_resource_directly_fails(tmp_path):
@@ -827,22 +757,6 @@ def test_agent_slicing_resource_ids_fails(tmp_path):
     (src / "scanners.py").write_text("resource_ids=ids[:200],\n")
     errors = run_checks(root)
     assert any("caps resource_ids" in e for e in errors), errors
-
-
-def test_terraform_setting_present_only_in_a_comment_fails(tmp_path):
-    # performance-scanner passed the original check while granting no s3:ListBucket, because its
-    # policy carried a COMMENT explaining why the grant was omitted and the check grepped raw
-    # text. Found live when v0.15.0 shipped and left that agent run_status=partial.
-    root = _make_repo(tmp_path, _good_manifest())
-    tf = root / "terraform" / "cost-watchdog" / "main.tf"
-    tf.write_text(
-        tf.read_text().replace(
-            'actions = ["s3:ListBucket"]',
-            '# No bucket-level s3:ListBucket needed here, the loader fails open',
-        )
-    )
-    errors = run_checks(root)
-    assert any("s3:ListBucket" in e for e in errors), errors
 
 
 def test_agent_defines_own_apply_review_fails(tmp_path):
@@ -1488,115 +1402,6 @@ def test_check10_flags_an_unhashed_pin(tmp_path):
     assert any("cost-watchdog" in e and "hash" in e.lower() for e in run_checks(root))
 
 
-def test_check10_flags_a_hardcoded_pin_in_a_dockerfile(tmp_path):
-    root = _make_repo(tmp_path, _good_manifest())
-    dockerfile = root / "agents" / "cost-watchdog" / "Dockerfile"
-    dockerfile.write_text(dockerfile.read_text() + 'RUN pip install "boto3>=1.36.0"\n')
-    assert any("cost-watchdog" in e and "Dockerfile" in e for e in run_checks(root))
-
-
-def test_check10_flags_an_appended_pip_install_by_name(tmp_path):
-    # (a): the lock-based RUN is left untouched, but a SECOND RUN pip-installs an unpinned,
-    # unquoted package. The old regex only matched a quoted "pkg<>=" pin, so this was invisible.
-    root = _make_repo(tmp_path, _good_manifest())
-    dockerfile = root / "agents" / "cost-watchdog" / "Dockerfile"
-    dockerfile.write_text(
-        dockerfile.read_text()
-        + "RUN pip install --no-cache-dir --target ${LAMBDA_TASK_ROOT} requests\n"
-    )
-    errors = run_checks(root)
-    assert any("cost-watchdog" in e and "requests" in e for e in errors), errors
-
-
-def test_check10_flags_a_pip3_install_by_name(tmp_path):
-    # A one-character rename past the old literal-"pip"-token match: `pip3 install` is the exact
-    # interpreter-suffixed form the earlier hardening missed. Must be caught the same as `pip`.
-    root = _make_repo(tmp_path, _good_manifest())
-    dockerfile = root / "agents" / "cost-watchdog" / "Dockerfile"
-    dockerfile.write_text(
-        dockerfile.read_text()
-        + "RUN pip3 install --no-cache-dir --target ${LAMBDA_TASK_ROOT} requests\n"
-    )
-    errors = run_checks(root)
-    assert any("cost-watchdog" in e and "requests" in e for e in errors), errors
-
-
-def test_check10_flags_an_unquoted_unversioned_replacement_install(tmp_path):
-    # (b): the lock-based RUN is REPLACED by an unquoted, unversioned install naming the exact
-    # four hardcoded packages, while the COPY line (and so the `referenced == {a.id}` check)
-    # stays untouched. The old check only compared the referenced-file string, so this passed.
-    root = _make_repo(tmp_path, _good_manifest())
-    dockerfile = root / "agents" / "cost-watchdog" / "Dockerfile"
-    original = (
-        "RUN pip install --no-cache-dir --require-hashes --target ${LAMBDA_TASK_ROOT} "
-        "-r /tmp/requirements.lock.txt "
-        "&& python /tmp/prune_unused.py ${LAMBDA_TASK_ROOT}\n"
-    )
-    # Keeps the prune chain, so this stays a Check 10 test rather than also tripping Check 18.
-    replacement = (
-        "RUN pip install --no-cache-dir --target ${LAMBDA_TASK_ROOT} "
-        "boto3 pydantic python-ulid strands-agents "
-        "&& python /tmp/prune_unused.py ${LAMBDA_TASK_ROOT}\n"
-    )
-    text = dockerfile.read_text()
-    assert original in text  # sanity: matches the fixture's template
-    text = text.replace(original, replacement)
-    assert "COPY agents/cost-watchdog/requirements.lock.txt" in text  # COPY survives
-    dockerfile.write_text(text)
-    errors = run_checks(root)
-    assert any(
-        "cost-watchdog" in e and "boto3" in e and "pydantic" in e for e in errors
-    ), errors
-
-
-def test_check10_flags_a_pip_install_missing_require_hashes(tmp_path):
-    root = _make_repo(tmp_path, _good_manifest())
-    dockerfile = root / "agents" / "cost-watchdog" / "Dockerfile"
-    dockerfile.write_text(dockerfile.read_text().replace(" --require-hashes", ""))
-    errors = run_checks(root)
-    assert any(
-        "cost-watchdog" in e and "--require-hashes" in e for e in errors
-    ), errors
-
-
-def test_check10_flags_a_dockerfile_with_no_pip_install(tmp_path):
-    root = _make_repo(tmp_path, _good_manifest())
-    dockerfile = root / "agents" / "cost-watchdog" / "Dockerfile"
-    dockerfile.write_text(
-        "FROM public.ecr.aws/lambda/python:3.12\n"
-        "COPY agents/cost-watchdog/requirements.lock.txt /tmp/requirements.lock.txt\n"
-    )
-    errors = run_checks(root)
-    assert any(
-        "cost-watchdog" in e and "no pip install" in e for e in errors
-    ), errors
-
-
-def test_check10_comment_only_pip_install_mention_is_not_flagged(tmp_path):
-    # A comment that merely mentions `pip install boto3` must not be mistaken for a real
-    # invocation - the same failure mode Checks 6 and 7 were already fooled by once. The real
-    # RUN pip install (lock-based, hashed, -r) is untouched, so the tree stays fully clean.
-    root = _make_repo(tmp_path, _good_manifest())
-    dockerfile = root / "agents" / "cost-watchdog" / "Dockerfile"
-    dockerfile.write_text(
-        dockerfile.read_text() + "# historical note: this used to pip install boto3\n"
-    )
-    assert run_checks(root) == []
-
-
-def test_check10_flags_a_dockerfile_reading_another_agents_requirements(tmp_path):
-    """The copy-paste failure: the image builds with the wrong dependency set and runs fine."""
-    root = _make_repo(tmp_path, _good_manifest())
-    dockerfile = root / "agents" / "cost-watchdog" / "Dockerfile"
-    dockerfile.write_text(
-        dockerfile.read_text().replace(
-            "agents/cost-watchdog/requirements.lock.txt",
-            "agents/drift-watcher/requirements.lock.txt",
-        )
-    )
-    assert any("cost-watchdog" in e and "drift-watcher" in e for e in run_checks(root))
-
-
 def test_check10_flags_a_reintroduced_dependency_list_in_the_builder(tmp_path):
     root = _make_repo(tmp_path, _good_manifest())
     (root / "tools" / "build-artifacts" / "build_artifacts.py").write_text(
@@ -1604,16 +1409,6 @@ def test_check10_flags_a_reintroduced_dependency_list_in_the_builder(tmp_path):
         'cmd = ["--require-hashes", "-r", REQUIREMENTS]\n'
     )
     assert any("BASE_DEPS" in e for e in run_checks(root))
-
-
-def test_check10_is_not_satisfied_by_a_comment(tmp_path):
-    """Check 6 was fooled by a comment naming a setting; this must not repeat."""
-    root = _make_repo(tmp_path, _good_manifest())
-    dockerfile = root / "agents" / "cost-watchdog" / "Dockerfile"
-    dockerfile.write_text(
-        dockerfile.read_text() + '# historical note: this used to pip install "boto3>=1.36.0"\n'
-    )
-    assert not any("cost-watchdog" in e and "Dockerfile" in e for e in run_checks(root))
 
 
 def test_check10_passes_on_the_real_repo():
@@ -1777,11 +1572,11 @@ def test_the_real_tree_has_no_undeclared_caps():
     assert not any("check 12" in e for e in errors), errors
 
 
-# --- Check 13: a declared scan mode must be reachable in both tracks and known to the runner (#310)
+# --- Check 13: a declared scan mode must be reachable in the template and known to the runner (#310)
 #
 # security-scanner is ONE Lambda behind TWO EventBridge schedules that differ only by the `mode`
-# in their invoke input, so the mode is spread across four places nothing joins: the manifest, the
-# container deploy's Terraform rules, every customer's CFN rules, and the runner's tier registry. The last is
+# in their invoke input, so the mode is spread across places nothing joins: the manifest, the
+# template's CFN rules, and the runner's tier registry. The last is
 # the nastiest: an unknown mode selects an EMPTY scan plan, so the run succeeds, writes zero
 # findings, and is indistinguishable from a clean account.
 
@@ -1790,12 +1585,6 @@ def _tiered_manifest():
     m = _good_manifest()
     m["agents"][0]["scanModes"] = ["tier1", "full"]
     return m
-
-
-def _grant_mode_in_terraform(root: Path, mode: str, *, as_comment: bool = False) -> None:
-    tf = root / "terraform" / "cost-watchdog" / "main.tf"
-    line = f'input = jsonencode({{ mode = "{mode}" }})'
-    tf.write_text(tf.read_text() + (f"# {line}\n" if as_comment else f"{line}\n"))
 
 
 def _grant_mode_in_cfn(root: Path, mode: str) -> None:
@@ -1812,65 +1601,23 @@ def _check13(root: Path) -> list[str]:
     return [e for e in run_checks(root) if "check 13" in e]
 
 
-def test_check13_flags_a_declared_mode_no_track_implements(tmp_path):
+def test_check13_flags_a_declared_mode_nothing_implements(tmp_path):
     root = _make_repo(tmp_path, _tiered_manifest())
 
     errors = _check13(root)
 
-    # One per unjoined place, per mode: the point is naming WHICH track is missing it.
-    assert any("terraform" in e and "'tier1'" in e for e in errors), errors
+    # One per unjoined place, per mode: the point is naming WHICH place is missing it.
     assert any("cloudformation" in e and "'tier1'" in e for e in errors), errors
     assert any("runner.py" in e and "'tier1'" in e for e in errors), errors
 
 
-def test_check13_is_satisfied_per_track_independently(tmp_path):
-    """Each half must be checked on its own, or one track's schedule covers for the other's
-    absence, which is exactly the two-track drift this file exists to catch."""
+def test_check13_passes_once_the_template_and_runner_know_every_mode(tmp_path):
     root = _make_repo(tmp_path, _tiered_manifest())
     for mode in ("tier1", "full"):
-        _grant_mode_in_terraform(root, mode)
-
-    errors = _check13(root)
-
-    assert not any("terraform" in e for e in errors), errors
-    assert any("cloudformation" in e for e in errors), errors
-    assert any("runner.py" in e for e in errors), errors
-
-
-def test_check13_passes_once_every_track_invokes_every_mode(tmp_path):
-    root = _make_repo(tmp_path, _tiered_manifest())
-    for mode in ("tier1", "full"):
-        _grant_mode_in_terraform(root, mode)
         _grant_mode_in_cfn(root, mode)
         _grant_mode_in_runner(root, mode)
 
     assert _check13(root) == []
-
-
-def test_check13_flags_only_the_mode_that_is_missing(tmp_path):
-    """A partially-wired agent is the realistic failure: someone adds a tier and wires one of it."""
-    root = _make_repo(tmp_path, _tiered_manifest())
-    for mode in ("tier1", "full"):
-        _grant_mode_in_cfn(root, mode)
-        _grant_mode_in_runner(root, mode)
-    _grant_mode_in_terraform(root, "tier1")
-
-    errors = _check13(root)
-
-    assert [e for e in errors if "'full'" in e], errors
-    assert not [e for e in errors if "'tier1'" in e], errors
-
-
-def test_check13_is_not_satisfied_by_a_comment(tmp_path):
-    """Check 6 was fooled by a comment naming a setting, and PR #233 shipped a real gap because
-    of it. A commented-out schedule invokes nothing."""
-    root = _make_repo(tmp_path, _tiered_manifest())
-    for mode in ("tier1", "full"):
-        _grant_mode_in_cfn(root, mode)
-        _grant_mode_in_runner(root, mode)
-        _grant_mode_in_terraform(root, mode, as_comment=True)
-
-    assert [e for e in _check13(root) if "terraform" in e], _check13(root)
 
 
 def test_check13_is_silent_for_single_tier_agents(tmp_path):
@@ -1997,49 +1744,6 @@ def test_a_home_region_with_no_geography_fails_at_the_manifest(tmp_path):
     )
     errs = run_checks(root, online=False)
     assert any("ca-central-1" in e and "REGION_TO_GEO does not map" in e for e in errs)
-
-
-def _with_drift_case(root: Path, body: str) -> None:
-    """Append an agents-deploy.yml tfvars `case` carrying a drift-watcher branch."""
-    wf = root / ".github" / "workflows" / "agents-deploy.yml"
-    wf.write_text(
-        wf.read_text()
-        + "      - name: Write tfvars\n"
-        "        run: |\n"
-        "          case \"${{ matrix.agent }}\" in\n"
-        "            security-scanner)\n"
-        "              echo \"scanned_regions      = [\\\"us-east-1\\\"]\"\n"
-        "              ;;\n"
-        f"{body}"
-        "          esac\n"
-    )
-
-
-def test_hardcoded_drift_watcher_regions_fail(tmp_path):
-    # A literal list here is a sixth place the artifact regions have to be kept in step,
-    # which is exactly how the region expansion drifted (agents-publish.yml's ARTIFACT_REGIONS).
-    root = _make_repo(tmp_path, _good_manifest())
-    _with_drift_case(
-        root,
-        "            drift-watcher)\n"
-        "              echo \"scanned_regions      = [\\\"us-east-1\\\",\\\"us-west-2\\\"]\"\n"
-        "              ;;\n",
-    )
-    errs = run_checks(root, online=False)
-    assert any("drift-watcher" in e and "manifest" in e for e in errs)
-
-
-def test_manifest_derived_drift_watcher_regions_pass(tmp_path):
-    root = _make_repo(tmp_path, _good_manifest())
-    _with_drift_case(
-        root,
-        "            drift-watcher)\n"
-        "              R=$(python3 tools/manifest/manifest.py regions | tr ' ' '\\n')\n"
-        "              echo \"scanned_regions      = [$R]\"\n"
-        "              ;;\n",
-    )
-    errs = run_checks(root, online=False)
-    assert not any("drift-watcher" in e and "manifest" in e for e in errs)
 
 
 class TestGoldenCoverageReport:
@@ -2255,26 +1959,17 @@ def test_the_real_fleet_satisfies_check_17():
     assert [e for e in run_checks(REAL_REPO) if "check 17" in e] == []
 
 
-# --- Check 18: both deploy tracks must prune never-imported dependencies (#463) ---------------
+# --- Check 18: the zip builder must prune never-imported dependencies (#463) ---------------
 #
-# The #254 failure mode, one more time: the container image and the customer zip resolve from
-# lock but are BUILT by different code, so a prune added to one and not the other silently ships
-# `mcp` to customers while the image looks clean.
+# The #254 failure mode, one more time: two builds that resolve from one
+# lock but run different code can ship different contents, so a prune that stops being called
+# silently ships `mcp` to customers.
 
 
 def _with_zip_builder(root: Path, body: str) -> None:
     ba = root / "tools" / "build-artifacts"
     ba.mkdir(parents=True, exist_ok=True)
     (ba / "build_artifacts.py").write_text(body)
-
-
-def test_dockerfile_not_pruning_fails(tmp_path):
-    root = _make_repo(tmp_path, _good_manifest())
-    _with_zip_builder(root, "from prune_unused import prune\nprune(stage)\n")
-    df = root / "agents" / "cost-watchdog" / "Dockerfile"
-    df.write_text(df.read_text().replace("prune_unused.py", "something-else.py"))
-    errors = run_checks(root)
-    assert any("check 18" in e and "cost-watchdog" in e for e in errors), errors
 
 
 def test_zip_builder_not_pruning_fails(tmp_path):
@@ -2292,51 +1987,6 @@ def test_both_tracks_pruning_passes(tmp_path):
 
 def test_the_real_fleet_prunes_on_both_tracks():
     assert [e for e in run_checks(REAL_REPO) if "check 18" in e] == []
-
-
-def test_pip_install_parse_stops_at_a_shell_operator():
-    # `&& python prune_unused.py ...` chained onto the install is a SEPARATE command. Without
-    # this, its argv reads as bare package names and Check 10 reports a hardcoded dependency
-    # list that does not exist.
-    from check_agents import _named_packages, _pip_install_commands
-
-    cmds = _pip_install_commands(
-        "RUN pip install --no-cache-dir --require-hashes --target ${LAMBDA_TASK_ROOT} \\\n"
-        "      -r /tmp/requirements.lock.txt \\\n"
-        " && python /tmp/prune_unused.py ${LAMBDA_TASK_ROOT}\n"
-    )
-    assert cmds == [
-        [
-            "--no-cache-dir",
-            "--require-hashes",
-            "--target",
-            "${LAMBDA_TASK_ROOT}",
-            "-r",
-            "/tmp/requirements.lock.txt",
-        ]
-    ]
-    assert _named_packages(cmds[0]) == []
-
-
-def test_pip_install_parse_still_catches_a_package_named_after_an_operator_chain():
-    # Truncating at the operator must not become a way to smuggle a named install past Check 10.
-    from check_agents import _named_packages, _pip_install_commands
-
-    cmds = _pip_install_commands("RUN true && pip install requests\n")
-    assert _named_packages(cmds[0]) == ["requests"]
-
-
-def test_pip_install_parse_finds_every_install_chained_on_one_line():
-    # Truncating at the operator must not let a SECOND install hide behind the first. The
-    # original parser stopped after one match per line, so this case needed the scan to resume.
-    from check_agents import _named_packages, _pip_install_commands
-
-    cmds = _pip_install_commands(
-        "RUN pip install --require-hashes -r /tmp/requirements.lock.txt && pip install requests\n"
-    )
-    assert len(cmds) == 2
-    assert _named_packages(cmds[0]) == []
-    assert _named_packages(cmds[1]) == ["requests"]
 
 
 # --- Check 3e: no data-plane action on Resource:"*" (#475, #476) -----------------------------
@@ -2820,17 +2470,14 @@ def test_a_non_200_and_an_unreachable_probe_are_reported_as_different_things(tmp
     assert not any("not published (HTTP None)" in e or "HTTP 0" in e for e in errs)
 
 
-# Check 22: action-for-action IAM parity between terraform/ and the CloudFormation template.
+# _iam_actions, which Check 26 reads a role's grants with.
 
 
-def test_iam_actions_reads_terraform_action_strings():
-    tf = """
-    actions = [
-      "ecr:Describe*",
-      "ecr:GetRegistryScanningConfiguration",
-    ]
+def test_iam_actions_reads_a_flow_style_action_list():
+    cfn = """
+                Action: ["ecr:Describe*", "ecr:GetRegistryScanningConfiguration"]
     """
-    assert _iam_actions(tf) == {
+    assert _iam_actions(cfn) == {
         "ecr:Describe*",
         "ecr:GetRegistryScanningConfiguration",
     }
@@ -2849,24 +2496,24 @@ def test_iam_actions_reads_cloudformation_action_strings():
 
 
 def test_iam_actions_ignores_an_arn_that_merely_contains_a_colon():
-    """An ARN is not an action. Without this the gate reports every resource ARN as a
-    one-track action and drowns the real answer."""
+    """An ARN is not an action. Without this Check 26 would read every resource ARN in a role
+    as a grant and could count an unrelated string as covering a refused action."""
     text = '"arn:aws:s3:::opsybots-agent-findings/agent_id=sunset-scanner/*"'
     assert _iam_actions(text) == set()
 
 
 def test_iam_actions_ignores_a_commented_out_action():
     """A grep for a setting's name is satisfied by a comment mentioning it. That is precisely
-    how performance-scanner passed Check 6 while granting no s3:ListBucket at all, so the
-    parity gate strips comments before matching, in both file formats."""
+    how performance-scanner passed Check 6 while granting no s3:ListBucket at all, so Check 26
+    strips comments from the role block before matching."""
     tf = '# "ecr:GetRegistryScanningConfiguration",\n"ecr:List*",'
-    assert _iam_actions(_strip_hcl_comments(tf)) == {"ecr:List*"}
+    assert _iam_actions(check_agents._strip_yaml_comments(tf)) == {"ecr:List*"}
 
 
 def test_iam_actions_reads_a_bare_service_wildcard_action():
     """The verb half used to require at least one alphanumeric before an optional trailing
     star, so a bare full-service wildcard like "kms:*" could not match at all: invisible to
-    the gate rather than merely unmatched, which is the worse failure mode for a parity check."""
+    Check 26 rather than merely unmatched, which is the worse failure mode for a gate."""
     assert _iam_actions('"kms:*"') == {"kms:*"}
 
 
@@ -2875,79 +2522,6 @@ def test_iam_actions_still_ignores_an_arn_after_the_wildcard_widening():
     either end, which is what keeps an ARN (also full of colons) from matching."""
     text = '"arn:aws:s3:::opsybots-agent-findings/agent_id=sunset-scanner/*"'
     assert _iam_actions(text) == set()
-
-
-def test_check22_fires_on_a_terraform_only_grant(tmp_path):
-    """A gate that cannot fail is not a gate. Remove a real action from the CFN side only and
-    assert Check 22 reports exactly which agent, which action, and which track would see
-    AccessDenied."""
-    root = tmp_path / "repo"
-    shutil.copytree(REAL_REPO, root, symlinks=True, ignore=_COPYTREE_IGNORE)
-    tpl = root / "cloudformation" / "opsybots-onboarding.yaml"
-    text = tpl.read_text()
-    new_text, n = re.subn(r'[ \t]*- "ecs:DescribeServices"\n', "", text, count=1)
-    assert n == 1, "expected exactly one ecs:DescribeServices line in the CFN template"
-    tpl.write_text(new_text)
-    errors = run_checks(root, online=False)
-    assert (
-        "agent performance-scanner: IAM parity: ecs:DescribeServices is granted in "
-        "terraform/performance-scanner/main.tf but not in the CFN performance-scanner role. "
-        "A customer account would get AccessDenied for it after upgrading."
-    ) in errors, errors
-
-
-def test_check22_iam_parity_passes_on_the_real_repo():
-    errors = run_checks(REAL_REPO)
-    parity_errors = [e for e in errors if "IAM parity" in e or e.startswith("check 22")]
-    assert parity_errors == [], parity_errors
-
-
-def test_a_tf_only_exemption_does_not_silence_the_reverse_direction(tmp_path, monkeypatch):
-    """The exemption table means 'this action is legitimately ONE-track', not 'ignore this
-    action for this agent everywhere'. A flat, non-directional table would let an exemption
-    seeded for a terraform-only grant also silence that same action name if it later showed up
-    cfn-only instead. Here performance-scanner is exempted tf_only for ecs:DescribeServices, but
-    the action is removed from TERRAFORM instead, producing the opposite (cfn_only) asymmetry.
-    That must still be reported."""
-    root = tmp_path / "repo"
-    shutil.copytree(REAL_REPO, root, symlinks=True, ignore=_COPYTREE_IGNORE)
-    tf = root / "terraform" / "performance-scanner" / "main.tf"
-    text = tf.read_text()
-    new_text, n = re.subn(r'[ \t]*"ecs:DescribeServices",?\n', "", text, count=1)
-    assert n == 1, "expected exactly one ecs:DescribeServices line in performance-scanner main.tf"
-    tf.write_text(new_text)
-    monkeypatch.setattr(
-        check_agents,
-        "_IAM_PARITY_EXEMPT",
-        {"performance-scanner": {("tf_only", "ecs:DescribeServices")}},
-    )
-    errors = run_checks(root, online=False)
-    assert (
-        "agent performance-scanner: IAM parity: ecs:DescribeServices is granted in the CFN "
-        "performance-scanner role but not in terraform/performance-scanner/main.tf. A "
-        "Terraform-deployed account "
-        "would get AccessDenied for it."
-    ) in errors, errors
-
-
-def test_a_stale_iam_parity_exemption_is_reported(monkeypatch):
-    """An exemption that suppresses nothing is a stale claim, the same principle Check 9 applies
-    to _MANUAL_PAGINATION_EXEMPTIONS. s3:ListBucket is granted in BOTH tracks for cost-watchdog
-    today (Check 6 requires it in each), so declaring it a tf_only exemption excuses nothing
-    real, and the gate should say so rather than let the entry stand."""
-    monkeypatch.setattr(
-        check_agents,
-        "_IAM_PARITY_EXEMPT",
-        {"cost-watchdog": {("tf_only", "s3:ListBucket")}},
-    )
-    errors = run_checks(REAL_REPO, online=False)
-    assert any(
-        "check 22" in e
-        and "s3:ListBucket" in e
-        and "cost-watchdog" in e
-        and "no longer suppresses" in e
-        for e in errors
-    ), errors
 
 
 # --- Check 23: the environment an agent's code reads is set on its function -------------------
@@ -3503,6 +3077,44 @@ def test_check_26_reads_an_action_keyword_on_skip_if_refused(tmp_path):
     assert len(errors) == 1 and "kms:Decrypt" in errors[0], errors
 
 
+_TABLE_CALL = "\n\ndef scan(err, kind):\n    skip_if_refused(err, _READS[kind])\n"
+
+
+def test_check_26_reads_every_action_in_a_module_level_table(tmp_path):
+    # A scanner that reads one API per resource type records a different action per type, so the
+    # call indexes a table. Each value is a literal the role must grant, the same as a call's.
+    root = _with_refusal_repo(
+        tmp_path, "_READS = {'A': 'guardduty:GetDetector', 'B': 'kms:Decrypt'}\n" + _TABLE_CALL
+    )
+    errors = _check_26(root)
+    assert len(errors) == 1 and "kms:Decrypt" in errors[0], errors
+
+
+def test_check_26_passes_an_annotated_table_whose_every_action_is_granted(tmp_path):
+    root = _with_refusal_repo(
+        tmp_path,
+        "_READS: dict[str, str] = {'A': 'guardduty:GetDetector', 'B': 's3:ListBucket'}\n"
+        + _TABLE_CALL,
+    )
+    assert _check_26(root) == []
+
+
+@pytest.mark.parametrize(
+    "table",
+    [
+        "_X = 'kms:Decrypt'\n_READS = {'A': _X}\n",
+        "_READS = dict(A='kms:Decrypt')\n",
+        "_READS = {'A': 'kms:Decrypt'}\n_READS = {'A': 's3:ListBucket'}\n",
+        "",
+    ],
+    ids=["computed-value", "not-a-dict-literal", "assigned-twice", "no-table"],
+)
+def test_check_26_cannot_read_a_table_it_cannot_prove(tmp_path, table):
+    root = _with_refusal_repo(tmp_path, table + _TABLE_CALL)
+    errors = _check_26(root)
+    assert len(errors) == 1 and "cannot read" in errors[0], errors
+
+
 # --- Check 27: no except clause that catches ClientError may swallow it -------------------------
 
 
@@ -3641,3 +3253,30 @@ def test_check_27_reports_an_exemption_for_a_file_that_is_gone(tmp_path, monkeyp
     monkeypatch.setitem(check_agents._CLIENT_ERROR_HANDLER_EXEMPTIONS, (gone, "scan"), "stale")
     errors = _check_27(root)
     assert len(errors) == 1 and gone in errors[0] and "does not exist" in errors[0], errors
+
+
+def test_check_agents_reads_no_retired_deploy_path():
+    """Stage 4 deleted the Terraform agent stacks, the Dockerfiles and agents-deploy.yml. A check
+    that still globs them passes vacuously once they are gone, so it guards nothing."""
+    src = (Path(__file__).resolve().parents[1] / "check_agents.py").read_text()
+    for needle in (
+        '"Dockerfile"',
+        'glob("*/Dockerfile")',
+        'glob("*/main.tf")',
+        '"terraform" / a.id',
+        '"terraform" / agent.id',
+        "agents-deploy.yml",
+    ):
+        assert needle not in src, f"check_agents.py still reads a retired path: {needle}"
+    # The two stacks that stay are still read, on purpose (Checks 15 and 15g).
+    assert '"artifacts"' in src and '"release-signing"' in src
+
+
+def test_no_agent_posts_to_slack():
+    """Stage 4 removed agent Slack. A reintroduced import means a handler is notifying again."""
+    root = Path(__file__).resolve().parents[3]
+    found = sorted(root.glob("agents/*/src/*/lambda_handler.py"))
+    assert len(found) == 9, f"expected nine handlers, the glob found {len(found)}"
+    handlers = [h for h in found if "slack" in h.read_text().lower()]
+    assert handlers == [], f"lambda_handler still references Slack: {handlers}"
+    assert not (root / "shared/opsybots_agents/src/opsybots_agents/slack.py").exists()

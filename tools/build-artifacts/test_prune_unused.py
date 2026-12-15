@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: BUSL-1.1
-"""Tests for the never-imported-dependency prune shared by both deploy tracks (#463)."""
+"""Tests for the never-imported-dependency prune used by the zip builder (#463)."""
 
 from __future__ import annotations
 
@@ -162,7 +162,7 @@ def test_removes_the_console_script_and_keeps_the_others(tmp_path):
 
 
 def test_removes_the_console_script_from_a_pip_target_layout(tmp_path):
-    # The Dockerfiles use pip, whose RECORD names the script `../../bin/mcp` while the file sits
+    # pip --target records the script `../../bin/mcp` while the file sits
     # at <target>/bin/mcp. Taken literally, that path points outside the target.
     _install(tmp_path, "mcp", scripts=("mcp",), script_root="../../bin")
     prune_unused.prune(tmp_path)

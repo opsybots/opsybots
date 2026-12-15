@@ -143,7 +143,7 @@ _SEVERITY_RANK: dict[str, int] = {"info": 0, "low": 1, "medium": 2, "high": 3, "
 
 def _strip_yaml_comments(text: str) -> str:
     """Comment lines removed. A grep satisfied by a comment that merely NAMES a grant is how
-    performance-scanner once passed the terraform arm of Check 6 while granting nothing."""
+    performance-scanner once passed Check 6 while granting nothing."""
     return "\n".join(l for l in text.split("\n") if not l.lstrip().startswith("#"))
 
 
@@ -227,169 +227,17 @@ def _cfn_resources_of_type(cfn: str, resource_type: str) -> list[tuple[str, str]
 # on BOTH ends so an ARN, which also contains colons, cannot match; keep that anchoring if this
 # is ever widened further. The bare-star alternative was added after review found the verb half
 # could not match a full-service wildcard at all, which made such a grant invisible to this gate
-# rather than merely unmatched by policy - the worse of the two failure modes for a parity check.
+# rather than merely unmatched by policy - the worse of the two failure modes for a gate.
 _IAM_ACTION_RE = re.compile(r'"([a-z][a-z0-9-]*:(?:[A-Za-z0-9]+\*?|\*))"')
-
-# Actions that legitimately exist in only one track, keyed by agent id, each entry a
-# (direction, action) pair. Seeded from the first run of Check 22 against a known-good tree (see
-# the task that added it); every entry needs a reason, because an unexplained entry is how the
-# gate stops meaning anything.
-#
-# The direction matters: "tf_only" means the action is legitimately granted in terraform/ and
-# absent from the CFN template; "cfn_only" is the reverse. A flat, non-directional table (its
-# first shape, before review) meant "ignore this action for this agent" in BOTH directions at
-# once, so an entry seeded to excuse a terraform-only grant would also silently swallow that same
-# action name if it later showed up cfn-only instead - the opposite asymmetry, waved through by
-# an exemption that was never about it.
-#
-# All nine of the current entries are the SAME asymmetry, all tf_only: every
-# terraform/<agent>/main.tf grants secretsmanager:GetSecretValue in a `dynamic "statement"` block
-# gated on `var.slack_webhook_secret_arn != ""` (a Terraform deployment can configure Slack). The CFN
-# customer template (cloudformation/opsybots-onboarding.yaml) has no Slack support at all for any
-# agent, so there is no CFN-side secret to grant. This is pre-existing, known IAM drift
-# discovered by this gate's first run; it is intentionally left as-is rather than fixed here
-# (adding or removing Slack support across nine stacks is its own change with its own live
-# verification, not a side effect of adding a CI gate).
-#
-# An entry that stops matching any real asymmetry is reported as stale below, on the same
-# reasoning as _MANUAL_PAGINATION_EXEMPTIONS: delete it rather than let it stand as a
-# pre-approved hole for whatever unrelated asymmetry shows up next under that action name.
-_IAM_PARITY_EXEMPT: dict[str, set[tuple[str, str]]] = {
-    "cost-watchdog": {
-        # Hub-only Slack notification secret; the CFN customer template has no Slack support.
-        ("tf_only", "secretsmanager:GetSecretValue"),
-    },
-    "iam-auditor": {
-        ("tf_only", "secretsmanager:GetSecretValue"),
-    },
-    "security-scanner": {
-        ("tf_only", "secretsmanager:GetSecretValue"),
-    },
-    "drift-watcher": {
-        ("tf_only", "secretsmanager:GetSecretValue"),
-    },
-    "reliability-scanner": {
-        ("tf_only", "secretsmanager:GetSecretValue"),
-    },
-    "performance-scanner": {
-        ("tf_only", "secretsmanager:GetSecretValue"),
-    },
-    "commitment-scanner": {
-        ("tf_only", "secretsmanager:GetSecretValue"),
-    },
-    "sunset-scanner": {
-        ("tf_only", "secretsmanager:GetSecretValue"),
-    },
-    "threat-scanner": {
-        ("tf_only", "secretsmanager:GetSecretValue"),
-    },
-}
-
-
-def _strip_hcl_comments(text: str) -> str:
-    return re.sub(r"(?m)#.*$", "", text)
 
 
 def _iam_actions(text: str) -> set[str]:
-    """Every `service:Action` string in an IAM document, in either file format.
+    """Every `service:Action` string in an IAM document.
 
     Strip comments BEFORE calling this. A comment that merely mentions an action would
     otherwise read as a grant, which is the exact failure mode Check 6 was fooled by.
     """
     return set(_IAM_ACTION_RE.findall(text))
-
-
-def _deploy_case_branch(text: str, agent: str) -> str | None:
-    """The shell body of agents-deploy.yml's `<agent>)` tfvars case branch, or None.
-
-    The pattern may be an alternation (`security-scanner|drift-watcher)`), so the agent is
-    matched anywhere in it rather than only at the start.
-    """
-    m = re.search(
-        rf"^[^\S\n]*[\w|-]*\b{re.escape(agent)}\)[^\S\n]*\n(?P<body>.*?)^[^\S\n]*;;",
-        text,
-        re.DOTALL | re.MULTILINE,
-    )
-    return m.group("body") if m else None
-
-
-# A bare AWS region inside a tfvars assignment, e.g. \"us-east-1\" in an echo'd Terraform list.
-_LITERAL_REGION_RE = re.compile(r"[a-z]{2}(?:-[a-z]+)+-\d")
-
-
-def _deploy_choice_options(text: str) -> list[str] | None:
-    # Capture the `options:` block under inputs.agent and return the `- <id>` items.
-    # The workflow has exactly one `options:` (the agent choice); skip_smoke is a plain string.
-    m = re.search(r"^ *options:\s*\n((?: *-\s*\S+\s*\n)+)", text, re.MULTILINE)
-    if not m:
-        return None
-    return re.findall(r"-\s*(\S+)", m.group(1))
-
-
-# Flags that consume the NEXT token, so that token is a flag value and not a package name.
-_PIP_VALUE_FLAGS = {
-    "-r", "--requirement", "-c", "--constraint", "--target", "-t", "--index-url", "-i",
-    "--extra-index-url", "--find-links", "-f", "--platform", "--python-version",
-    "--implementation", "--abi", "--prefix", "--root", "--upgrade-strategy", "--cache-dir",
-}
-
-
-def _pip_install_commands(dockerfile_text: str) -> list[list[str]]:
-    """Every `pip install ...` invocation in a Dockerfile, tokenized, continuations joined.
-
-    Matches `pip`, `pip3`, and versioned forms like `pip3.12` - not just the literal token
-    `pip` - so `RUN pip3 install ...` cannot rename its way past this check. The match is
-    prefix-agnostic, so `python -m pip install ...` is still caught too (the `pip` token is
-    found wherever it sits in the line).
-
-    Comments are stripped first, for the same reason as Checks 6 and 7: this repo has already
-    been fooled once by a comment that merely mentioned a setting's name.
-    """
-    body = re.sub(r"(?m)#.*$", "", dockerfile_text)
-    body = body.replace("\\\n", " ")
-    commands = []
-    for line in body.splitlines():
-        tokens = line.split()
-        i = 0
-        while i < len(tokens):
-            is_pip = re.fullmatch(r"pip[0-9.]*", tokens[i])
-            if not (is_pip and i + 1 < len(tokens) and tokens[i + 1] == "install"):
-                i += 1
-                continue
-            # A shell operator ends the pip command. Without this, a chained
-            # `&& python prune_unused.py <dir>` reads as three bare package names and trips
-            # the hardcoded-dependency-list arm of Check 10.
-            args = tokens[i + 2 :]
-            end = next(
-                (j for j, arg in enumerate(args) if arg in ("&&", "||", ";", "|")), len(args)
-            )
-            commands.append(args[:end])
-            # Resume AFTER the operator rather than moving to the next line, so a second
-            # install chained onto the first cannot hide behind the truncation.
-            i += 2 + end
-    return commands
-
-
-def _named_packages(install_tokens: list[str]) -> list[str]:
-    """Bare package arguments in a `pip install` invocation, ignoring flags and their values.
-
-    Known false positive, deliberately left as-is: `pip install --upgrade pip` reads the
-    trailing `pip` as a bare package, because `--upgrade` takes no value. No Dockerfile in this
-    repo uses that form, and whether upgrading pip itself inside an agent image should even be
-    allowed is a policy call, not a tokenizer bug - so this is a seen-and-accepted gap, not a
-    missed one.
-    """
-    packages, skip = [], False
-    for token in install_tokens:
-        if skip:
-            skip = False
-            continue
-        if token.startswith("-"):
-            if token in _PIP_VALUE_FLAGS:
-                skip = True
-            continue
-        packages.append(token)
-    return packages
 
 
 def _is_apply_review_call(node: ast.AST) -> bool:
@@ -1201,8 +1049,6 @@ def run_checks(repo_root: Path, *, online: bool = False, head_status=_http_head_
     for orphan in sorted(disk_ids - manifest_ids):
         errors.append(f"agents/{orphan}/ exists but is not in agents.manifest.json")
     for a in m.agents:
-        if not (repo_root / "terraform" / a.id / "main.tf").exists():
-            errors.append(f"agent {a.id}: missing terraform/{a.id}/main.tf")
         base = a.cfn_param[len("Deploy"):] if a.cfn_param.startswith("Deploy") else a.cfn_param
         block = _cfn_param_block(cfn, a.cfn_param)
         if block is None:
@@ -1327,10 +1173,10 @@ def run_checks(repo_root: Path, *, online: bool = False, head_status=_http_head_
     # single-account. If AWS adds a resource type to Compute Optimizer, this list needs the new
     # prerequisite alongside it.
     #
-    # Both deploy tracks are checked, because they carried the identical gap: the failure is in
-    # the policy, not the code, so an agent can be correct in one track and broken in the other.
-    # The whole point of this check is that nothing here is discoverable from a green test run:
-    # a missing grant leaves the run status "partial", not "failed".
+    # Checked on the template, because the failure is in the policy, not the code: an agent can
+    # be correct and still broken by a missing grant. The whole point of this check is that
+    # nothing here is discoverable from a green test run: a missing grant leaves the run status
+    # "partial", not "failed".
     CO_PREREQS = (
         "ec2:DescribeInstances",
         "ec2:DescribeVolumes",
@@ -1350,28 +1196,7 @@ def run_checks(repo_root: Path, *, online: bool = False, head_status=_http_head_
         `ec2:DescribeVolumes`, which is how the agents legitimately satisfy most of this."""
         return [p for p in CO_PREREQS if not any(fnmatch.fnmatch(p, g) for g in granted)]
 
-    # Track 1: the per-agent Terraform stacks. Scoped per policy DOCUMENT rather than per
-    # statement, since a role may legitimately split these across statements.
-    for tf in sorted((repo_root / "terraform").glob("*/main.tf")):
-        src = tf.read_text()
-        rel = tf.relative_to(repo_root)
-        for dm in re.finditer(
-            r'data\s+"aws_iam_policy_document"\s+"(\w+)"\s*\{(.*?)\n\}', src, re.S
-        ):
-            doc, body = dm.group(1), dm.group(2)
-            granted = {a for blk in re.findall(r"actions\s*=\s*\[(.*?)\]", body, re.S)
-                       for a in re.findall(r'"([^"]+)"', blk)}
-            if not any(g.startswith("compute-optimizer:Get") and g.endswith("Recommendations")
-                       for g in granted):
-                continue
-            for miss in _co_missing(granted):
-                errors.append(
-                    f"{rel}: policy document '{doc}' grants compute-optimizer "
-                    f"Get*Recommendations but not '{miss}'. Compute Optimizer denies naming the "
-                    f"underlying action, and the run still reports 'partial', so this is silent."
-                )
-
-    # Track 2: the customer onboarding template, discovered by shape like Check 3b.
+    # The customer onboarding template, discovered by shape like Check 3b.
     for tpl in sorted(t for ext in ("*.yaml", "*.yml") for t in (repo_root / "cloudformation").rglob(ext)):
         text = tpl.read_text()
         rel = tpl.relative_to(repo_root)
@@ -1432,42 +1257,6 @@ def run_checks(repo_root: Path, *, online: bool = False, head_status=_http_head_
                             "Scope it to a specific resource, or drop it if nothing calls it "
                             "(#475/#476)."
                         )
-
-    # Check 3f: the same rule as 3e, for the OTHER deployment path (#491).
-    #
-    # 3e read cloudformation/ only, because that is where the filed issues pointed. But the nine
-    # agents reach two surfaces by disjoint paths: a self-deployed account gets the CFN template,
-    # and a Terraform-managed one gets `terraform/<agent>/`. The property ("no data-plane action
-    # on a wildcard resource") is not specific to CloudFormation, so a gate covering one path read
-    # as though it covered the fleet. It did not: when #475/#476/#477 were fixed in the template,
-    # the Terraform stacks kept every one of those grants and nothing noticed.
-    #
-    # HCL rather than YAML, so the slicing differs: an `aws_iam_policy_document` is a series of
-    # `statement { ... }` blocks, and the wildcard marker is `resources = ["*"]` rather than
-    # `Resource: "*"`. The action vocabulary and the glob semantics are shared with 3e, which is
-    # the point: one _wildcard_data_plane_reason, two readers.
-    # Agent stacks only, derived from the manifest so the set cannot drift. Deliberately NOT every
-    # .tf under terraform/: `ci-roles` and `account-baseline` are different trust contexts (a CI
-    # deploy role and account-wide security controls), where a wildcard read is often the correct
-    # shape. Applying an agent-role rule to them would be noise that trains people to ignore it.
-    agent_tf = [repo_root / "terraform" / a.id / "main.tf" for a in m.agents]
-    for tf in sorted(t for t in agent_tf if t.exists()):
-        rel = tf.relative_to(repo_root)
-        text = tf.read_text()
-        for sm in re.finditer(r"^  statement \{.*?\n  \}$", text, re.M | re.S):
-            stmt = sm.group(0)
-            if not re.search(r'resources\s*=\s*\[\s*"\*"\s*\]', stmt):
-                continue
-            # Comments are how these files record why an action is ABSENT (#491's own removals are
-            # documented that way), so a comment naming an action must not read as a grant.
-            live = "\n".join(l for l in stmt.split("\n") if not l.lstrip().startswith("#"))
-            for act in sorted(set(re.findall(r'"([a-z0-9-]+:[A-Za-z0-9*]+)"', live))):
-                hit = _wildcard_data_plane_reason(act)
-                if hit:
-                    errors.append(
-                        f"{rel}: a statement with resources=[\"*\"] grants '{act}' ({hit}). "
-                        "Scope it, or drop it if nothing calls it (#475/#476/#491)."
-                    )
 
     # Check 3g: an agent's rubric may not declare a severity band its contract forbids (#489).
     #
@@ -1551,38 +1340,17 @@ def run_checks(repo_root: Path, *, online: bool = False, head_status=_http_head_
             for name in sorted(k for k in passed if k.startswith("Deploy") and k not in want):
                 errors.append(f"{DASHBOARD_TEMPLATE}: check 25: AgentsStack passes {name}, which no agent in the manifest has")
 
-    # Check 6: fleet-wide runtime settings present in BOTH deploy tracks (#185, #200).
-    # These are near-identical edits across 18 places, so a missed one is invisible without
+    # Check 6: fleet-wide runtime settings present in the template (#185, #200).
+    # These are near-identical edits across nine places, so a missed one is invisible without
     # a guard, and a new agent would silently ship without them.
     for a in m.agents:
-        tf_path = repo_root / "terraform" / a.id / "main.tf"
-        if tf_path.exists():
-            # Strip comments FIRST. A grep over raw text is satisfied by a comment that merely
-            # MENTIONS the setting, which is exactly how performance-scanner passed this check
-            # while granting no s3:ListBucket at all: its policy carried a comment explaining
-            # why the grant was omitted. Found live when v0.15.0 shipped.
-            tf = re.sub(r"(?m)#.*$", "", tf_path.read_text())
-            tf_needles = [
-                ("AWS_RETRY_MODE", "AWS_RETRY_MODE env var"),
-                ("AWS_MAX_ATTEMPTS", "AWS_MAX_ATTEMPTS env var"),
-                (
-                    "maximum_retry_attempts",
-                    "aws_lambda_function_event_invoke_config with maximum_retry_attempts",
-                ),
-                ("s3:ListBucket", "s3:ListBucket grant (403-vs-404 on a missing key)"),
-            ]
-            if a.uses_bedrock:
-                tf_needles.append(("MODEL_TIER", "MODEL_TIER env var"))
-            for needle, label in tf_needles:
-                if needle not in tf:
-                    errors.append(f"agent {a.id}: terraform/{a.id}/main.tf is missing {label}")
-        # The SAME 403-vs-404 grant, on the customer path. Until #491 this was checked only in
-        # terraform/, so the template was ungated on it: removing a wildcard s3:ListBucket from
-        # two agent roles (#476) silently stripped their findings-bucket LIST as well, because the
-        # wildcard had been covering both. Every run on an account with no suppressions file would
-        # then have degraded to `partial` with a suppressions error, which is exactly the #200
-        # failure the grant exists to prevent. Caught before publishing, by this check's absence
-        # being noticed rather than by the check.
+        # The 403-vs-404 grant. Removing a wildcard s3:ListBucket from two agent roles (#476)
+        # silently stripped their findings-bucket LIST as well, because the wildcard had been
+        # covering both. Every run on an account with no suppressions file would then have
+        # degraded to `partial` with a suppressions error, which is exactly the #200 failure the
+        # grant exists to prevent. Comments are stripped first: a comment that merely MENTIONS
+        # the grant (how performance-scanner once passed this check while granting no
+        # s3:ListBucket at all) must not satisfy it.
         role_block = _cfn_role_block(cfn, a.id)
         if role_block is not None and '"s3:ListBucket"' not in _strip_yaml_comments(role_block):
             errors.append(
@@ -1604,82 +1372,8 @@ def run_checks(repo_root: Path, *, online: bool = False, head_status=_http_head_
                 "(async retries would default to 2, duplicating runs on timeout)"
             )
         role_block = _cfn_param_block(cfn, f"{base}Role")
-        if role_block is not None and "s3:ListBucket" not in role_block:
+        if role_block is not None and "s3:ListBucket" not in _strip_yaml_comments(role_block):
             errors.append(f"agent {a.id}: CFN {base}Role is missing s3:ListBucket")
-
-    # Check 22: action-for-action IAM parity between the two deploy tracks.
-    #
-    # Numbered 22 rather than 21: Check 21 was retired and its references removed; the gap
-    # in the sequence is deliberate, not a mistake to renumber away.
-    #
-    # Check 6 asserts SPECIFIC invariants in both tracks; nothing compared the full action
-    # sets, so a grant added to terraform/ and forgotten in the CloudFormation template (or
-    # the reverse) passed CI and surfaced as AccessDenied on a real account. A Terraform deploy takes
-    # code and IAM together on agents-deploy, but a customer takes IAM on a stack upgrade, so
-    # a one-track landing is invisible until somebody else's run breaks.
-    #
-    # Compares only ACTION STRINGS. The two tracks legitimately differ on resources (a
-    # Terraform ARN interpolation against a CFN !GetAtt), on formatting, and on comments,
-    # none of which this reads.
-    # (agent_id, direction, action) triples where the declared exemption actually matched a real
-    # asymmetry THIS run. Used below to report a stale entry, the same bargain
-    # _MANUAL_PAGINATION_EXEMPTIONS makes for Check 9: an exemption is only allowed to exist while
-    # it is still excusing something real.
-    iam_parity_exemptions_used: set[tuple[str, str, str]] = set()
-    iam_parity_agents_checked: set[str] = set()
-    for a in m.agents:
-        tf_path = repo_root / "terraform" / a.id / "main.tf"
-        role_block = _cfn_role_block(cfn, a.id)
-        if not tf_path.exists() or role_block is None:
-            continue
-        iam_parity_agents_checked.add(a.id)
-        tf_actions = _iam_actions(_strip_hcl_comments(tf_path.read_text()))
-        cfn_actions = _iam_actions(_strip_yaml_comments(role_block))
-        exempt = _IAM_PARITY_EXEMPT.get(a.id, set())
-        tf_exempt = {action for direction, action in exempt if direction == "tf_only"}
-        cfn_exempt = {action for direction, action in exempt if direction == "cfn_only"}
-        # Raw sets BEFORE the exemption is subtracted, kept around so the staleness check below
-        # can tell whether each declared exemption actually excused something this run.
-        raw_tf_only = tf_actions - cfn_actions
-        raw_cfn_only = cfn_actions - tf_actions
-        tf_only = sorted(raw_tf_only - tf_exempt)
-        cfn_only = sorted(raw_cfn_only - cfn_exempt)
-        for action in tf_only:
-            errors.append(
-                f"agent {a.id}: IAM parity: {action} is granted in "
-                f"terraform/{a.id}/main.tf but not in the CFN {a.id} role. A customer "
-                "account would get AccessDenied for it after upgrading."
-            )
-        for action in cfn_only:
-            errors.append(
-                f"agent {a.id}: IAM parity: {action} is granted in the CFN {a.id} role but "
-                f"not in terraform/{a.id}/main.tf. A Terraform-deployed account would get "
-                "AccessDenied for it."
-            )
-        for action in tf_exempt & raw_tf_only:
-            iam_parity_exemptions_used.add((a.id, "tf_only", action))
-        for action in cfn_exempt & raw_cfn_only:
-            iam_parity_exemptions_used.add((a.id, "cfn_only", action))
-
-    # An exemption that suppressed nothing is a stale claim, and stale prose that stopped being
-    # true is this repo's dominant defect shape (see _MANUAL_PAGINATION_EXEMPTIONS above). Report
-    # it so the entry is deleted rather than left standing as a pre-approved hole for whatever
-    # unrelated asymmetry turns up next under that same action name. Skip an agent id this run
-    # never checked at all (absent tf_path or CFN role block, e.g. a pruned or synthetic tree) -
-    # silence there mirrors Check 9's "silent when the file is absent entirely", since the entry
-    # says nothing false about a tree that cannot exercise it either way.
-    for agent_id, entries in _IAM_PARITY_EXEMPT.items():
-        if agent_id not in iam_parity_agents_checked:
-            continue
-        for direction, action in sorted(entries):
-            if (agent_id, direction, action) in iam_parity_exemptions_used:
-                continue
-            errors.append(
-                f"check 22: the IAM parity exemption for {action} ({direction}) on agent "
-                f"{agent_id} no longer suppresses anything (the grant was added to the missing "
-                "track, or removed from the one that had it). Delete the entry from "
-                "_IAM_PARITY_EXEMPT."
-            )
 
     # Check 7: agents must build resources through Resource.capped (#226). Capping at the call
     # site loses the true total, which is how a finding came to claim 214 resources while
@@ -1689,7 +1383,7 @@ def run_checks(repo_root: Path, *, online: bool = False, head_status=_http_head_
         for py in sorted(agents_dir.glob("*/src/**/*.py")):
             if "test" in py.parts:
                 continue
-            # Comments stripped for the same reason as the terraform check above: a comment
+            # Comments stripped for the same reason as Check 6: a comment
             # mentioning Resource( or a slice must not satisfy or trip this.
             body = re.sub(r"(?m)#.*$", "", py.read_text())
             rel = py.relative_to(repo_root)
@@ -1953,65 +1647,15 @@ def run_checks(repo_root: Path, *, online: bool = False, head_status=_http_head_
         if unreachable:
             errors.extend(_render_unreachable(unreachable))
 
-    # Check 6: agents-deploy.yml choice list == manifest ids + "all"
-    wf_path = repo_root / ".github" / "workflows" / "agents-deploy.yml"
-    if wf_path.exists():
-        opts = _deploy_choice_options(wf_path.read_text())
-        if opts is None:
-            errors.append(
-                "could not parse the agent choice list from agents-deploy.yml - "
-                "check_agents.py's options regex may be stale"
-            )
-        else:
-            expected = {a.id for a in m.agents} | {"all"}
-            got = set(opts)
-            missing = sorted(expected - got)
-            extra = sorted(got - expected)
-            if missing or extra:
-                detail = []
-                if missing:
-                    detail.append(f"missing {missing}")
-                if extra:
-                    detail.append(f"unexpected {extra}")
-                errors.append(
-                    "agents-deploy.yml choice list is out of sync with the manifest: "
-                    + "; ".join(detail)
-                )
-
-    # Check 6b: drift-watcher scans the artifact regions, DERIVED from the manifest.
-    # drift-watcher is the only agent whose job is noticing a resource appear, so its region set
-    # has to track wherever we ship customer-facing infrastructure. Spelling that list out here
-    # would make it another place the artifact regions must be kept in step, which is how the
-    # region expansion already drifted: agents-publish.yml hardcoded ARTIFACT_REGIONS and a
-    # workflow env beats the Makefile's `?=`, so the lists silently disagreed (#407).
-    if wf_path.exists():
-        branch = _deploy_case_branch(wf_path.read_text(), "drift-watcher")
-        if branch is not None and "scanned_regions" in branch:
-            for line in branch.splitlines():
-                if "scanned_regions" not in line:
-                    continue
-                if _LITERAL_REGION_RE.search(line):
-                    errors.append(
-                        "agents-deploy.yml hardcodes drift-watcher's scanned_regions; derive it "
-                        "from the manifest (`manifest.py regions`) so it tracks the artifact "
-                        "regions instead of becoming another list to keep in step"
-                    )
-            if not re.search(r"manifest\.py\s+regions", wf_path.read_text()):
-                errors.append(
-                    "agents-deploy.yml sets drift-watcher's scanned_regions without reading "
-                    "`manifest.py regions`; the manifest is the source of truth for the "
-                    "artifact regions"
-                )
-
     # Check 10: the dependency set is declared in ONE place (#254). Before this, the same set
     # was declared three times with nothing comparing them, and the container-image build and
-    # the customer zip built thirteen minutes apart already differed in boto3, botocore and packaging.
+    # the customer zip built thirteen minutes apart already differed in boto3, botocore and
+    # packaging.
     #
     # This half is deliberately stdlib-only, because it runs in the `check` job where uv is not
-    # installed. It catches STRUCTURAL bypass: a reintroduced hardcoded list, a Dockerfile
-    # reading the wrong agent's file, an unhashed pin. It cannot see STALENESS (a lock that no
-    # longer matches pyproject.toml); `uv lock --check` in the workflow covers that, and neither
-    # check can see the other's failure.
+    # installed. It catches STRUCTURAL bypass: a reintroduced hardcoded list, an unhashed pin.
+    # It cannot see STALENESS (a lock that no longer matches pyproject.toml); `uv lock --check`
+    # in the workflow covers that, and neither check can see the other's failure.
     lock_path = repo_root / "uv.lock"
     if not lock_path.exists():
         errors.append("check 10: uv.lock is missing; run `make lock` and commit it")
@@ -2057,43 +1701,6 @@ def run_checks(repo_root: Path, *, online: bool = False, head_status=_http_head_
                 errors.append(
                     f"check 10: agent {a.id} has pins with no --hash ({', '.join(bare)}); "
                     "an unhashed pin lets a substituted wheel install silently"
-                )
-
-            dockerfile = repo_root / "agents" / a.id / "Dockerfile"
-            if not dockerfile.exists():
-                errors.append(f"check 10: agent {a.id} has no Dockerfile")
-                continue
-            df = re.sub(r"(?m)#.*$", "", dockerfile.read_text())
-            installs = _pip_install_commands(dockerfile.read_text())
-            if not installs:
-                errors.append(
-                    f"check 10: agent {a.id} Dockerfile has no pip install; it must install "
-                    "from agents/<id>/requirements.lock.txt"
-                )
-            for tokens in installs:
-                if "--require-hashes" not in tokens:
-                    errors.append(
-                        f"check 10: agent {a.id} Dockerfile has a pip install without "
-                        "--require-hashes; an unhashed install lets a substituted wheel in"
-                    )
-                if not any(t in ("-r", "--requirement") for t in tokens):
-                    errors.append(
-                        f"check 10: agent {a.id} Dockerfile has a pip install that does not use "
-                        "-r; it must install from agents/<id>/requirements.lock.txt"
-                    )
-                named = _named_packages(tokens)
-                if named:
-                    errors.append(
-                        f"check 10: agent {a.id} Dockerfile pip-installs {named} by name; every "
-                        "dependency must come from agents/<id>/requirements.lock.txt so both "
-                        "build tracks resolve identically"
-                    )
-            referenced = set(re.findall(r"agents/([a-z0-9-]+)/requirements\.lock\.txt", df))
-            if referenced != {a.id}:
-                other = ", ".join(sorted(referenced - {a.id})) or "nothing"
-                errors.append(
-                    f"check 10: agent {a.id} Dockerfile reads {other} rather than its own "
-                    "requirements.lock.txt; the image would build with the wrong dependency set"
                 )
 
     # Check 11: no real AWS account id in the tree that ships public.
@@ -2205,14 +1812,14 @@ def run_checks(repo_root: Path, *, online: bool = False, head_status=_http_head_
                 "anything (renamed or removed). Delete it from _DECLARED_CAPS."
             )
 
-    # Check 13: a declared scan mode must be reachable in BOTH deploy tracks, and the runner must
+    # Check 13: a declared scan mode must be reachable in the template, and the runner must
     # know it (#310).
     #
     # security-scanner is one Lambda behind two schedules that differ ONLY by the `mode` in their
     # invoke input. That splits the mode across four places with nothing joining them: the
-    # manifest (what the dashboard offers), the per-agent Terraform stack (the container deploy's rules), the
-    # CFN template (every customer's rules), and the runner's own tier registry. Three of those
-    # four are the standard two-track drift this file exists to catch, and the fourth is worse:
+    # manifest (what the dashboard offers), the CFN template (every customer's rules), and the
+    # runner's own tier registry. The first two are the standard drift this file exists to catch,
+    # and the last is worse:
     # an invoke input naming a mode the runner does not know silently falls through
     # `mode in s.tiers` to an EMPTY PLAN, so the run succeeds, writes zero findings, and looks
     # exactly like a clean account.
@@ -2224,24 +1831,12 @@ def run_checks(repo_root: Path, *, online: bool = False, head_status=_http_head_
     for agent in m.agents:
         if not agent.scan_modes:
             continue
-        tf = repo_root / "terraform" / agent.id / "main.tf"
-        # Comments stripped before matching, for the reason Checks 6 and 7 do it: a comment
-        # EXPLAINING why a mode is absent would otherwise satisfy the check that exists to
-        # catch its absence (PR #233).
-        tf_text = re.sub(r"(?m)#.*$", "", tf.read_text()) if tf.exists() else ""
         runner_py = repo_root / "agents" / agent.id / "src" / agent.package / "runner.py"
         runner_text = runner_py.read_text() if runner_py.exists() else ""
         for mode in agent.scan_modes:
-            # Both tracks encode the mode as a JSON-ish `mode` key in the target input; the
-            # quoting and spacing differ (HCL jsonencode vs a YAML single-quoted literal), so
-            # match the pair rather than either file's exact formatting.
+            # The template encodes the mode as a JSON-ish `mode` key in the target input, in a
+            # YAML single-quoted literal; match the key and value rather than exact spacing.
             invokes = re.compile(r'mode"?\s*[=:]\s*"%s"' % re.escape(mode))
-            if not invokes.search(tf_text):
-                errors.append(
-                    f"check 13: {agent.id} declares scan mode {mode!r} in agents.manifest.json, "
-                    f"but no EventBridge target in terraform/{agent.id}/main.tf invokes it. "
-                    "That deploy track would never run that tier."
-                )
             if not invokes.search(cfn_text):
                 errors.append(
                     f"check 13: {agent.id} declares scan mode {mode!r}, but no schedule in "
@@ -2388,7 +1983,7 @@ def run_checks(repo_root: Path, *, online: bool = False, head_status=_http_head_
                     "routes worldwide; use the region's geo profile"
                 )
 
-    # The geo mapping is mirrored FOUR times (python, typescript, eight HCL locals, one CFN
+    # The geo mapping is mirrored THREE times (python, typescript, one CFN
     # Mappings block) and only the python copy is executed by the agents. Asserting the KEYS agree
     # is not enough: flipping `eu-west-1` to `us` in the CFN mapping is both a residency lie and a
     # live breakage, because the EU Lambda's role would then be granted only the `us.` profile
@@ -2432,20 +2027,6 @@ def run_checks(repo_root: Path, *, online: bool = False, head_status=_http_head_
                 f"agents.manifest.json homeRegions offers {r}, which REGION_TO_GEO does not map "
                 "to a geography; inference there raises UnsupportedRegionError"
             )
-
-        # Eight HCL mirrors, one per Bedrock agent stack. Each is a FULL copy of the python map.
-        for tf in sorted((repo_root / "terraform").glob("*/main.tf")):
-            if "region_to_geo" not in tf.read_text():
-                continue
-            mirror = _hcl_region_to_geo(tf.read_text())
-            rel = tf.relative_to(repo_root)
-            if mirror is None:
-                errors.append(
-                    f"could not parse region_to_geo from {rel}; update this check rather than "
-                    "leaving it silently disabled"
-                )
-            else:
-                errors += _geo_diff(truth, mirror, str(rel))
 
         # The CFN mapping is a deliberate SUBSET (launch regions only), so only the entries it
         # does carry are compared, and each must agree with the python map.
@@ -2822,25 +2403,17 @@ def run_checks(repo_root: Path, *, online: bool = False, head_status=_http_head_
                     f"customer's own log group. Use opsybots_agents.event_input.{validator}."
                 )
 
-    # Check 18: BOTH deploy tracks must prune never-imported dependencies (#463).
+    # Check 18: the customer zip must prune never-imported dependencies (#463).
     #
-    # The two tracks resolve from the same lock since #254, but they are still BUILT by different
-    # code: the container image by each agent's Dockerfile, the customer zip by
-    # build_artifacts.py. A prune added to one and not the other ships `mcp` to every customer
-    # while the image looks clean, which is the #254 failure mode with a new coat of paint.
-    # Neither half is optional, including drift-watcher's, where the prune is a no-op today only
-    # because it declares no strands-agents and could stop being one the moment it does.
-    for df in sorted((repo_root / "agents").glob("*/Dockerfile")):
-        if "prune_unused.py" not in df.read_text():
-            errors.append(
-                f"check 18: {df.relative_to(repo_root)} does not run prune_unused.py, so the "
-                f"container image for {df.parent.name} keeps dependencies the customer zip drops"
-            )
+    # build_artifacts.py builds the zip from the lock, and a prune that stops being called ships
+    # `mcp` to every customer. The call is not optional, including for drift-watcher, where the
+    # prune is a no-op today only because it declares no strands-agents and could stop being
+    # one the moment it does.
     builder = repo_root / "tools" / "build-artifacts" / "build_artifacts.py"
     if builder.exists() and "prune(" not in re.sub(r"(?m)#.*$", "", builder.read_text()):
         errors.append(
             "check 18: tools/build-artifacts/build_artifacts.py does not call prune(), so the "
-            "customer zip keeps dependencies the container image drops"
+            "customer zip keeps dependencies it should drop"
         )
 
     # Check 19: the practice catalog and the runners' actual plans agree, in BOTH directions.
@@ -3032,7 +2605,7 @@ def run_checks(repo_root: Path, *, online: bool = False, head_status=_http_head_
 
     # Check 23: an environment variable an agent's code reads must be set on its function in the
     # template, unless env_contract.ENV_ABSENT_OK names it with a reason. v0.34.0 shipped
-    # iam-auditor reading REGIONS for Access Analyzer with REGIONS set on neither deploy track:
+    # iam-auditor reading REGIONS for Access Analyzer with REGIONS set on neither function:
     # the test monkeypatched it and `regions_from_env(default=...)` hid the gap, so a default in
     # code is deliberately NOT an exemption. agents-canary re-runs the same rule against the
     # DEPLOYED functions (env_contract.py verify), which catches the template conditions and
@@ -3077,8 +2650,9 @@ def run_checks(repo_root: Path, *, online: bool = False, head_status=_http_head_
     # A scanner that reports "not verified" for a refused read is only honest if the role it
     # runs under is meant to have that read: the action named in skip_if_refused / record_refusal
     # is the action the template should grant, so a typo or a never-granted action would make a
-    # check read "not verified" forever on a perfectly configured account. Literal actions only;
-    # a computed one is unreviewable, so it fails unless _REFUSAL_ACTION_EXEMPT names it.
+    # check read "not verified" forever on a perfectly configured account. Literal actions only,
+    # written in the call or as every value of a module-level literal table the call indexes; a
+    # computed one is unreviewable, so it fails unless _REFUSAL_ACTION_EXEMPT names it.
     refusal_exemptions_used: set[tuple[str, str]] = set()
     refusal_files_seen: set[str] = set()
     if agents_src.exists():
@@ -3099,17 +2673,20 @@ def run_checks(repo_root: Path, *, online: bool = False, head_status=_http_head_
                 if role_block is not None
                 else None
             )
+            tables = _literal_action_tables(tree)
             for lineno, func, arg in _refusal_call_sites(tree):
-                if isinstance(arg, ast.Constant) and isinstance(arg.value, str):
+                actions = _readable_refusal_actions(arg, tables)
+                if actions is not None:
                     if granted is None:
                         continue  # Check 3 reports the missing role
-                    action = arg.value.lower()
-                    if not any(fnmatch.fnmatchcase(action, g) for g in granted):
-                        errors.append(
-                            f"check 26: agent {agent_id}: {rel}:{lineno} records a refusal of "
-                            f"{arg.value}, which the CFN {agent_id} role does not grant. Grant it "
-                            "in the template (and terraform), or correct the action name."
-                        )
+                    for named in actions:
+                        action = named.lower()
+                        if not any(fnmatch.fnmatchcase(action, g) for g in granted):
+                            errors.append(
+                                f"check 26: agent {agent_id}: {rel}:{lineno} records a refusal of "
+                                f"{named}, which the CFN {agent_id} role does not grant. Grant it "
+                                "in the template, or correct the action name."
+                            )
                     continue
                 key = (rel.as_posix(), func)
                 if key in _REFUSAL_ACTION_EXEMPT:
@@ -3242,7 +2819,7 @@ def _swallowing_client_error_handlers(tree: ast.AST) -> list[tuple[int, str]]:
 # Check 26 reads the action a scanner records as refused. A call whose action argument is not a
 # string literal cannot be compared with the role, so it must be listed here, keyed by
 # (repo-relative file, enclosing function name) with the reason it is safe. An entry that no longer
-# excuses a call is reported as stale, on the same bargain _IAM_PARITY_EXEMPT makes.
+# excuses a call is reported as stale, on the same bargain _MANUAL_PAGINATION_EXEMPTIONS makes.
 _REFUSAL_ACTION_EXEMPT: dict[tuple[str, str], str] = {
     ("agents/iam-auditor/src/iam_auditor/scanners.py", "_require"): (
         "replays the actions _store_refusal stored during the prefetch, each a literal checked "
@@ -3251,6 +2828,38 @@ _REFUSAL_ACTION_EXEMPT: dict[tuple[str, str], str] = {
 }
 
 _REFUSAL_RECORDERS = {"skip_if_refused": 1, "record_refusal": 0}
+
+
+def _literal_action_tables(tree: ast.AST) -> dict[str, list[str]]:
+    """Module-level names bound exactly once to a dict literal whose every value is a string
+    literal, mapped to those values. A call that records `TABLE[key]` may name any of them, so
+    Check 26 holds every value to the role, as it holds a literal action written in the call."""
+    bound: dict[str, list[ast.expr | None]] = {}
+    for node in getattr(tree, "body", []):
+        if isinstance(node, ast.Assign):
+            for target in node.targets:
+                if isinstance(target, ast.Name):
+                    bound.setdefault(target.id, []).append(node.value)
+        elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
+            bound.setdefault(node.target.id, []).append(node.value)
+    tables: dict[str, list[str]] = {}
+    for name, values in bound.items():
+        if len(values) != 1 or not isinstance(values[0], ast.Dict):
+            continue
+        entries = values[0].values
+        if entries and all(isinstance(v, ast.Constant) and isinstance(v.value, str) for v in entries):
+            tables[name] = [v.value for v in entries]
+    return tables
+
+
+def _readable_refusal_actions(arg: ast.expr | None, tables: dict[str, list[str]]) -> list[str] | None:
+    """The actions a refusal call can record: one string literal, or every value of a literal
+    table it indexes. None when Check 26 cannot read them."""
+    if isinstance(arg, ast.Constant) and isinstance(arg.value, str):
+        return [arg.value]
+    if isinstance(arg, ast.Subscript) and isinstance(arg.value, ast.Name):
+        return tables.get(arg.value.id)
+    return None
 
 
 def _refusal_action_arg(call: ast.Call) -> tuple[bool, ast.expr | None]:
@@ -3359,14 +2968,6 @@ def _ts_region_to_geo(src: str) -> dict[str, str] | None:
     if block is None:
         return None
     pairs = re.findall(r'"([a-z0-9-]+)":\s*"([a-z]+)"', block.group(1))
-    return dict(pairs) or None
-
-
-def _hcl_region_to_geo(src: str) -> dict[str, str] | None:
-    block = re.search(r"(?s)region_to_geo = \{(.*?)\n  \}", src)
-    if block is None:
-        return None
-    pairs = re.findall(r'"([a-z0-9-]+)"\s*=\s*"([a-z]+)"', block.group(1))
     return dict(pairs) or None
 
 

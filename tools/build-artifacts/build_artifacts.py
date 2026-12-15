@@ -30,8 +30,8 @@ from license_file import place_license  # noqa: E402
 REPO = Path(__file__).resolve().parents[2]
 DIST = REPO / "dist" / "artifacts"
 # Dependencies come from the committed workspace lock, exported per agent by `make lock`.
-# Both build tracks read the same file, so the container-image build and the customer zip can
-# no longer resolve independently (#254). Which agents get the Strands/Bedrock tree is decided by each
+# The release build and the canary build read the same file, so two builds of one commit can no
+# longer resolve independently (#254). Which agents get the Strands/Bedrock tree is decided by each
 # agent's pyproject.toml alone: drift-watcher is a deterministic set-diff and simply does not
 # declare strands-agents, so its export omits it (a ~15 MB saving on its zip and cold start).
 REQUIREMENTS = "requirements.lock.txt"
@@ -133,10 +133,11 @@ def build_one(agent: str, pkg: str) -> Path:
         )
         # 1b. drop never-imported dependencies. Runs BEFORE resolved_versions reads the
         # staged .dist-info set, so the published deps.txt sidecar describes what actually
-        # ships. Every agent Dockerfile makes the same call, so the two tracks agree (#463).
+        # ships. The zip builder and the container image used to prune the same way (#463);
+        # the container build is gone, and the call stays so deps.txt matches the zip exactly.
         prune(stage)
 
-        # 2. shared lib + agent code at the root (mirrors the Dockerfile COPY layout).
+        # 2. shared lib + agent code at the root.
         shutil.copytree(REPO / "shared/opsybots_agents/src/opsybots_agents", stage / "opsybots_agents", ignore=IGNORE)
         shutil.copytree(REPO / "agents" / agent / "src" / pkg, stage / pkg, ignore=IGNORE)
 

@@ -1,20 +1,11 @@
-# Opsybots — build / push / deploy helpers.
+# Opsybots - account selection, test and manifest helpers.
 #
 # Config (env or `make VAR=value`):
-#   PREFIX     resource_prefix, also the ECR namespace (e.g. opsybots)   [required for image targets]
-#   REGION     AWS region for ECR + Lambda                                [default: us-east-1]
-#   AGENT      one of the ids in agents.manifest.json (make print-agents)
-#   IMAGE_TAG  container tag to build / deploy                            [default: latest]
+#   ACCOUNT    an account name from accounts.env (see below)
 #
-# Per-stack inputs (KMS / Slack / ECR ARNs) come from each stack's
-# terraform.tfvars — copy terraform/<stack>/terraform.tfvars.example first
-# and fill in the ARNs from `terraform -chdir=terraform/shared output`.
+# The agents are deployed by cloudformation/opsybots-onboarding.yaml, not by this Makefile.
+# The Terraform targets below (bootstrap, tf-init) serve the stacks that remain under terraform/.
 
-REGION    ?= us-east-1
-IMAGE_TAG ?= latest
-# Lambda functions run x86_64; pin the build platform so images built on an
-# arm64 host (e.g. Apple Silicon) don't fail with Runtime.InvalidEntrypoint.
-PLATFORM  ?= linux/amd64
 # The agent list is DERIVED from agents.manifest.json (the single source of
 # truth) - never hand-edit it here.
 AGENTS    := $(shell python3 tools/manifest/manifest.py ids)
@@ -30,35 +21,20 @@ ifdef ACCOUNT
   AWS_PROFILE := $(word 2,$(subst :, ,$(_ACCT_ENTRY)))
   export AWS_PROFILE
   BACKEND_CONFIG := -backend-config=../backend.$(ACCOUNT).hcl
-  # VAR_FILE/STATE_ARG paths are relative to each stack's -chdir dir (e.g. terraform/shared/<name>.tfvars).
+  # VAR_FILE/STATE_ARG paths are relative to each stack's -chdir dir (i.e. <name>.tfvars inside the stack directory).
   VAR_FILE       := -var-file=$(ACCOUNT).tfvars
   STATE_ARG      := -state=terraform.$(ACCOUNT).tfstate
 endif
 
-# ECR registry account. When ACCOUNT is set we already know the id from accounts.env —
-# use it directly: a $(shell) here would NOT see make's exported AWS_PROFILE and would
-# resolve the ambient account, pushing images to the wrong registry. Otherwise ask STS.
-CALLER_ACCOUNT = $(or $(ACCOUNT_ID),$(shell aws sts get-caller-identity --query Account --output text))
-ECR_REGISTRY   = $(CALLER_ACCOUNT).dkr.ecr.$(REGION).amazonaws.com
-IMAGE          = $(ECR_REGISTRY)/$(PREFIX)/$(AGENT):$(IMAGE_TAG)
-
-.PHONY: help print-agents test ecr-login build push image deploy-shared deploy guard-account bootstrap tf-init ecr-create connect-account sync-agents check-agents cfn-lint golden lock
+.PHONY: help print-agents test guard-account bootstrap tf-init sync-agents check-agents cfn-lint golden lock
 
 help:
 	@echo "Opsybots make targets:"
 	@echo "  make test                                       run shared + all agent test suites"
-	@echo "  make build  AGENT=<a> PREFIX=<p> [IMAGE_TAG=<t>] docker build (context = repo root)"
-	@echo "  make push   AGENT=<a> PREFIX=<p> [IMAGE_TAG=<t>] ECR login + push"
-	@echo "  make image  AGENT=<a> PREFIX=<p>  IMAGE_TAG=<t>  build + push"
-	@echo "  make deploy-shared                               terraform apply the shared stack"
-	@echo "  make deploy AGENT=<a> [IMAGE_TAG=<t>]            terraform apply an agent stack"
 	@echo "  make guard-account ACCOUNT=<n>                   assert caller identity matches accounts.env"
 	@echo "  make bootstrap     ACCOUNT=<n>                   one-time state bucket + lock table (local state)"
 	@echo "  make tf-init  ACCOUNT=<n> STACK=<s>              init a stack against its S3 backend"
-	@echo "  make ecr-create ACCOUNT=<n> AGENT=<a>            pre-create an agent's ECR repo before first push"
-	@echo "  make connect-account ACCOUNT=<n>                 cross-account read-only reader role"
 	@echo ""
-	@echo "Config: PREFIX (required for image targets), REGION (=$(REGION)), IMAGE_TAG (=$(IMAGE_TAG)), PLATFORM (=$(PLATFORM))"
 	@echo "Multi-account: set ACCOUNT=<name> (see accounts.env.example) to bind AWS profile + backend.<name>.hcl + <name>.tfvars and guard caller identity."
 
 print-agents:
@@ -68,19 +44,6 @@ test:
 	@test -n "$(strip $(AGENTS))" || { echo "AGENTS is empty - agents.manifest.json read failed"; exit 1; }
 	@(cd agents/cost-watchdog && .venv/bin/pytest ../../shared/opsybots_agents/tests -q)
 	@for a in $(AGENTS); do echo "== $$a =="; (cd agents/$$a && .venv/bin/pytest tests/ -q); done
-
-ecr-login:
-	aws ecr get-login-password --region $(REGION) | docker login --username AWS --password-stdin $(ECR_REGISTRY)
-
-build:
-	@test -n "$(PREFIX)" || { echo "PREFIX is required (e.g. PREFIX=opsybots)"; exit 1; }
-	@test -n "$(AGENT)"  || { echo "AGENT is required (cost-watchdog|drift-watcher|iam-auditor|security-scanner)"; exit 1; }
-	docker build --platform $(PLATFORM) -f agents/$(AGENT)/Dockerfile -t $(IMAGE) .
-
-push: ecr-login
-	docker push $(IMAGE)
-
-image: build push
 
 guard-account:
 ifdef ACCOUNT
@@ -102,27 +65,8 @@ bootstrap: guard-account
 
 # Initialise a stack's S3 backend (ACCOUNT picks backend.<account>.hcl).
 tf-init: guard-account
-	@test -n "$(STACK)" || { echo "STACK is required (shared|cost-watchdog|drift-watcher|iam-auditor|security-scanner)"; exit 1; }
+	@test -n "$(STACK)" || { echo "STACK is required (a directory name under terraform/)"; exit 1; }
 	terraform -chdir=terraform/$(STACK) init -reconfigure $(if $(ACCOUNT),$(BACKEND_CONFIG),-backend-config=../backend.hcl)
-
-# Pre-create only the in-stack ECR repo (iam-auditor / security-scanner), so the
-# image can be pushed before the image-backed Lambda is created.
-ecr-create: guard-account
-	@test -n "$(AGENT)" || { echo "AGENT is required"; exit 1; }
-	terraform -chdir=terraform/$(AGENT) apply $(VAR_FILE) -target=aws_ecr_repository.$(subst -,_,$(AGENT))
-
-# Cross-account reader role the dashboard assumes (local state, per-account state file).
-connect-account: guard-account
-	terraform -chdir=terraform/connect-account init
-	terraform -chdir=terraform/connect-account apply $(VAR_FILE) $(STATE_ARG)
-
-# Stacks read resource_prefix + ARNs from their terraform.tfvars (see *.tfvars.example).
-deploy-shared: guard-account
-	terraform -chdir=terraform/shared apply $(VAR_FILE)
-
-deploy: guard-account
-	@test -n "$(AGENT)" || { echo "AGENT is required (cost-watchdog|drift-watcher|iam-auditor|security-scanner)"; exit 1; }
-	terraform -chdir=terraform/$(AGENT) apply $(VAR_FILE) -var image_tag=$(IMAGE_TAG)
 
 # Regenerate the dashboard's committed agent registry from agents.manifest.json.
 sync-agents:
@@ -145,9 +89,8 @@ golden:
 	done; exit $$rc
 
 # Regenerate the workspace lock and every agent's hash-pinned install input.
-# BOTH build tracks (tools/build-artifacts/build_artifacts.py for customer zips,
-# agents/<id>/Dockerfile for container images) install from these files, so they are the
-# single place the fleet's dependency versions are decided. Run this after changing
+# The zip build (tools/build-artifacts/build_artifacts.py) installs from these files, so they
+# are the single place the fleet's dependency versions are decided. Run this after changing
 # any agent's dependencies, and commit the result.
 #
 # --no-header: without it the file records the generating command line including the

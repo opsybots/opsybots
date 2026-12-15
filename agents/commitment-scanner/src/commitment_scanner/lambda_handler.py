@@ -9,7 +9,7 @@ from opsybots_agents.event_input import clean_environment
 from opsybots_agents.multiregion import run_multiregion
 from opsybots_agents.session import build_session
 
-from . import runner, slack
+from . import runner
 
 log = logging.getLogger()
 log.setLevel(logging.INFO)
@@ -21,7 +21,6 @@ def handler(event, context):
     )
     findings_bucket = os.environ["FINDINGS_BUCKET"]
     findings_kms_key = os.environ.get("FINDINGS_KMS_KEY_ID")
-    slack_secret_arn = os.environ.get("SLACK_SECRET_ARN")
     scan_role_arn = os.environ.get("SCAN_ROLE_ARN")
     scan_external_id = os.environ.get("SCAN_EXTERNAL_ID")
 
@@ -43,14 +42,6 @@ def handler(event, context):
 
     s3_uri = s3_writer.write_run(run, findings_bucket, kms_key_id=findings_kms_key)
     log.info("findings written to %s", s3_uri)
-
-    if slack_secret_arn:
-        try:
-            webhook = slack.fetch_webhook_url(slack_secret_arn)
-            slack.post_run(run, s3_uri, webhook)
-            log.info("slack notification posted")
-        except Exception as e:
-            log.exception("slack post failed: %s", e)
 
     return {
         "run_id": run.run_id,

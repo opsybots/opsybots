@@ -276,7 +276,7 @@ def test_a_count_and_an_em_dash_both_fire_when_nothing_drops():
 #
 # The no-counts rule was enforced on `narrative`, which apply_review can discard, and not on
 # `recommendation_summary`, which is copied onto the stored finding and reaches users through the
-# dashboard detail view, the weekly brief, CSV export and Slack.
+# dashboard detail view, the weekly brief and CSV export.
 #
 # The rule set here is deliberately NARROWER than check_narrative's. Currency, a number beside a
 # severity word, and em dashes fire on 0 of the 47 golden candidate summaries. The bare-count rule

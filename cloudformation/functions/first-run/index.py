@@ -1,6 +1,12 @@
 # SPDX-License-Identifier: BUSL-1.1
-"""Runs each enabled agent once when the stack is created or updated, so the first findings arrive in
-minutes rather than at the first scheduled run.
+"""Runs an agent once when its <Agent>FirstRun resource is created, so the first findings arrive in
+minutes rather than at the first scheduled run. That resource is created with the stack, and by an
+update that switches its agent on.
+
+CloudFormation sends this handler an Update only when one of the resource's properties changes, and
+both of them (ServiceToken and TargetFunctionArn) are function ARNs that a new release's code does not
+change, so an ordinary update, a move to a new release included, starts no run. The handler invokes on
+Update too, for the rare update that does change one.
 
 A custom resource handler for the agents template's <Agent>FirstRun resources. It answers
 CloudFormation itself, because the python3.12 runtime has no cfnresponse module. Best effort: any
@@ -30,7 +36,8 @@ def _respond(event, context, status):
 
 
 def handler(event, context):
-    # Asynchronously invoke the target agent once on create and update.
+    # Asynchronously invoke the target agent once on Create, and on an Update (see the docstring for
+    # when CloudFormation sends one).
     if event["RequestType"] in ("Create", "Update"):
         try:
             boto3.client("lambda").invoke(

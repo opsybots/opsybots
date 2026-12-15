@@ -36,7 +36,6 @@ def _fake_run():
 
 def test_handler_writes_and_returns(monkeypatch):
     monkeypatch.setenv("FINDINGS_BUCKET", "opsybots-agent-findings")
-    monkeypatch.delenv("SLACK_SECRET_ARN", raising=False)
     monkeypatch.delenv("SCAN_ROLE_ARN", raising=False)
 
     class _Sess:

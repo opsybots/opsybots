@@ -4,11 +4,10 @@ A fleet of scheduled AI agents that keep an AWS account healthy, scanning on a s
 **cost waste**, **IAM risk**, **security posture**, **infrastructure drift**, **reliability gaps**,
 **performance gaps**, **commitment posture** (Savings Plans and Reserved Instances), and
 **end-of-support risk**, and publishing structured findings to S3. Findings are read straight from
-S3, reviewed in the **OpsyBots dashboard**, which runs in your own AWS account, or pushed to
-**Slack** (optional, per-agent).
+S3 or reviewed in the **OpsyBots dashboard**, which runs in your own AWS account.
 
-Everything is **prefix-driven**, a single `resource_prefix` names every resource, so one deployment
-never collides with another (`opsybots` is the default; pick your own). Inference runs on **Amazon
+Everything is **prefix-driven**, a single prefix (the agents template's `ResourcePrefix`) names every
+resource, so one deployment never collides with another (`opsybots` is the default; pick your own). Inference runs on **Amazon
 Bedrock** rather than the direct Anthropic API, keeping data inside the AWS account boundary; the
 agents are strictly read-only against the scanned account. A free-text `ORG_CONTEXT` describes your
 deployment to the model and shapes its compliance-severity reasoning (e.g. a HIPAA-regulated org sets
@@ -36,15 +35,15 @@ it accordingly); the default is compliance-neutral.
   classifies, prioritizes, and narrates. Counts and dollar figures are computed in Python and are
   never trusted to the LLM.
 - **One uniform output contract** (the v1.0 schema) so every agent's findings flow into the same
-  S3 bucket, and the optional Slack format, with zero per-agent special-casing.
+  S3 bucket with zero per-agent special-casing.
 - **Auditable and reversible.** Findings are immutable records in S3; suppressions are an explicit,
-  versioned config file; deploys are pinned container images rolled back with a one-line tfvar change.
+  versioned config file; every stack runs one pinned, signed release (its `ArtifactVersion`).
 
 ## The fleet
 
 Nine agents, grouped by the AWS Well-Architected pillar they report against. Each runs on its
-own EventBridge schedule, set in Terraform. The **Runs** column is each stack's default
-`schedule_expression`; change it per agent to suit your account.
+own EventBridge schedule, which the agents template sets. The **Runs** column is that schedule; the
+OpsyBots dashboard can change it per agent to suit your account.
 
 ### Cost
 
@@ -75,7 +74,7 @@ own EventBridge schedule, set in Terraform. The **Runs** column is each stack's 
 | **Drift Watcher** (`drift-watcher`) | Resources that appeared or disappeared since the last snapshot. No LLM, pure existence diff | per-region | daily |
 | **Sunset Scanner** (`sunset-scanner`) | Deprecated runtimes, end-of-life engines, expiring certificates, forced maintenance | per-region | weekly (Mon) |
 
-Agents scan the account across the regions you configure (`scanned_regions`). Every agent except
+Agents scan the account across the regions you configure (the template's `Regions`). Every agent except
 Drift Watcher sends its candidate findings through Bedrock for classification and narration;
 Drift Watcher is deterministic end to end.
 
@@ -85,17 +84,16 @@ Drift Watcher is deterministic end to end.
 
 ```mermaid
 flowchart TD
-    EB["EventBridge schedules<br/>(per region, or one account-global<br/>rule for iam-auditor / commitment-scanner)"] -->|"{region} or {}"| LH
-    KMSEV["KMS key-deletion event<br/>(CloudTrail → EventBridge)"] -->|alert| LH
+    EB["EventBridge schedule<br/>(one rule per agent)"] --> LH
+    KMSEV["Findings key deletion<br/>(CloudTrail → EventBridge)"] -->|email| SNS["SNS: &lt;prefix&gt;-findings-key-alerts"]
 
-    subgraph LAMBDA["Agent Lambda, container image from ECR"]
-        LH["lambda_handler"] --> SCAN["Deterministic scanners<br/>(read-only boto3)"]
+    subgraph LAMBDA["Agent Lambda, a signed zip from the artifact bucket"]
+        LH["lambda_handler<br/>(each region in REGIONS, or once<br/>for iam-auditor / commitment-scanner)"] --> SCAN["Deterministic scanners<br/>(read-only boto3)"]
         SCAN -->|candidate findings| LLM["Strands Agent on Bedrock<br/>Claude Sonnet 4.6, classify · drop · narrate"]
         LLM --> SUP["Apply suppressions<br/>(_config/&lt;agent&gt;/suppressions.json)"]
     end
 
     SUP --> S3[("S3: &lt;prefix&gt;-agent-findings<br/>KMS-encrypted · hive-partitioned")]
-    SUP --> SLACK["Slack (optional, per-agent channel)"]
 
     S3 --> READ["Read findings: dashboard / direct S3 / CLI"]
     READ -->|"PutObject (suppressions only)"| S3
@@ -120,21 +118,20 @@ flowchart TD
    is appended.
 4. **Mechanical headline**: counts and `$/mo` totals are computed in Python and concatenated with
    the LLM narrative.
-5. **Persist + (optionally) notify** (`lambda_handler.py`): write the run to S3 (KMS,
-   hive-partitioned), the system of record. If a Slack webhook is configured (`SLACK_SECRET_ARN`),
-   also post a digest to the agent's channel; with it unset, findings are read straight from S3.
+5. **Persist** (`lambda_handler.py`): write the run to S3 (KMS, hive-partitioned), the system of
+   record.
 
-iam-auditor and commitment-scanner run account-global (one run, no `region` in the trigger
-payload); drift-watcher skips the LLM step entirely, since its scanner is a deterministic
+iam-auditor and commitment-scanner run account-global (one run, whatever `Regions` lists);
+drift-watcher skips the LLM step entirely, since its scanner is a deterministic
 existence diff; otherwise the shape is identical across agents.
 
 ### What's shared vs. per-agent
 
-`shared/opsybots_agents/` is the plumbing: `schema`, `severity` helpers, `s3_writer`, `slack`
-(with per-agent `SlackConfig`), `suppressions` + a `suppress_cli` factory, `config` (org-context),
-`session` (cross-account), and an evidence-spillover writer. **Change behavior there, not per-agent.**
-Each agent owns only its `scanners.py`, its system prompt + severity rubric, and thin
-`slack.py`/`suppress.py` wrappers.
+`shared/opsybots_agents/` is the plumbing: `schema`, `severity` helpers, `s3_writer`,
+`suppressions` + a `suppress_cli` factory, `config` (org-context), `session` (cross-account),
+`multiregion` (the per-region fan-out), and an evidence-spillover writer. **Change behavior there,
+not per-agent.** Each agent owns only its `scanners.py`, its system prompt + severity rubric, and a
+thin `suppress.py` wrapper.
 
 Three of the nine agents, for illustration; the same shape holds across the rest of the fleet:
 
@@ -143,7 +140,6 @@ Three of the nine agents, for illustration; the same shape holds across the rest
 | Severity rubric | `$/mo` bands | risk-based | posture + compliance bump |
 | Compliance-bump cap | `high` | `critical` | `critical` |
 | Runner entrypoint | `run_region` | `run_account` | `run_region` |
-| Slack dollar impact | yes | no | no |
 
 ### Output schema (the v1.0 contract)
 
@@ -162,17 +158,18 @@ The OpsyBots dashboard keeps a hand-written **Zod mirror** of this schema, so th
 
 ### AWS infrastructure
 
-- **Compute:** Lambda (container images from ECR). Fargate is the escape hatch for any future agent
-  that needs >15 min.
-- **Trigger:** EventBridge schedules (one rule per agent per region; iam-auditor and
-  commitment-scanner instead run a single account-global rule). A KMS `ScheduleKeyDeletion`
-  event also routes into the cost-watchdog Lambda, which fans out a Slack alert.
-- **Storage:** one shared `<prefix>-agent-findings` S3 bucket, KMS CMK `alias/<prefix>-agent-findings`.
-- **Interface:** findings are read from S3, via the OpsyBots dashboard, a direct S3 read, or the
-  suppression CLI below.
-- **Notifications (optional):** per-agent Slack webhooks in Secrets Manager (`<prefix>/slack/<agent>`),
-  each scoped so an agent can read only its own. Leave `SLACK_SECRET_ARN` unset to read findings from S3 only.
-- **IaC:** Terraform with S3 remote state + DynamoDB locking.
+- **Compute:** Lambda, one function per agent, running a signed zip on the managed `python3.12`
+  runtime. Fargate is the escape hatch for any future agent that needs >15 min.
+- **Trigger:** EventBridge schedules, one rule per agent. A run covers every region in the template's
+  `Regions` (iam-auditor and commitment-scanner run once for the account). A KMS
+  `ScheduleKeyDeletion` of the findings key is emailed through the SNS topic
+  `<prefix>-findings-key-alerts`.
+- **Storage:** one `<prefix>-agent-findings` S3 bucket per scanned account, KMS CMK
+  `alias/<prefix>-agent-findings`.
+- **Interface:** findings are read from S3, via the OpsyBots dashboard or a direct S3 read; the
+  suppression CLI below manages suppressions.
+- **IaC:** one CloudFormation stack per scanned account, from `cloudformation/opsybots-onboarding.yaml`
+  (see [DEPLOY.md](DEPLOY.md)).
 
 ---
 
@@ -184,21 +181,21 @@ agents/<name>/             # one uv-managed Python project per agent (nine: cost
                             # commitment-scanner, sunset-scanner, threat-scanner)
   src/<name>/              # runner.py · lambda_handler.py always; scanners.py or a scanners/ package
                             # (drift-watcher has neither: diff.py/inventory.py/snapshot.py instead, no
-                            # LLM step); agent.py for the eight LLM agents; slack.py for two
-                            # (cost-watchdog, commitment-scanner); suppress.py for eight of nine
-                            # (commitment-scanner has none yet, see "Managing suppressions" below)
+                            # LLM step); agent.py for the eight LLM agents; suppress.py for eight of
+                            # nine (commitment-scanner has none yet, see "Managing suppressions" below)
   tests/                   # pytest
-  Dockerfile               # Lambda python:3.12 base, BUILD CONTEXT = repo root
-shared/opsybots_agents/   # shared lib (schema, severity, s3_writer, slack, suppressions, suppress_cli, config, session, evidence_writer)
+shared/opsybots_agents/   # shared lib (schema, severity, s3_writer, suppressions, suppress_cli, config, session, multiregion, evidence_writer)
+cloudformation/            # opsybots-onboarding.yaml (the agents) and opsybots-dashboard.yaml (the dashboard's install)
+tools/build-artifacts/     # the deterministic zip builder for the agents' Lambdas
+tools/release/             # the release tooling: build, sign, publish, reproduce
 terraform/
   bootstrap/               # local state, state bucket + lock table only (apply once, never touch)
-  shared/                  # S3 bucket, KMS CMK, cost-watchdog ECR repo, Slack secrets
-  <agent>/                 # IAM role, ECR repo, Lambda, EventBridge schedule(s)
+  artifacts/               # the per-region buckets a release publishes the zips and templates to
 ```
 
 There is **no top-level task runner**, but there is a top-level `uv` workspace: a root `pyproject.toml`
 plus a committed `uv.lock` resolve the agents and the shared lib together, rather than each independently.
-Per-agent tests, linting and deploys stay independent, and each Terraform stack is applied on its own.
+Per-agent tests and linting stay independent; the agents deploy together, through one template.
 Changing a dependency means editing the agent's `pyproject.toml` floor and running `make lock`, which
 regenerates `uv.lock` and every `agents/<id>/requirements.lock.txt`.
 
@@ -220,10 +217,9 @@ provider versions. After cloning, `terraform init -backend-config=…` pulls liv
 ## Prerequisites
 
 - **Python 3.12** and [**uv**](https://docs.astral.sh/uv/)
-- **Docker** (for building Lambda images; builds target `linux/amd64`)
-- **Terraform ≥ 1.6**
-- **AWS credentials** for the target account (the deploying principal should be able to assume each
-  agent role, so local runs exercise the exact Lambda policy)
+- **Docker**, only to rebuild a release's zips (`tools/release/build.sh`)
+- **Terraform ≥ 1.6**, only for the two stacks under `terraform/`
+- **AWS credentials** for the account you scan; a local run uses them, read-only
 - **Bedrock access** to Claude Sonnet 4.6 (and Claude Haiku 4.5 if you run `MODEL_TIER=economy`)
   in the geography your deploy region belongs to. Agents invoke `<geo>.anthropic.claude-sonnet-4-6`,
   where `<geo>` is `us`, `eu`, `au` or `jp` per `REGION_TO_GEO` in
@@ -297,49 +293,18 @@ ships no `suppress.py`, so there is no CLI yet to author them for it.)
 
 ---
 
-## Build & deploy
+## Deploy
 
-Images **build with the repo root as the Docker context** (the Dockerfile COPYs both `shared/` and
-the agent source into `LAMBDA_TASK_ROOT`), resource names derive from `var.resource_prefix`, and the
-common steps are wrapped by the [`Makefile`](Makefile). Full walk-through: **[DEPLOY.md](DEPLOY.md)**.
+The agents are deployed by one CloudFormation template, `cloudformation/opsybots-onboarding.yaml`:
+one stack per AWS account you scan, which runs each agent you select as a signed zip Lambda on its
+schedule. The OpsyBots dashboard normally launches it. **[DEPLOY.md](DEPLOY.md)** covers its
+parameters, launching it by hand, running a copy of a release or a build you re-sign, and checking
+the first run.
 
-```bash
-make image  AGENT=cost-watchdog PREFIX=<prefix> IMAGE_TAG=<version>   # docker build (repo-root context, linux/amd64) + ECR push
-make deploy AGENT=cost-watchdog IMAGE_TAG=<version>                   # terraform apply (reads terraform.tfvars)
-```
-
-Always pin `IMAGE_TAG` to an explicit version for prod. **Rollback is then just re-deploying the
-previous tag.**
-
-### Terraform state & apply order
-
-State lives in an S3 backend with DynamoDB locking. The bucket + lock table are named
-`<prefix>-terraform-state` / `<prefix>-terraform-locks`; the deployable stacks find them via a
-gitignored partial-backend file (`terraform/backend.hcl`), so `terraform init` needs
-`-backend-config=../backend.hcl`. See [DEPLOY.md](DEPLOY.md).
-
-Apply order, **one-time bring-up:**
-
-1. `terraform/bootstrap/`: creates the state bucket + lock table (local state; apply once, never touch again).
-2. `terraform/shared/`: S3 findings bucket, KMS CMK, cost-watchdog ECR repo, Slack secrets.
-3. `terraform/<agent>/`: IAM role, ECR repo (every agent owns its own except cost-watchdog, which
-   uses the one in `shared`), Lambda, EventBridge schedules.
-
-The `shared` stack's outputs (`findings_kms_key_arn`, `ecr_repository_url`,
-`slack_webhook_secret_arn_<agent>`) go into each agent stack's `terraform.tfvars`.
-
-```bash
-terraform -chdir=terraform/<agent> plan    # routine: should show "No changes" if HEAD matches deploy
-```
-
-### Slack is optional
-
-Leave `SLACK_SECRET_ARN` unset (the Terraform var blank) to read findings from S3 only, the agents skip
-Slack entirely. To wire it up: create a channel + incoming webhook, add a `slack_webhook_url_<agent>`
-variable + secret + output to `terraform/shared/main.tf`, `apply` with a temporary tfvars file, pass
-the resulting secret ARN into the agent stack, then delete the tfvars file. Existing secret versions
-carry `lifecycle.ignore_changes = [secret_string]`, so rotate a URL with
-`aws secretsmanager put-secret-value` rather than a plain apply.
+A release builds the zips with `tools/build-artifacts/build_artifacts.py`, inside the digest-pinned
+image `tools/release/build.sh` uses, signs them with AWS Signer, and publishes them with the template
+to the artifact bucket of every home region. A stack runs one release, its `ArtifactVersion`, and
+moves to a newer one only through a stack update.
 
 ---
 
@@ -349,14 +314,12 @@ These have bitten before:
 
 - **The LLM never emits counts or dollar totals.** It hallucinates them. Structured output is
   qualitative only; all counts/`$/mo` are computed in Python. Keep the system prompts enforcing this.
-- **Build images for `linux/amd64`.** The Lambdas run x86_64; an arm64 image (e.g. built on Apple
-  Silicon without `--platform`) fails at startup with `Runtime.InvalidEntrypoint`. The Makefile pins it.
 - **Bedrock IAM needs the inference-profile ARN *and* the underlying foundation-model ARNs**, in
   every region the deploy region's geography fans out to (`GEO_DESTINATIONS` in
   `opsybots_agents/inference.py`), a `us.*` profile fans out to three US regions, an `eu.*` one to
   six EU regions.
-- **Local dev runs through the Lambda role** (each role's trust policy allows the configured dev
-  principal to assume it), so any over-permission surfaces as `AccessDenied` before deploy.
+- **A local run uses your own credentials, not the agent's role**, so a permission the template's
+  role lacks shows up only in a deployed run.
 - **The security-scanner (Guardrail Auditor) compliance bump reads tags, not just names**
   (`Compliance=HIPAA`); `looks_phi_adjacent` checks both.
 - **CloudTrail multi-region checks need `includeShadowTrails=True`**, or a trail created elsewhere
@@ -371,18 +334,20 @@ These have bitten before:
 
 Mirror an existing one: a new `agents/<name>/` uv project depending on `opsybots-agents` via
 `[tool.uv.sources]`; an agent-specific `scanners.py`, system prompt, and severity rubric; a
-`lambda_handler` that builds its `SlackConfig`; a repo-root-context `Dockerfile`; and a
-`terraform/<name>/` stack (read-only IAM + write to `agent_id=<name>/*`, its own ECR repo, Lambda,
-schedule). Provision a Slack webhook secret in `terraform/shared/` if you want notifications. **Do a
-Cost-Explorer / discovery pass against the target account first**: a spec's service list is reliably
-incomplete.
+`lambda_handler` with the `handler_multiregion` entrypoint the template calls; the agent's resources
+in `cloudformation/opsybots-onboarding.yaml` (a `Deploy<Agent>` parameter and its condition, a
+read-only role that writes only its own `agent_id=<name>/` findings, a log group, a signed function
+and its schedule); and one entry in `agents.manifest.json`. `make sync-agents` and `make lock`
+regenerate what derives from the manifest, and `make check-agents` fails on anything still missing.
+**Do a Cost-Explorer / discovery pass against the target account first**: a spec's service list is
+reliably incomplete.
 
 ## Cost
 
-Cost scales with how many agents and regions you enable, not a fixed number. Secrets Manager runs
-about $0.40/month per Slack webhook you wire up (one per agent, all optional, up to nine); Bedrock
-token spend is the larger driver and grows with the number of agents and regions scheduled. Lambda
-compute and S3 storage stay in the pennies regardless of fleet size.
+Cost scales with how many agents and regions you enable, not a fixed number. Bedrock token spend
+is the main driver and grows with the number of agents and regions scheduled. Each scanned account
+also holds one KMS customer-managed key for its findings, and Lambda compute and S3 storage stay in
+the pennies regardless of fleet size.
 
 ## Further reading
 

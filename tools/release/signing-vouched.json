@@ -3102,6 +3102,333 @@
           "jobId": "ffdc70c4-9924-4ccb-99f3-67c8f5893989"
         }
       ]
+    },
+    {
+      "runId": 49367099115,
+      "version": "v1.1.0",
+      "line": "1.1",
+      "commit": "f0f0949e1aabeaeab3e70afda479f86381ab91ab",
+      "headBranch": "main",
+      "event": "workflow_dispatch",
+      "path": ".github/workflows/release.yml",
+      "actorId": 1034048,
+      "triggeringActorId": 1034048,
+      "conclusion": "success",
+      "vouchedOn": "2026-12-14",
+      "jobs": [
+        {
+          "region": "ap-northeast-1",
+          "jobId": "396072c6-4cd3-4427-97cb-12ea8973b731"
+        },
+        {
+          "region": "ap-northeast-1",
+          "jobId": "490fde6d-dfb4-4974-a8a2-82dfdbac8b25"
+        },
+        {
+          "region": "ap-northeast-1",
+          "jobId": "55923a90-cd9a-4929-b2f9-52bbdb845b12"
+        },
+        {
+          "region": "ap-northeast-1",
+          "jobId": "6d6a3e31-7fcf-4572-9a82-c28a77bfa4ff"
+        },
+        {
+          "region": "ap-northeast-1",
+          "jobId": "8f767647-cdf5-4fc5-b6d5-1f198520dd21"
+        },
+        {
+          "region": "ap-northeast-1",
+          "jobId": "92f63314-064d-40b0-a23f-f3aa6d0780e4"
+        },
+        {
+          "region": "ap-northeast-1",
+          "jobId": "a314b976-50db-47ec-bf48-8fe756fa5e0c"
+        },
+        {
+          "region": "ap-northeast-1",
+          "jobId": "ca0c8080-4dd7-4ac6-9dc8-e8534e2dbd34"
+        },
+        {
+          "region": "ap-northeast-1",
+          "jobId": "cbc7af7a-7402-4633-b567-39632d4b2c14"
+        },
+        {
+          "region": "ap-northeast-1",
+          "jobId": "ccfcc96d-b1ab-4026-b287-193d9eb04151"
+        },
+        {
+          "region": "ap-northeast-1",
+          "jobId": "dce18ddc-08b4-4cb3-87da-c03eb870b5a4"
+        },
+        {
+          "region": "ap-northeast-1",
+          "jobId": "f50ae6af-250d-43ff-9639-6ff79fae0358"
+        },
+        {
+          "region": "ap-northeast-1",
+          "jobId": "fa3ab3f2-53e0-4aac-b092-e4088e02cac8"
+        },
+        {
+          "region": "ap-southeast-2",
+          "jobId": "0d864604-cd0a-499d-8162-be1e279a9806"
+        },
+        {
+          "region": "ap-southeast-2",
+          "jobId": "172a90ed-ffff-47a1-ab5e-94d15c3644a4"
+        },
+        {
+          "region": "ap-southeast-2",
+          "jobId": "39a4233c-15e7-4392-8a1b-7e2db803610c"
+        },
+        {
+          "region": "ap-southeast-2",
+          "jobId": "3c5bd66d-fa34-40c1-9cb6-94feaebf4723"
+        },
+        {
+          "region": "ap-southeast-2",
+          "jobId": "6f62460a-4332-4dfd-bbf7-20d1950cc1f9"
+        },
+        {
+          "region": "ap-southeast-2",
+          "jobId": "74cb395d-ffce-48d2-b309-8493d5354216"
+        },
+        {
+          "region": "ap-southeast-2",
+          "jobId": "9f463658-753e-4109-9415-633f81a763cc"
+        },
+        {
+          "region": "ap-southeast-2",
+          "jobId": "ab37e2d7-7aee-4c68-a2e3-3f1c88045afb"
+        },
+        {
+          "region": "ap-southeast-2",
+          "jobId": "bf37dc17-17a7-4c25-8c8b-6215528ad65d"
+        },
+        {
+          "region": "ap-southeast-2",
+          "jobId": "c96e8dc3-d5df-4230-8470-9f939700f8f5"
+        },
+        {
+          "region": "ap-southeast-2",
+          "jobId": "cedafdd9-acdc-4170-a2bf-a409b36916b7"
+        },
+        {
+          "region": "ap-southeast-2",
+          "jobId": "e7dc8c1b-6b98-46ef-9df8-76c35ed33e8c"
+        },
+        {
+          "region": "ap-southeast-2",
+          "jobId": "fa8bb85f-e572-40e1-b776-376d716c7ab1"
+        },
+        {
+          "region": "eu-central-1",
+          "jobId": "0423af64-837b-40ea-8307-9ea0a83a7975"
+        },
+        {
+          "region": "eu-central-1",
+          "jobId": "0da5571b-1803-4ad0-ab9a-7e7bd7b13481"
+        },
+        {
+          "region": "eu-central-1",
+          "jobId": "1964c4ce-2dae-448a-a2f5-2570c7007b10"
+        },
+        {
+          "region": "eu-central-1",
+          "jobId": "6d778e46-a16b-48d6-bc9e-7b6bb515f531"
+        },
+        {
+          "region": "eu-central-1",
+          "jobId": "858b528e-4bfd-4fab-88cf-9611783e2a3e"
+        },
+        {
+          "region": "eu-central-1",
+          "jobId": "91773a9e-802f-4cd8-9a70-1cd9fb9c74ac"
+        },
+        {
+          "region": "eu-central-1",
+          "jobId": "9d5b18ad-4b1f-4c59-886e-9970cd5c0f52"
+        },
+        {
+          "region": "eu-central-1",
+          "jobId": "9f25de19-dd0b-4b31-a3fd-9c20a31a6479"
+        },
+        {
+          "region": "eu-central-1",
+          "jobId": "a6629b1f-e836-4f05-8b81-1032a5b2df50"
+        },
+        {
+          "region": "eu-central-1",
+          "jobId": "c4ab7ad4-365c-4bc5-8413-4939cac420a5"
+        },
+        {
+          "region": "eu-central-1",
+          "jobId": "cd701016-0486-47f9-8483-0173800f5f0e"
+        },
+        {
+          "region": "eu-central-1",
+          "jobId": "f55be131-537f-413b-a82c-4be95acc9044"
+        },
+        {
+          "region": "eu-central-1",
+          "jobId": "fbacebe1-0929-4f9d-9384-d039195dee5b"
+        },
+        {
+          "region": "eu-west-1",
+          "jobId": "4c55f2aa-3a85-4384-84e2-1774dab679c8"
+        },
+        {
+          "region": "eu-west-1",
+          "jobId": "501b6e0b-a2f3-4dff-a9f3-cf3fcc4352b8"
+        },
+        {
+          "region": "eu-west-1",
+          "jobId": "6425d9fb-df27-40f8-94c7-ad73f8ac6c12"
+        },
+        {
+          "region": "eu-west-1",
+          "jobId": "7bad5987-57f6-4324-a59b-88f77cda5912"
+        },
+        {
+          "region": "eu-west-1",
+          "jobId": "7c6944ff-b6f3-41ea-aee9-af018658a286"
+        },
+        {
+          "region": "eu-west-1",
+          "jobId": "9a0b81c3-4baa-4401-aa89-9ee87988fd84"
+        },
+        {
+          "region": "eu-west-1",
+          "jobId": "a8804e48-b7a5-4bf8-8b28-8eee3bf25256"
+        },
+        {
+          "region": "eu-west-1",
+          "jobId": "aa90fcb8-bc45-419c-acc4-87353a298f22"
+        },
+        {
+          "region": "eu-west-1",
+          "jobId": "b57c1b4b-3762-4fc8-9f32-ae24b9c66f23"
+        },
+        {
+          "region": "eu-west-1",
+          "jobId": "c6093af0-55d1-43ee-a7e4-d7a7534387d5"
+        },
+        {
+          "region": "eu-west-1",
+          "jobId": "d3a16d4f-3106-43b7-945b-e2c1663a6f0c"
+        },
+        {
+          "region": "eu-west-1",
+          "jobId": "dfefed6a-3c72-45ff-b4ff-3ce4441eb86a"
+        },
+        {
+          "region": "eu-west-1",
+          "jobId": "e403d581-4b16-4f5e-ab6e-8fdab63fc4f5"
+        },
+        {
+          "region": "us-east-1",
+          "jobId": "0a74a1ef-4b4c-4f8e-92d2-faa2c55a1fdb"
+        },
+        {
+          "region": "us-east-1",
+          "jobId": "16282d13-ce86-4010-9f47-e4bd83984d34"
+        },
+        {
+          "region": "us-east-1",
+          "jobId": "19f6ad03-b7ea-4a1f-9b05-15277f17fdd7"
+        },
+        {
+          "region": "us-east-1",
+          "jobId": "41b6ada5-a613-41bb-8c6d-5ed53defa673"
+        },
+        {
+          "region": "us-east-1",
+          "jobId": "5d233dcc-46b3-4d2a-899e-17ea33073c96"
+        },
+        {
+          "region": "us-east-1",
+          "jobId": "718425b9-a644-44b2-906a-bf489542262c"
+        },
+        {
+          "region": "us-east-1",
+          "jobId": "75a5f9e7-afa0-429d-9fd3-48a745a94da4"
+        },
+        {
+          "region": "us-east-1",
+          "jobId": "89de9b7c-21bd-4c74-86d8-b76f04da0630"
+        },
+        {
+          "region": "us-east-1",
+          "jobId": "9353d97f-fcfc-4f8f-afa8-ba9dc290e3ba"
+        },
+        {
+          "region": "us-east-1",
+          "jobId": "962d9ab0-32e6-4583-bbe4-6963f956b008"
+        },
+        {
+          "region": "us-east-1",
+          "jobId": "a469be83-60ce-4a03-a3c5-9dba0e04af4c"
+        },
+        {
+          "region": "us-east-1",
+          "jobId": "b0d90862-1888-4b0b-bbc0-dd04daa2a3d2"
+        },
+        {
+          "region": "us-east-1",
+          "jobId": "d90c35d7-9782-49ef-96c7-d39776255027"
+        },
+        {
+          "region": "us-west-2",
+          "jobId": "000f1547-1ce9-4765-b516-fd9a882d4337"
+        },
+        {
+          "region": "us-west-2",
+          "jobId": "015021e8-5d34-4d30-802c-ec5be235f3e1"
+        },
+        {
+          "region": "us-west-2",
+          "jobId": "084d75d0-d8c0-4f4e-8e9f-4c5aba45d7c0"
+        },
+        {
+          "region": "us-west-2",
+          "jobId": "0e9ef734-fd6a-4537-ab52-649f0dcd2396"
+        },
+        {
+          "region": "us-west-2",
+          "jobId": "326351bc-2ea3-4bf4-ab5c-53cfa2ddb4cc"
+        },
+        {
+          "region": "us-west-2",
+          "jobId": "3ae8d8bd-5119-4448-9fb3-51f3b67bdb13"
+        },
+        {
+          "region": "us-west-2",
+          "jobId": "45e31bcd-dcbc-4aee-b3c3-c9dd8e84e8a3"
+        },
+        {
+          "region": "us-west-2",
+          "jobId": "72c16f2a-dd95-4782-9567-07fce5c1b277"
+        },
+        {
+          "region": "us-west-2",
+          "jobId": "b8d1af0f-878f-4c45-8e30-c6617f32b118"
+        },
+        {
+          "region": "us-west-2",
+          "jobId": "bde21be2-bac4-4c43-a258-b7534edec143"
+        },
+        {
+          "region": "us-west-2",
+          "jobId": "c742547b-255d-425c-a5eb-746c1fa884d2"
+        },
+        {
+          "region": "us-west-2",
+          "jobId": "d8e7a239-c27b-418d-a119-c4c8cacb33fe"
+        },
+        {
+          "region": "us-west-2",
+          "jobId": "f766ac42-6c87-43ff-a61c-3c26cdd15064"
+        }
+      ]
     }
   ]
 }

@@ -35,7 +35,6 @@ ENV_ABSENT_OK: dict[str, str] = {
     "SCAN_ROLE_ARN": "the cross-account hook; unset means scan this account with ambient creds",
     "SCAN_EXTERNAL_ID": "only meaningful alongside SCAN_ROLE_ARN",
     "DEFAULT_REGION": "fallback when an event has no region; handler_multiregion always passes one",
-    "SLACK_SECRET_ARN": "the optional Slack notifier; unset means no Slack post",
 }
 
 #: Shared helpers that read a variable on the caller's behalf: callable name -> variable.

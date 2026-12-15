@@ -92,7 +92,7 @@ Parameters:
     Description: Names every resource; findings bucket is <prefix>-agent-findings.
   ArtifactVersion:
     Type: String
-    Default: v1.1.0
+    Default: v1.2.0
     Description: Pinned agent artifact version under s3://opsybots-artifacts-<region>/agents/.
   OrgContext:
     Type: String
@@ -543,8 +543,14 @@ Resources:
                   - "wafv2:Get*"
                   - "wafv2:List*"
                   # ListResourcesForWebACL needs the owning service's own read permission per
-                  # resource type; AgentCore Gateway is the one this role could not resolve.
+                  # resource type (_WAF_ASSOCIATION_READS in the scanner). Load balancers,
+                  # Verified Access and Amplify are covered by the Describe* and List* grants.
                   - "bedrock-agentcore:GatewayListResourcesForWebACL"
+                  - "cognito-idp:ListResourcesForWebACL"
+                  - "apprunner:ListAssociatedServicesForWebAcl"
+                  - "appsync:ListResourcesForWebACL"
+                  - "elasticloadbalancing:ListProxyWafAssociations"
+                  - "amplifygen3:ListResourcesForWebACL"
                   - "cloudfront:ListDistributions"
                   - "acm-pca:List*"
                   - "acm-pca:Describe*"

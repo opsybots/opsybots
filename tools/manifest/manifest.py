@@ -25,13 +25,13 @@ class Agent:
     # The scan depths this agent runs at, when it has more than one (#310). Only
     # security-scanner does: ("tier1", "full"). Empty for every other agent, meaning one tier.
     #
-    # Declared rather than derived because it CANNOT be derived. The values live in three
-    # places that no single read can reconcile: the runner's PlannedScan tiers, the per-agent
-    # Terraform rules, and the CFN template's schedules. The rule NAMES are not a usable
+    # Declared rather than derived because it CANNOT be derived. The values live in
+    # places that no single read can reconcile: the runner's PlannedScan tiers and the CFN
+    # template's schedules. The rule NAMES are not a usable
     # source either -- "<prefix>-security-scanner-tier1-us-east-1" and
     # "<prefix>-cost-watchdog-us-east-1" have the same shape, so nothing distinguishes a tier
     # suffix from a region one. check-agents Check 13 is what ties the declaration to the
-    # schedules in BOTH deploy tracks and to the runner's own tier registry.
+    # schedules in the onboarding template and to the runner's own tier registry.
     scan_modes: tuple[str, ...] = ()
 
 

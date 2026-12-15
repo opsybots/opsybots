@@ -153,20 +153,27 @@ REGIONAL_ACL = "arn:aws:wafv2:us-east-1:111122223333:regional/webacl/my-acl/xyz"
 
 
 class _FakeWafv2WithErrors(_FakeWafv2):
-    def __init__(self, acls, resources_for_arn=None, errors=(), code="AccessDeniedException"):
+    def __init__(
+        self, acls, resources_for_arn=None, errors=(), code="AccessDeniedException", message=None
+    ):
         super().__init__(acls, resources_for_arn)
         self._errors = set(errors)  # resource types that raise
         self._code = code
+        self._message = message
 
     def list_resources_for_web_acl(self, WebACLArn, ResourceType):
         if ResourceType in self._errors:
-            raise ClientError({"Error": {"Code": self._code}}, "ListResourcesForWebACL")
+            self.list_resources_calls.append((WebACLArn, ResourceType))
+            error = {"Code": self._code}
+            if self._message is not None:
+                error["Message"] = self._message
+            raise ClientError({"Error": error}, "ListResourcesForWebACL")
         return super().list_resources_for_web_acl(WebACLArn, ResourceType)
 
 
 @pytest.mark.parametrize(
     "resource_type",
-    ["VERIFIED_ACCESS_INSTANCE", "AGENTCORE_GATEWAY"],
+    ["VERIFIED_ACCESS_INSTANCE", "AGENTCORE_GATEWAY", "ELB_PROXY"],
 )
 def test_regional_association_via_a_newly_queried_resource_type(resource_type):
     """Three of the eight ResourceType values ListResourcesForWebACL accepts were never
@@ -199,7 +206,7 @@ def test_an_unreadable_resource_type_makes_the_regional_acl_unknown_not_waste():
     )
     with capture_refusals() as unread:
         assert scan_unassociated_waf_acls("us-east-1", wafv2, scope="REGIONAL") == []
-    assert unread == {"wafv2:ListResourcesForWebACL": 1}
+    assert unread == {"bedrock-agentcore:GatewayListResourcesForWebACL": 1}
 
 
 def test_a_throttled_resource_type_query_raises():
@@ -250,4 +257,127 @@ def test_an_unreadable_amplify_query_makes_the_cloudfront_acl_unknown():
             )
             == []
         )
-    assert unread == {"wafv2:ListResourcesForWebACL": 1}
+    assert unread == {"amplify:ListResourcesForWebACL": 1}
+
+
+# The permission ListResourcesForWebACL checks besides wafv2's own, per resource type, from "Permissions
+# for ListResourcesForWebACL" in the WAF Developer Guide. A refusal names the protected resource's own
+# service action, because the role already grants wafv2:List* and that is what an operator must add.
+# On v1.1.0 every Cognito and App Runner refusal was recorded as wafv2:ListResourcesForWebACL.
+REGIONAL_READS = {
+    "APPLICATION_LOAD_BALANCER": "elasticloadbalancing:DescribeWebACLAssociation",
+    "API_GATEWAY": "wafv2:ListResourcesForWebACL",
+    "APPSYNC": "appsync:ListResourcesForWebACL",
+    "COGNITO_USER_POOL": "cognito-idp:ListResourcesForWebACL",
+    "APP_RUNNER_SERVICE": "apprunner:ListAssociatedServicesForWebAcl",
+    "VERIFIED_ACCESS_INSTANCE": "ec2:DescribeVerifiedAccessInstanceWebAclAssociations",
+    "AGENTCORE_GATEWAY": "bedrock-agentcore:GatewayListResourcesForWebACL",
+    "ELB_PROXY": "elasticloadbalancing:ListProxyWafAssociations",
+}
+CLOUDFRONT_READS = {
+    "AMPLIFY": "amplify:ListResourcesForWebACL",
+    "AMPLIFY_GEN_3": "amplifygen3:ListResourcesForWebACL",
+}
+
+
+@pytest.mark.parametrize("resource_type,action", sorted(REGIONAL_READS.items()))
+def test_a_refused_regional_type_records_its_own_service_action(resource_type, action):
+    wafv2 = _FakeWafv2WithErrors(
+        acls=[{"Name": "maybe-attached", "ARN": REGIONAL_ACL}], errors={resource_type}
+    )
+    with capture_refusals() as unread:
+        assert scan_unassociated_waf_acls("us-east-1", wafv2, scope="REGIONAL") == []
+    assert unread == {action: 1}
+
+
+@pytest.mark.parametrize("resource_type,action", sorted(CLOUDFRONT_READS.items()))
+def test_a_refused_cloudfront_type_records_its_own_service_action(resource_type, action):
+    wafv2 = _FakeWafv2WithErrors(
+        acls=[{"Name": "maybe-attached", "ARN": ACL_ARN_ORPHAN}], errors={resource_type}
+    )
+    cloudfront = _FakeCloudFront([_distribution_page([])])
+    with capture_refusals() as unread:
+        found = scan_unassociated_waf_acls(
+            "us-east-1", wafv2, scope="CLOUDFRONT", cloudfront=cloudfront
+        )
+    assert found == [] and unread == {action: 1}
+
+
+def test_every_regional_and_cloudfront_type_is_queried():
+    """The whole ResourceType enum botocore accepts, split by the scope AWS allows each in."""
+    regional = _FakeWafv2(acls=[{"Name": "orphan", "ARN": REGIONAL_ACL}])
+    scan_unassociated_waf_acls("us-east-1", regional, scope="REGIONAL")
+    assert {rt for _, rt in regional.list_resources_calls} == set(REGIONAL_READS)
+    global_ = _FakeWafv2(acls=[{"Name": "orphan", "ARN": ACL_ARN_ORPHAN}])
+    scan_unassociated_waf_acls(
+        "us-east-1",
+        global_,
+        scope="CLOUDFRONT",
+        cloudfront=_FakeCloudFront([_distribution_page([])]),
+    )
+    assert {rt for _, rt in global_.list_resources_calls} == set(CLOUDFRONT_READS)
+
+
+def test_a_cloudfront_acl_attached_to_an_amplify_gen_3_app_is_not_reported():
+    wafv2 = _FakeWafv2(
+        acls=[{"Name": "gen3-acl", "ARN": ACL_ARN_ORPHAN}],
+        resources_for_arn={
+            (ACL_ARN_ORPHAN, "AMPLIFY_GEN_3"): ["arn:aws:amplifygen3:us-east-1:111122223333:app/x"]
+        },
+    )
+    cloudfront = _FakeCloudFront([_distribution_page([])])
+    assert (
+        scan_unassociated_waf_acls("us-east-1", wafv2, scope="CLOUDFRONT", cloudfront=cloudfront)
+        == []
+    )
+
+
+NOT_IN_REGION = "The resource is not supported in current region"
+
+
+def test_a_type_the_region_does_not_offer_is_an_answer_of_none():
+    """App Runner does not exist in sa-east-1, and WAF says so with WAFInvalidParameterException.
+    No resource of that type can be attached there, so the ACL is still judged on the rest: here
+    it protects nothing and is reported, and nothing is recorded as unread."""
+    wafv2 = _FakeWafv2WithErrors(
+        acls=[{"Name": "orphan", "ARN": REGIONAL_ACL}],
+        errors={"APP_RUNNER_SERVICE", "ELB_PROXY"},
+        code="WAFInvalidParameterException",
+        message=NOT_IN_REGION,
+    )
+    with capture_refusals() as unread:
+        findings = scan_unassociated_waf_acls("sa-east-1", wafv2, scope="REGIONAL")
+    assert len(findings) == 1 and findings[0].resource.ids == [REGIONAL_ACL]
+    assert unread == {}
+
+
+def test_a_type_the_region_does_not_offer_does_not_hide_an_association():
+    wafv2 = _FakeWafv2WithErrors(
+        acls=[{"Name": "attached", "ARN": REGIONAL_ACL}],
+        resources_for_arn={(REGIONAL_ACL, "API_GATEWAY"): ["arn:aws:apigateway:sa-east-1::/x"]},
+        errors={"APP_RUNNER_SERVICE"},
+        code="WAFInvalidParameterException",
+        message=NOT_IN_REGION,
+    )
+    assert scan_unassociated_waf_acls("sa-east-1", wafv2, scope="REGIONAL") == []
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "The WebACL must be in global scope (CLOUDFRONT). Check your WebACL and try again.",
+        None,
+    ],
+    ids=["wrong-scope", "no-message"],
+)
+def test_any_other_invalid_parameter_error_raises(message):
+    """Only the not-in-this-region message is an answer. Any other invalid parameter is a defect
+    in the query, and swallowing it would report a protecting ACL as waste."""
+    wafv2 = _FakeWafv2WithErrors(
+        acls=[{"Name": "maybe-attached", "ARN": REGIONAL_ACL}],
+        errors={"APP_RUNNER_SERVICE"},
+        code="WAFInvalidParameterException",
+        message=message,
+    )
+    with pytest.raises(ClientError):
+        scan_unassociated_waf_acls("us-east-1", wafv2, scope="REGIONAL")

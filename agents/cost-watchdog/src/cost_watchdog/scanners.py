@@ -751,7 +751,7 @@ def scan_rds_old_manual_snapshots(region: str, rds, age_days: int = 90) -> list[
     # Aurora storage and snapshots are CLUSTER-level constructs with their own operation, and
     # describe_db_snapshots does not return them at all, so an Aurora-only estate read as a
     # clean pass here with real snapshot spend unexamined. rds:Describe* already covers this
-    # call in both tracks, and security-scanner's public-snapshot check already pages both
+    # call in the onboarding template, and security-scanner's public-snapshot check already pages both
     # operations for the same reason.
     for page in rds.get_paginator("describe_db_cluster_snapshots").paginate(SnapshotType="manual"):
         for s in page["DBClusterSnapshots"]:
@@ -1148,6 +1148,57 @@ def _all_web_acls(wafv2, scope: str) -> list[dict]:
         seen.add(marker)
 
 
+# ListResourcesForWebACL checks a permission of the protected resource's own service as well as
+# wafv2's, a different one per resource type ("Permissions for ListResourcesForWebACL", WAF
+# Developer Guide). The role grants wafv2:List*, so a refusal names the service action an operator
+# has to add, and Check 26 holds every value here to the role. Before #903 these refusals were
+# swallowed; on v1.1.0 they all recorded wafv2:ListResourcesForWebACL, which the role has.
+_WAF_ASSOCIATION_READS: dict[str, str] = {
+    "APPLICATION_LOAD_BALANCER": "elasticloadbalancing:DescribeWebACLAssociation",
+    "API_GATEWAY": "wafv2:ListResourcesForWebACL",
+    "APPSYNC": "appsync:ListResourcesForWebACL",
+    "COGNITO_USER_POOL": "cognito-idp:ListResourcesForWebACL",
+    "APP_RUNNER_SERVICE": "apprunner:ListAssociatedServicesForWebAcl",
+    "VERIFIED_ACCESS_INSTANCE": "ec2:DescribeVerifiedAccessInstanceWebAclAssociations",
+    "AGENTCORE_GATEWAY": "bedrock-agentcore:GatewayListResourcesForWebACL",
+    "ELB_PROXY": "elasticloadbalancing:ListProxyWafAssociations",
+    "AMPLIFY": "amplify:ListResourcesForWebACL",
+    "AMPLIFY_GEN_3": "amplifygen3:ListResourcesForWebACL",
+}
+# The two scopes take disjoint types: an Amplify app's ACL must be CLOUDFRONT-scoped (Amplify Gen 3's
+# too: WAF refuses it on a REGIONAL ACL with "The WebACL must be in global scope").
+_WAF_CLOUDFRONT_TYPES = ("AMPLIFY", "AMPLIFY_GEN_3")
+_WAF_REGIONAL_TYPES = tuple(t for t in _WAF_ASSOCIATION_READS if t not in _WAF_CLOUDFRONT_TYPES)
+
+
+def _type_not_offered_in_region(err: ClientError) -> bool:
+    """WAF's answer for a resource type the region does not offer (App Runner in sa-east-1). No
+    resource of that type can be attached there, so it is an answer of none, not a refusal. Read
+    from the message because the response carries no Field; any other invalid parameter raises."""
+    error = err.response.get("Error", {})
+    return error.get("Code") == "WAFInvalidParameterException" and (
+        "not supported in current region" in (error.get("Message") or "")
+    )
+
+
+def _acl_associations(wafv2, acl_arn: str, resource_types: tuple[str, ...]) -> int | None:
+    """How many resources of `resource_types` an ACL protects, or None when a type was refused."""
+    total = 0
+    unknown = False
+    for rt in resource_types:
+        try:
+            resp = wafv2.list_resources_for_web_acl(WebACLArn=acl_arn, ResourceType=rt)
+        except ClientError as e:
+            if _type_not_offered_in_region(e):
+                continue
+            if not skip_if_refused(e, _WAF_ASSOCIATION_READS[rt]):
+                raise
+            unknown = True
+            continue
+        total += len(resp.get("ResourceArns", []))
+    return None if unknown else total
+
+
 def scan_unassociated_waf_acls(
     region: str, wafv2, scope: str = "REGIONAL", cloudfront=None
 ) -> list[Finding]:
@@ -1187,65 +1238,27 @@ def scan_unassociated_waf_acls(
             # AWS requires an Amplify app's Web ACL to be created in the Global (CloudFront)
             # Region, and Amplify manages its CloudFront distribution internally, so the
             # distribution never appears in the customer's own list_distributions and an
-            # Amplify-protecting ACL always read as unassociated waste.
-            try:
-                amplify_arns = wafv2.list_resources_for_web_acl(
-                    WebACLArn=acl["ARN"], ResourceType="AMPLIFY"
-                ).get("ResourceArns", [])
-            except ClientError as e:
-                # Unknown, not unassociated. Same rule as the CloudFront read above.
-                if not skip_if_refused(e, "wafv2:ListResourcesForWebACL"):
-                    raise
-                continue
-            if amplify_arns:
+            # Amplify-protecting ACL always read as unassociated waste. None is unknown, not
+            # unassociated: the same rule as the CloudFront read above.
+            if _acl_associations(wafv2, acl["ARN"], _WAF_CLOUDFRONT_TYPES) != 0:
                 continue
             unassociated.append({"name": acl["Name"], "arn": acl["ARN"], "scope": scope})
         evidence_query = (
             "wafv2.list_web_acls(Scope=CLOUDFRONT) + cloudfront.list_distributions "
-            "(WebACLId not present) + list_resources_for_web_acl(ResourceType=AMPLIFY)"
+            "(WebACLId not present) + list_resources_for_web_acl(ResourceType=AMPLIFY, AMPLIFY_GEN_3)"
         )
     else:
-        # The FULL ResourceType enum. Three values were missing: an ACL attached to a Verified
-        # Access instance or an AgentCore Gateway read as unassociated waste every run, and
-        # DeleteWebACL would have refused with WAFAssociatedItemException. AMPLIFY is not here
-        # on purpose: AWS requires an Amplify app's ACL to be CLOUDFRONT-scoped, so a REGIONAL
-        # query for it would never match anything. It is handled in the branch above.
-        resource_types = [
-            "APPLICATION_LOAD_BALANCER",
-            "API_GATEWAY",
-            "APPSYNC",
-            "COGNITO_USER_POOL",
-            "APP_RUNNER_SERVICE",
-            "VERIFIED_ACCESS_INSTANCE",
-            "AGENTCORE_GATEWAY",
-        ]
+        # Every REGIONAL ResourceType (_WAF_REGIONAL_TYPES). Each one that was missing
+        # (Verified Access, AgentCore Gateway, then Envoy proxy) let an ACL attached to it read as
+        # unassociated waste every run, and DeleteWebACL would have refused with
+        # WAFAssociatedItemException.
         unassociated = []
         for acl in acls:
-            total_assoc = 0
-            unknown = False
-            for rt in resource_types:
-                try:
-                    resp = wafv2.list_resources_for_web_acl(WebACLArn=acl["ARN"], ResourceType=rt)
-                    total_assoc += len(resp.get("ResourceArns", []))
-                except ClientError as e:
-                    if not skip_if_refused(e, "wafv2:ListResourcesForWebACL"):
-                        raise
-                    # Unknown, not zero. Swallowing this left total_assoc unchanged, so a
-                    # denied query reported a genuinely protecting ACL as waste, and
-                    # bedrock-agentcore:GatewayListResourcesForWebACL is new in this release,
-                    # so an account that has not yet upgraded its stack lands here on every
-                    # run. The CLOUDFRONT branch above already states the rule: reporting
-                    # "delete this" when we do not know the answer is how an actively
-                    # protecting WAF gets deleted.
-                    unknown = True
-            # `unknown` silences THIS ACL only, never the whole check. That distinction is the
-            # whole of the Phase E exception: on an account without the bedrock-agentcore
-            # grant, every ACL hits the denied AGENTCORE_GATEWAY query, so the check does go
-            # quiet account-wide, but it goes quiet one ACL at a time for a stated reason
-            # rather than by returning early. An ACL whose other resource types resolved and
-            # showed an association is still excluded by `total_assoc` below, so the silence
-            # costs only ACLs that would otherwise have been reported as deletable waste.
-            if unknown or total_assoc:
+            # None (a refused type) silences THIS ACL only, never the whole check. Reporting
+            # "delete this" when we do not know the answer is how an actively protecting WAF gets
+            # deleted, and the refusal is recorded, so the check reads "not verified" rather than
+            # passing. An ACL whose other types showed an association is excluded either way.
+            if _acl_associations(wafv2, acl["ARN"], _WAF_REGIONAL_TYPES) != 0:
                 continue
             unassociated.append({"name": acl["Name"], "arn": acl["ARN"], "scope": scope})
         evidence_query = f"wafv2.list_web_acls(Scope={scope}) + list_resources_for_web_acl (zero)"

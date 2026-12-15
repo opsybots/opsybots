@@ -7,12 +7,13 @@ Guidance for working in this repository with Claude Code (claude.ai/code).
 **Opsybots** is a fleet of scheduled AI agents that scan an AWS account for cost waste, IAM risk,
 security posture, infrastructure drift, reliability gaps, performance gaps, commitment posture
 (Savings Plans and Reserved Instances), and end-of-support risk, writing structured findings to S3.
-Findings are read from S3, via the Opsybots dashboard, a direct S3 read, or the per-agent
-suppression CLI; Slack is an optional push notifier (skipped when `SLACK_SECRET_ARN` is unset).
+Findings are read from S3, via the Opsybots dashboard or a direct S3 read; the per-agent
+suppression CLI manages suppressions. The agents send no notifications of their own.
 
-Everything is **prefix-driven**: a single `resource_prefix` names every resource, so one deployment
-never collides with another (`opsybots` is the default). Inference runs on **Amazon Bedrock** rather than the direct Anthropic API, and the agents
-are strictly read-only against the scanned account. Compliance context is injected at runtime via
+Everything is **prefix-driven**: a single prefix (the agents template's `ResourcePrefix`) names every
+resource, so one deployment never collides with another (`opsybots` is the default). Inference runs
+on **Amazon Bedrock** rather than the direct Anthropic API, and the agents are strictly read-only
+against the scanned account. Compliance context is injected at runtime via
 `ORG_CONTEXT` → `opsybots_agents.config.org_context()`. No findings payload should contain sensitive
 data, the agents read infrastructure metadata, not application data.
 
@@ -24,9 +25,11 @@ agents/<name>/        # one uv-managed Python project per agent (cost-watchdog, 
                        # sunset-scanner, threat-scanner)
   src/<name>/         # scanners.py, agent.py (Strands+Bedrock review), runner.py, lambda_handler.py
   tests/              # pytest
-  Dockerfile          # Lambda python:3.12 base; BUILD CONTEXT = repo root
-shared/opsybots_agents/ # shared lib: schema, severity, s3_writer, slack, suppressions, config, session
-terraform/            # bootstrap (local state) + shared + one stack per agent (S3 backend)
+shared/opsybots_agents/ # shared lib: schema, severity, s3_writer, suppressions, config, session, multiregion
+cloudformation/       # opsybots-onboarding.yaml deploys the agents, one stack per scanned account
+tools/build-artifacts/ # the deterministic zip builder for the agents' Lambdas
+tools/release/        # the release tooling: build, sign, publish, reproduce
+terraform/            # bootstrap (local state) + artifacts (the per-region artifact buckets)
 ```
 
 The dashboard is not in this repository; `cloudformation/opsybots-dashboard.yaml` is its install template.
@@ -43,8 +46,7 @@ The dashboard is not in this repository; `cloudformation/opsybots-dashboard.yaml
    never leaves that geography. On Bedrock failure the run falls back to raw candidates.
 3. **Suppressions**: if a findings bucket is set, apply `_config/<agent>/suppressions.json`.
 4. **Compose headline in Python**: counts and dollar totals are computed in code, never by the LLM.
-5. **Write + (optionally) notify**: `s3_writer.write_run` (KMS, hive-partitioned) is the system of
-   record; Slack only fires when `SLACK_SECRET_ARN` is set.
+5. **Write**: `s3_writer.write_run` (KMS, hive-partitioned) is the system of record.
 
 ## Common commands
 
@@ -55,11 +57,15 @@ uv venv && uv pip install -e ".[dev]"
 .venv/bin/ruff check . && .venv/bin/ruff format
 ```
 
+The agents deploy only through `cloudformation/opsybots-onboarding.yaml`, as signed zips that a
+release builds and publishes; `DEPLOY.md` covers launching it.
+
 ## Gotchas
 
 - **Never let the LLM emit counts or dollar totals.** It hallucinates them. Structured output is
   qualitative only; all counts/`$/mo` are computed in Python.
-- **Build images for `linux/amd64`.** The Lambdas run x86_64; an arm64 image fails at startup.
+- **The agents template enforces code signing.** Every function deploys only a zip a trusted AWS
+  Signer profile signed, so any other zip fails the stack's create or update.
 - **Anthropic models need a one-time setup per AWS account.** Bedrock enables serverless models by
   default and the per-Region "Model access" page is gone, but Anthropic's use-case form must be
   submitted once per account (console Model catalog, or the `PutUseCaseForModelAccess` API, which
@@ -70,6 +76,7 @@ uv venv && uv pip install -e ".[dev]"
 - **CloudTrail multi-region checks need `includeShadowTrails=True`** or a trail created elsewhere
   reads as missing.
 - **Cost Explorer is us-east-1 only.**
-- **`resource_prefix` is a required Terraform var (no default).**
+- **`ResourcePrefix` defaults to `opsybots`, and S3 bucket names are global**, so give every stack a
+  prefix of its own (the dashboard's connect wizard uses `opsybots-<account id>`).
 
 See `README.md` for the quick-start and `DEPLOY.md` for the deployment walk-through.

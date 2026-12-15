@@ -390,7 +390,7 @@ def check_recommendation(summary: str | None) -> tuple[str | None, dict[str, int
 
     The no-counts rule was enforced on `narrative`, a field apply_review can discard, and not on
     this one, which is copied onto the stored finding and reaches users through the dashboard
-    detail view, the weekly brief, CSV export and Slack. Resource names and tags are authored by
+    detail view, the weekly brief and CSV export. Resource names and tags are authored by
     anyone who can create a resource in a scanned account, so the realistic worst case is
     injected text producing a misleading recommendation on a finding that keeps its real
     severity and evidence.

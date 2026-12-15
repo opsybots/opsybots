@@ -9,9 +9,12 @@ signing profile of every home region, and a stack uses the entry for the region 
 | `opsybots-dashboard.yaml` | once, in the account and home region you choose for the dashboard | the dashboard: its web function behind an API Gateway REST API, its jobs function on a ten-minute schedule, an Aurora DSQL database, a Cognito user pool, the install function that migrates and checks each version, and optionally a custom domain, a WAF web ACL and alarms. Unless Scan this account is no, it also creates this account's agents, as a nested stack of its own (below) |
 | `opsybots-onboarding.yaml` | from the dashboard's Connect account wizard, in each other account to scan (the dashboard's own account gets its agents from the dashboard template) | the agents, their findings bucket and key, an email alert if anyone schedules that key for deletion, and the read-only and run-control roles the dashboard assumes |
 
-The dashboard's source is in this repository, but until v1.0.0 the release does not publish the
-dashboard's built zips, or a copy of `opsybots-dashboard.yaml` to launch from, to the public artifact
-buckets. That template can be launched from the install guide's link from v1.0.0 on.
+The dashboard is the commercial product, and its source is not published: the public repository
+holds its install template, `opsybots-dashboard.yaml`, and none of its code. From v1.0.0 each release
+publishes the dashboard's built zips under `dashboard/<version>/` (`web.zip` and `jobs.zip`, each
+signed, with its unsigned build and SBOM beside it, and `web-assets.zip`) and a copy of
+`opsybots-dashboard.yaml` under `cloudformation/<version>/`, to the artifact bucket of every home
+region. The install guide's launch links open that copy.
 
 `functions/` holds the onboarding template's two custom-resource functions, built into signed zips
 by the release.

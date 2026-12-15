@@ -18,7 +18,7 @@ __pycache__/
 *.egg-info/
 dist/
 build/
-# uv.lock is COMMITTED and load-bearing: it is the single resolution both build tracks
+# uv.lock is COMMITTED and load-bearing: it is the single resolution the zip builds
 # install from (#254). Do not ignore it.
 
 # --- Node / Next.js (dashboard) ---
