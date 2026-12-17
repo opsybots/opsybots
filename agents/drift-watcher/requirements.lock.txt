@@ -2,15 +2,15 @@ annotated-types==0.8.0 \
     --hash=sha256:13b2beaad985e05e2d6407ee4c4f35590b11f8d693a258a561055cac8f64cab7 \
     --hash=sha256:f072f4d804ea359e4eaf198b1af7a8b0943881a87f31bb764f8bf219bb9419e0
     # via pydantic
-boto3==1.44.11 \
-    --hash=sha256:a39a4d09ee47ab9a12e1dccf14b184d6002c5ae699d9205fda119aac69910119 \
-    --hash=sha256:afb34bb96846a60ee4fb054777272e442838a0997050205b67c3d7dc7255abdd
+boto3==1.44.21 \
+    --hash=sha256:4fd91567b81c77f45ef55843998a1f8a9afe1cd76b5696564911ad8ef7917803 \
+    --hash=sha256:a205e807ca85035f6984b2b10da71085e8bb0f7641e849f496bcddff9a3232a2
     # via
     #   drift-watcher
     #   opsybots-agents
-botocore==1.44.17 \
-    --hash=sha256:3e1356f17ab45d2db18a34bfbf0a7830cd7997c30ef6e54d760d3eec58f49fcf \
-    --hash=sha256:baea5535b4dbfd2fadfaefcfadffa55846f6884f6284f489787b874c97f0a89d
+botocore==1.44.23 \
+    --hash=sha256:839b05f77d46b7c2fda003c7274ae55bc3751516ad6213b707abf1687c3a6f4b \
+    --hash=sha256:881ae605df66fd9e45da8c8147ca20807a553bdf253da7432321db5c51b4bac8
     # via
     #   boto3
     #   s3transfer

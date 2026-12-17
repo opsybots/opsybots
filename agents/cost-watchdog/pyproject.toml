@@ -5,7 +5,7 @@ description = "Opsybots DevOps agent: scans AWS for cost waste, emits findings J
 license = "BUSL-1.1"
 requires-python = ">=3.12"
 dependencies = [
-    "boto3>=1.44.11",
+    "boto3>=1.44.21",
     "pydantic>=2.9.0",
     "python-ulid>=3.0.0",
     "strands-agents>=1.13.0",

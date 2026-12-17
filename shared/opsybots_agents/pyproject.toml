@@ -5,7 +5,7 @@ description = "Shared building blocks for Opsybots DevOps agents (schema, S3, su
 license = "BUSL-1.1"
 requires-python = ">=3.12"
 dependencies = [
-    "boto3>=1.44.11",
+    "boto3>=1.44.21",
     "pydantic>=2.9.0",
     "python-ulid>=3.0.0",
 ]

@@ -26,7 +26,7 @@ def test_the_template_is_listed_for_rendering():
 
 
 def test_every_function_carries_the_code_signing_config_and_no_inline_code():
-    assert len(FUNCTIONS) == 11
+    assert len(FUNCTIONS) == 12
     for name, fn in FUNCTIONS.items():
         props = fn["Properties"]
         assert props["CodeSigningConfigArn"] == {"Fn::GetAtt": "CodeSigningConfig.CodeSigningConfigArn"}, name
