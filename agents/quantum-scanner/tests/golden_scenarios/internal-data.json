@@ -1,0 +1,135 @@
+{
+  "account": "internal-data",
+  "region": "us-east-1",
+  "checks": [
+    "database_key_exchange",
+    "vpn_key_exchange",
+    "opensearch_key_exchange"
+  ],
+  "why": "An account of private data paths, none of them public, so no finding takes the acute step and each drafts at the rubric base, medium, one level under its ceiling of high. (1) Two PostgreSQL instances, both PubliclyAccessible false: billing-db on 16.4, a version before 18 and so a gap of the upgrade kind, and ledger-db on 18.1 whose parameter group sets ssl_groups to X25519:secp256r1, with no mlkem entry, a gap of the ssl_groups kind. They are separate findings (one per finding type), each on one resource. (2) One site-to-site VPN connection with two tunnels, neither adding a key exchange in either phase, so it is not ML-KEM ready; no Client VPN endpoint. (3) One OpenSearch domain, search-internal, inside a VPC on Policy-Min-TLS-1-2-2019-07, which has no -PQ- marker: a gap that is internal, not acute. Every count is one, which is under any count step the rubrics define. No date applies.",
+  "responses": {
+    "rds": {
+      "describe_db_instances": {
+        "response": {
+          "DBInstances": [
+            {
+              "DBInstanceIdentifier": "billing-db",
+              "DBInstanceArn": "arn:aws:rds:us-east-1:111122223333:db:billing-db",
+              "Engine": "postgres",
+              "EngineVersion": "16.4",
+              "PubliclyAccessible": false,
+              "DBInstanceStatus": "available",
+              "DBParameterGroups": [
+                {
+                  "DBParameterGroupName": "billing-pg16",
+                  "ParameterApplyStatus": "in-sync"
+                }
+              ]
+            },
+            {
+              "DBInstanceIdentifier": "ledger-db",
+              "DBInstanceArn": "arn:aws:rds:us-east-1:111122223333:db:ledger-db",
+              "Engine": "postgres",
+              "EngineVersion": "18.1",
+              "PubliclyAccessible": false,
+              "DBInstanceStatus": "available",
+              "DBParameterGroups": [
+                {
+                  "DBParameterGroupName": "ledger-pg18",
+                  "ParameterApplyStatus": "in-sync"
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "describe_db_parameters": {
+        "response": {
+          "Parameters": [
+            {
+              "ParameterName": "ssl_groups",
+              "ParameterValue": "X25519:secp256r1",
+              "Source": "user",
+              "ApplyType": "dynamic",
+              "IsModifiable": true
+            }
+          ]
+        }
+      }
+    },
+    "ec2": {
+      "describe_vpn_connections": {
+        "response": {
+          "VpnConnections": [
+            {
+              "VpnConnectionId": "vpn-0a1b2c3d4e5f60718",
+              "State": "available",
+              "Category": "VPN",
+              "Type": "ipsec.1",
+              "Options": {
+                "TunnelOptions": [
+                  {
+                    "IkeVersions": [
+                      {
+                        "Value": "ikev2"
+                      }
+                    ],
+                    "Phase1AdditionalKeyExchanges": [],
+                    "Phase2AdditionalKeyExchanges": []
+                  },
+                  {
+                    "IkeVersions": [
+                      {
+                        "Value": "ikev2"
+                      }
+                    ],
+                    "Phase1AdditionalKeyExchanges": [],
+                    "Phase2AdditionalKeyExchanges": []
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      }
+    },
+    "opensearch": {
+      "list_domain_names": {
+        "response": {
+          "DomainNames": [
+            {
+              "DomainName": "search-internal"
+            }
+          ]
+        }
+      },
+      "describe_domains": {
+        "response": {
+          "DomainStatusList": [
+            {
+              "DomainId": "111122223333/search-internal",
+              "DomainName": "search-internal",
+              "ARN": "arn:aws:es:us-east-1:111122223333:domain/search-internal",
+              "Created": true,
+              "Deleted": false,
+              "ClusterConfig": {
+                "InstanceType": "r6g.large.search",
+                "InstanceCount": 2
+              },
+              "VPCOptions": {
+                "VPCId": "vpc-0123456789abcdef0",
+                "SubnetIds": [
+                  "subnet-0123456789abcdef0"
+                ]
+              },
+              "DomainEndpointOptions": {
+                "EnforceHTTPS": true,
+                "TLSSecurityPolicy": "Policy-Min-TLS-1-2-2019-07"
+              }
+            }
+          ]
+        }
+      }
+    }
+  }
+}

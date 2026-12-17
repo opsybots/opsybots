@@ -2,12 +2,16 @@
 """The golden harness's own logic (#190). No Bedrock: the review function is injected."""
 
 import json
+import re
 from dataclasses import dataclass
 from pathlib import Path
 
 import pytest
 
 from opsybots_agents.golden import (
+    CAPTURED,
+    CaseResult,
+    GoldenAccount,
     GoldenCase,
     GoldenFixture,
     load_fixture,
@@ -71,12 +75,21 @@ def _apply(_agent_id, candidates, review):
     return _Outcome(findings=out, narrative=review.narrative, violations={})
 
 
+_SCOPE = Scope(aws_account_id="111122223333", aws_region="us-east-1", environment="prod")
+
+
 def _fixture(*pairs, cases=None) -> GoldenFixture:
     candidates = [_finding(fid, sev) for fid, sev in pairs]
     return GoldenFixture(
-        scope=Scope(aws_account_id="111122223333", aws_region="us-east-1", environment="prod"),
-        candidates=candidates,
-        cases=cases or [GoldenCase(fid, "low", "high", "why") for fid, _ in pairs],
+        accounts=[
+            GoldenAccount(
+                CAPTURED,
+                "captured",
+                _SCOPE,
+                candidates,
+                cases or [GoldenCase(fid, "low", "high", "why") for fid, _ in pairs],
+            )
+        ]
     )
 
 
@@ -200,8 +213,8 @@ class TestFixtureLoading:
             [{"finding_id": "f1", "expect_min": "low", "expect_max": "high", "why": "w"}],
         )
         fx = load_fixture(p)
-        assert [c.finding_id for c in fx.candidates] == ["f1"]
-        assert fx.cases[0].expect_max == "high"
+        assert [c.finding_id for c in fx.accounts[0].candidates] == ["f1"]
+        assert fx.accounts[0].cases[0].expect_max == "high"
 
     def test_an_expectation_with_no_candidate_is_refused(self, tmp_path):
         # The failure mode this prevents: a renamed candidate leaves its expectation orphaned,
@@ -284,15 +297,19 @@ class TestShippedFixtures:
     def test_every_shipped_fixture_parses_and_has_a_reason_per_case(self):
         for path in _shipped_fixture_paths():
             fx = load_fixture(path)
-            assert fx.candidates, f"{path}: no candidates"
-            # Every candidate is scored: an unscored candidate is dead weight in the prompt that
-            # costs tokens and asserts nothing.
-            scored = {c.finding_id for c in fx.cases}
-            assert scored == {c.finding_id for c in fx.candidates}, f"{path}: unscored candidates"
-            for case in fx.cases:
-                assert case.why.strip() and case.why != "TODO", (
-                    f"{path}: {case.finding_id} has no rationale"
+            assert fx.accounts, f"{path}: no accounts"
+            for acct in fx.accounts:
+                assert acct.candidates, f"{path}: {acct.name}: no candidates"
+                # Every candidate is scored: an unscored candidate is dead weight in the prompt
+                # that costs tokens and asserts nothing.
+                scored = {c.finding_id for c in acct.cases}
+                assert scored == {c.finding_id for c in acct.candidates}, (
+                    f"{path}: {acct.name}: unscored candidates"
                 )
+                for case in acct.cases:
+                    assert case.why.strip() and case.why != "TODO", (
+                        f"{path}: {acct.name}: {case.finding_id} has no rationale"
+                    )
 
     def test_a_finding_the_model_DROPPED_is_not_scored_as_a_pass_either(self):
         # apply_review can drop a finding the model called a false positive. The case asserts a
@@ -323,14 +340,201 @@ class TestShippedFixtures:
         vacuous = []
         for path in _shipped_fixture_paths():
             agent_id = path.parts[-3]
-            fx = load_fixture(path)
-            by_id = {c.finding_id: c for c in fx.candidates}
-            for case in fx.cases:
-                reachable = reachable_severities(agent_id, by_id[case.finding_id])
-                msg = _vacuous(case, reachable)
-                if msg:
-                    vacuous.append(f"{agent_id}/{msg}")
+            for acct in load_fixture(path).accounts:
+                by_id = {c.finding_id: c for c in acct.candidates}
+                for case in acct.cases:
+                    reachable = reachable_severities(agent_id, by_id[case.finding_id])
+                    msg = _vacuous(case, reachable)
+                    if msg:
+                        vacuous.append(f"{agent_id}/{acct.name}/{msg}")
         assert not vacuous, "bands that cannot fail:\n  " + "\n  ".join(vacuous)
+
+
+# AWS's documentation account ids: the scanned account, and a foreign principal's account.
+_DOCUMENTATION_ACCOUNT_IDS = {"111122223333", "444455556666"}
+
+
+def test_shipped_scenarios_use_only_documentation_account_ids():
+    """`agents/` ships public, so a scenario's every 12-digit id must be a documentation one.
+
+    A scenario is synthetic AWS responses written by hand; an id copied from a real account (an
+    ARN pasted from a console, a stored run) would publish it. The export's leak scan denies the
+    ids it knows; this refuses every id it does not expect.
+    """
+    agents = Path(__file__).resolve().parents[3] / "agents"  # as _shipped_fixture_paths resolves it
+    paths = sorted(agents.glob("*/tests/golden_scenarios/*.json"))
+    assert paths, "no shipped scenarios found; the check would pass on nothing"
+    for p in paths:
+        ids = set(re.findall(r"(?<!\d)\d{12}(?!\d)", p.read_text()))
+        assert ids <= _DOCUMENTATION_ACCOUNT_IDS, f"{p}: {sorted(ids - _DOCUMENTATION_ACCOUNT_IDS)}"
+
+
+class TestAccounts:
+    def _acct(self, name, ids, source="captured", expect=None, scope_id="111122223333"):
+        return {
+            "name": name,
+            "source": source,
+            "scope": {
+                "aws_account_id": scope_id,
+                "aws_region": "us-east-1",
+                "environment": "prod",
+            },
+            "candidates": [json.loads(_finding(f, "low").model_dump_json()) for f in ids],
+            "expectations": [
+                {"finding_id": f, "expect_min": "low", "expect_max": "high", "why": "w"}
+                for f in (expect if expect is not None else ids)
+            ],
+        }
+
+    def _write(self, tmp_path, accounts):
+        p = tmp_path / "golden.json"
+        p.write_text(json.dumps({"accounts": accounts}))
+        return p
+
+    def test_a_legacy_fixture_loads_as_one_captured_account(self, tmp_path):
+        p = tmp_path / "golden.json"
+        a = self._acct("x", ["f1"])
+        p.write_text(
+            json.dumps(
+                {
+                    "scope": a["scope"],
+                    "candidates": a["candidates"],
+                    "expectations": a["expectations"],
+                }
+            )
+        )
+        fx = load_fixture(p)
+        assert len(fx.accounts) == 1
+        acct = fx.accounts[0]
+        assert (acct.name, acct.source) == ("captured", "captured")
+        assert acct.scope.aws_account_id == "111122223333"
+        assert [c.finding_id for c in acct.candidates] == ["f1"]
+
+    def test_an_accounts_fixture_loads_each_account_with_its_own_scope_and_cases(self, tmp_path):
+        p = self._write(
+            tmp_path,
+            [
+                self._acct("a", ["f1"]),
+                self._acct("b", ["g1", "g2"], source="scenarios", scope_id="444455556666"),
+            ],
+        )
+        fx = load_fixture(p)
+        assert [a.name for a in fx.accounts] == ["a", "b"]
+        assert [a.source for a in fx.accounts] == ["captured", "scenarios"]
+        assert [a.scope.aws_account_id for a in fx.accounts] == ["111122223333", "444455556666"]
+        assert [len(a.cases) for a in fx.accounts] == [1, 2]
+
+    def test_the_same_finding_id_may_appear_in_two_accounts(self, tmp_path):
+        p = self._write(tmp_path, [self._acct("a", ["f1"]), self._acct("b", ["f1"])])
+        assert len(load_fixture(p).accounts) == 2
+
+    def test_a_duplicate_finding_id_within_one_account_is_refused(self, tmp_path):
+        p = self._write(tmp_path, [self._acct("a", ["f1", "f1"], expect=["f1"])])
+        with pytest.raises(ValueError, match="duplicate finding_id"):
+            load_fixture(p)
+
+    def test_an_expectation_is_matched_only_within_its_own_account(self, tmp_path):
+        p = self._write(tmp_path, [self._acct("a", ["f1"]), self._acct("b", ["f2"], expect=["f1"])])
+        with pytest.raises(ValueError, match="no candidate"):
+            load_fixture(p)
+
+    def test_duplicate_account_names_are_refused(self, tmp_path):
+        p = self._write(tmp_path, [self._acct("a", ["f1"]), self._acct("a", ["f2"])])
+        with pytest.raises(ValueError, match="duplicate account"):
+            load_fixture(p)
+
+    def test_an_unknown_source_is_refused(self, tmp_path):
+        p = self._write(tmp_path, [self._acct("a", ["f1"], source="invented")])
+        with pytest.raises(ValueError, match="source"):
+            load_fixture(p)
+
+    def test_an_account_with_no_source_is_refused_naming_the_file_and_the_account(self, tmp_path):
+        # Never defaulted: the capture rewrites every "scenarios" account and drops one that has
+        # no scenarios, so a hand-added account read as "scenarios" would be silently deleted.
+        acct = self._acct("hand-added", ["f1"])
+        del acct["source"]
+        p = self._write(tmp_path, [acct])
+        with pytest.raises(ValueError, match=r"golden\.json: account 'hand-added'.*no source"):
+            load_fixture(p)
+
+    def test_run_golden_makes_one_review_call_per_account_per_run(self):
+        scope_b = Scope(aws_account_id="444455556666", aws_region="us-east-1", environment="prod")
+        fx = GoldenFixture(
+            accounts=[
+                GoldenAccount(
+                    "a",
+                    "scenarios",
+                    _SCOPE,
+                    [_finding("f1", "low")],
+                    [GoldenCase("f1", "low", "high", "w")],
+                ),
+                GoldenAccount(
+                    "b",
+                    "scenarios",
+                    scope_b,
+                    [_finding("f1", "low"), _finding("f2", "low")],
+                    [GoldenCase("f1", "low", "high", "w"), GoldenCase("f2", "low", "high", "w")],
+                ),
+            ]
+        )
+        calls = []
+
+        def review(candidates, scope):
+            calls.append(([c.finding_id for c in candidates], scope.aws_account_id))
+            return _Review("n", [_Item(c.finding_id, "low") for c in candidates]), {}
+
+        report = run_golden("a", fx, review, _apply, runs=3)
+        assert len(calls) == 6
+        assert calls.count((["f1"], "111122223333")) == 3
+        assert calls.count((["f1", "f2"], "444455556666")) == 3
+        assert len(report.results) == 3
+
+    def test_a_scenario_account_case_is_labelled_account_slash_finding_id(self):
+        fx = GoldenFixture(
+            accounts=[
+                GoldenAccount(
+                    "rds",
+                    "scenarios",
+                    _SCOPE,
+                    [_finding("f1", "low")],
+                    [GoldenCase("f1", "low", "high", "w")],
+                )
+            ]
+        )
+        report = run_golden("a", fx, _review_returning(f1="low"), _apply)
+        assert report.results[0].label == "rds/f1"
+        assert "rds/f1" in report.results[0].line()
+
+    def test_a_captured_case_keeps_its_bare_finding_id(self):
+        report = run_golden("a", _fixture(("f1", "low")), _review_returning(f1="low"), _apply)
+        result: CaseResult = report.results[0]
+        assert result.account == CAPTURED
+        assert result.label == "f1"
+
+    def test_missing_and_dropped_are_labelled_by_account(self):
+        def acct(name, fid):
+            return GoldenAccount(
+                name,
+                "scenarios",
+                _SCOPE,
+                [_finding(fid, "low")],
+                [GoldenCase(fid, "low", "high", "w")],
+            )
+
+        fx = GoldenFixture(accounts=[acct("a", "f1"), acct("b", "f2")])
+
+        def review(candidates, scope):
+            # account a: no verdict for f1; account b: verdict for f2
+            items = [_Item(c.finding_id, "low") for c in candidates if c.finding_id == "f2"]
+            return _Review("n", items), {}
+
+        def apply_dropping_f2(agent_id, candidates, rev):
+            outcome = _apply(agent_id, candidates, rev)
+            outcome.findings = [f for f in outcome.findings if f.finding_id != "f2"]
+            return outcome
+
+        report = run_golden("a", fx, review, apply_dropping_f2)
+        assert report.missing == ["a/f1"] and report.dropped == ["b/f2"]
 
 
 class TestVacuousGuard:
@@ -545,10 +749,11 @@ class TestMultipleRuns:
         # simply stops applying and the case would go back to failing for a reason nobody could
         # see in the diff.
         for path in _shipped_fixture_paths():
-            for c in load_fixture(path).candidates:
-                declared = (c.metadata or {}).get(SEVERITY_CEILING_KEY)
-                if declared is not None:
-                    assert declared in RANK, f"{path}: {c.finding_id} ceiling {declared!r}"
+            for acct in load_fixture(path).accounts:
+                for c in acct.candidates:
+                    declared = (c.metadata or {}).get(SEVERITY_CEILING_KEY)
+                    if declared is not None:
+                        assert declared in RANK, f"{path}: {c.finding_id} ceiling {declared!r}"
 
     def test_a_declared_known_gap_in_a_fixture_is_a_real_severity(self):
         # Same failure mode as the ceiling above, on the other field load_fixture reads with a
@@ -556,11 +761,12 @@ class TestMultipleRuns:
         # JSON carries, with nothing checking it against RANK, so a typo can never match an
         # observed severity and the case would fail forever for a reason invisible in the diff.
         for path in _shipped_fixture_paths():
-            for case in load_fixture(path).cases:
-                if case.known_gap is not None:
-                    assert case.known_gap in RANK, (
-                        f"{path}: {case.finding_id} known_gap {case.known_gap!r}"
-                    )
+            for acct in load_fixture(path).accounts:
+                for case in acct.cases:
+                    if case.known_gap is not None:
+                        assert case.known_gap in RANK, (
+                            f"{path}: {case.finding_id} known_gap {case.known_gap!r}"
+                        )
 
 
 class TestReachableSeverities:
@@ -614,9 +820,7 @@ class TestTheHeadlineSaysHowMuchTheModelDecided:
 
     def _fixture_of(self, candidates, cases):
         return GoldenFixture(
-            scope=Scope(aws_account_id="111122223333", aws_region="us-east-1", environment="prod"),
-            candidates=candidates,
-            cases=cases,
+            accounts=[GoldenAccount(CAPTURED, "captured", _SCOPE, candidates, cases)]
         )
 
     def test_a_pinned_case_is_not_counted_as_model_graded(self):

@@ -1384,3 +1384,19 @@ def test_no_dash_no_evaluation_wording_and_no_literal_signer_prefix_outside_the_
     assert not re.search(r"(?i)\b(evaluation|trial)\b", TEXT)
     mapping_lines = [l for l in TEXT.splitlines() if "ProfileVersionArn: arn:aws:signer:" in l]
     assert TEXT.count("arn:aws:signer:") == len(mapping_lines) == 6
+
+
+PQ_POLICY = "SecurityPolicy_TLS13_1_2_PQ_2025_09"
+
+
+def test_every_rest_api_and_domain_offers_post_quantum_tls():
+    """A regional REST API with no policy defaults to TLS_1_0, and a default install serves the
+    dashboard on its execute-api address too (DisableExecuteApiEndpoint defaults to no). AWS
+    documents hybrid ML-KEM only on the _PQ_ policies, and an enhanced policy requires an endpoint
+    access mode; BASIC is AWS's migration step before STRICT."""
+    kinds = {"AWS::ApiGateway::RestApi", "AWS::ApiGateway::DomainName"}
+    found = {name: r for name, r in R.items() if r["Type"] in kinds}
+    assert set(found) == {"Api", "ApiDomain", "RedirectApi"}
+    for name, r in found.items():
+        assert r["Properties"]["SecurityPolicy"] == PQ_POLICY, name
+        assert r["Properties"]["EndpointAccessMode"] == "BASIC", name

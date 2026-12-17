@@ -9,7 +9,7 @@ from opsybots_agents.refusals import skip_if_refused
 from opsybots_agents.schema import Finding, Severity
 
 from ..severity import bump_for_phi, looks_phi_adjacent
-from ._common import _candidate
+from ._common import _candidate, _tags_or_name_phi
 
 # ============ Tier 2: per-resource posture ============
 
@@ -582,6 +582,204 @@ def scan_ecr_posture(region: str, ecr) -> list[Finding]:
                     "Inspector at the registry level."
                 ),
                 tags=["ecr", "vulnerability-scanning", "supply-chain"],
+            )
+        )
+    return findings
+
+
+# ============ ElastiCache in-transit encryption (per-region) ============
+#
+# What this reads, and what it deliberately leaves out:
+# - Serverless caches are never read. AWS: "All serverless caches have in-transit encryption
+#   enabled", and it cannot be turned off, so a serverless cache cannot fail this check.
+# - A cache cluster that belongs to a replication group is judged at the GROUP, where the setting
+#   lives and where FSBP ElastiCache.5 judges it. Its member clusters only lend the group their
+#   engine version, which decides whether the fix is a modify or a rebuild.
+# - `preferred` mode is a gap, although FSBP ElastiCache.5 passes it. It accepts plaintext
+#   connections beside TLS, and AWS's AUTH page says the mode "Must be `required` or omitted for
+#   authentication and HIPAA eligibility". It is step one of AWS's two-step migration, so a group
+#   left in it is a migration nobody finished.
+# - Turning it on in place is supported for replication groups on Valkey 7.2+ and Redis OSS 7+.
+#   Memcached takes it only at creation, and a Valkey or Redis OSS cluster outside a replication
+#   group cannot have it at all.
+# Sources: https://docs.aws.amazon.com/AmazonElastiCache/latest/dg/in-transit-encryption.html
+# and .../dg/auth.html. Verified 2026-12-16.
+
+# A resource deleted between the listing and its tag read has no tags left to read, and one
+# mid-change answers InvalidReplicationGroupState; both are answers, and its name and
+# description still feed the PHI signal.
+_ELASTICACHE_TAG_ANSWER_CODES = frozenset(
+    {"CacheClusterNotFound", "ReplicationGroupNotFoundFault", "InvalidReplicationGroupState"}
+)
+
+
+def _elasticache_tags(elasticache, arn: str | None) -> list[dict]:
+    if not arn:
+        return []
+    try:
+        return elasticache.list_tags_for_resource(ResourceName=arn).get("TagList", []) or []
+    except ClientError as e:
+        if e.response.get("Error", {}).get("Code", "") in _ELASTICACHE_TAG_ANSWER_CODES:
+            return []
+        if skip_if_refused(e, "elasticache:ListTagsForResource"):
+            return []
+        raise
+
+
+def _modifiable_in_place(engine: str | None, version: str | None) -> bool | None:
+    """Whether AWS lets a REPLICATION GROUP on this engine turn transit encryption on without a
+    rebuild. None when the version cannot be read, which claims neither answer."""
+    if engine == "valkey":
+        return True  # every Valkey release ElastiCache offers is 7.2 or later
+    if engine == "redis":
+        try:
+            return int(str(version).split(".")[0]) >= 7
+        except ValueError:
+            return None
+    return None
+
+
+def scan_elasticache_transit_encryption(region: str, elasticache) -> list[Finding]:
+    """Node-based ElastiCache caches that accept unencrypted client connections."""
+    clusters: list[dict] = []
+    try:
+        for page in elasticache.get_paginator("describe_cache_clusters").paginate():
+            clusters.extend(page.get("CacheClusters", []))
+    except ClientError as e:
+        # Recorded, and the replication groups below are still judged: their verdict does not
+        # need the clusters, only the in-place hint does, and that reads unknown without them.
+        if not skip_if_refused(e, "elasticache:DescribeCacheClusters"):
+            raise
+    groups: list[dict] = []
+    try:
+        for page in elasticache.get_paginator("describe_replication_groups").paginate():
+            groups.extend(page.get("ReplicationGroups", []))
+    except ClientError as e:
+        if not skip_if_refused(e, "elasticache:DescribeReplicationGroups"):
+            raise
+
+    version_of_group: dict[str, str] = {}
+    for c in clusters:
+        gid = c.get("ReplicationGroupId")
+        if gid and c.get("EngineVersion"):
+            version_of_group.setdefault(gid, c["EngineVersion"])
+
+    plaintext_groups: list[dict] = []
+    for g in groups:
+        enabled = bool(g.get("TransitEncryptionEnabled"))
+        mode = g.get("TransitEncryptionMode")
+        if enabled and mode != "preferred":
+            continue
+        gid = g["ReplicationGroupId"]
+        engine = g.get("Engine")
+        version = version_of_group.get(gid)
+        plaintext_groups.append(
+            {
+                "id": gid,
+                "engine": engine,
+                "engine_version": version,
+                "transit_encryption_enabled": enabled,
+                "transit_encryption_mode": mode,
+                "modifiable_in_place": _modifiable_in_place(engine, version),
+                "phi_adjacent": _tags_or_name_phi(
+                    _elasticache_tags(elasticache, g.get("ARN")),
+                    gid,
+                    g.get("Description", "") or "",
+                ),
+            }
+        )
+
+    plaintext_clusters: list[dict] = []
+    for c in clusters:
+        if c.get("ReplicationGroupId") or c.get("TransitEncryptionEnabled"):
+            continue
+        cid = c["CacheClusterId"]
+        plaintext_clusters.append(
+            {
+                "id": cid,
+                "engine": c.get("Engine"),
+                "engine_version": c.get("EngineVersion"),
+                "transit_encryption_enabled": False,
+                "modifiable_in_place": False,
+                "phi_adjacent": _tags_or_name_phi(
+                    _elasticache_tags(elasticache, c.get("ARN")), cid
+                ),
+            }
+        )
+
+    findings: list[Finding] = []
+    if plaintext_groups:
+        any_phi = any(g["phi_adjacent"] for g in plaintext_groups)
+        findings.append(
+            _candidate(
+                finding_id=f"sec-elasticache-no-transit-encryption-{region}",
+                severity_str="medium",
+                title=(
+                    f"{len(plaintext_groups)} ElastiCache replication group(s) accepting "
+                    f"unencrypted connections in {region}"
+                ),
+                description=(
+                    f"{len(plaintext_groups)} Valkey or Redis OSS replication group(s) in {region} "
+                    "accept plaintext client connections: in-transit encryption is off, or in "
+                    "`preferred` mode, which still accepts plaintext beside TLS. A client that "
+                    "connects without TLS sends cached data and commands unencrypted, and AWS "
+                    "requires transit encryption in `required` mode for AUTH and for HIPAA "
+                    "eligibility, so a group with it off has no password of its own and rests on "
+                    "its security groups alone."
+                ),
+                resource_type="aws:elasticache:replication-group",
+                resource_ids=[g["id"] for g in plaintext_groups],
+                region=region,
+                evidence_query=(
+                    "elasticache.describe_replication_groups filter TransitEncryptionEnabled=false "
+                    "or TransitEncryptionMode=preferred (engine versions from describe_cache_clusters)"
+                ),
+                evidence_raw=plaintext_groups,
+                rec_summary=(
+                    "Where modifiable_in_place is true (Valkey 7.2+, Redis OSS 7+), run "
+                    "modify-replication-group --transit-encryption-enabled "
+                    "--transit-encryption-mode preferred, move every client to TLS, then set "
+                    "--transit-encryption-mode required. On an older Redis OSS engine, upgrade the "
+                    "engine first or create a new group with transit encryption enabled and move "
+                    "clients to it."
+                ),
+                tags=["elasticache", "encryption-in-transit", "compliance"],
+                metadata={"compliance_signal": True, "phi_signal": any_phi},
+            )
+        )
+    if plaintext_clusters:
+        any_phi = any(c["phi_adjacent"] for c in plaintext_clusters)
+        findings.append(
+            _candidate(
+                finding_id=f"sec-elasticache-cluster-no-transit-encryption-{region}",
+                severity_str="medium",
+                title=(
+                    f"{len(plaintext_clusters)} standalone ElastiCache cluster(s) without "
+                    f"in-transit encryption in {region}"
+                ),
+                description=(
+                    f"{len(plaintext_clusters)} ElastiCache cluster(s) in {region} that belong to "
+                    "no replication group (Memcached, or a single-node Valkey or Redis OSS cluster) "
+                    "have in-transit encryption off, so cached data and commands cross the network "
+                    "unencrypted. Neither can be switched on in place: Memcached takes it only at "
+                    "creation, and a Valkey or Redis OSS cluster takes it only inside a replication "
+                    "group."
+                ),
+                resource_type="aws:elasticache:cluster",
+                resource_ids=[c["id"] for c in plaintext_clusters],
+                region=region,
+                evidence_query=(
+                    "elasticache.describe_cache_clusters filter ReplicationGroupId absent and "
+                    "TransitEncryptionEnabled=false"
+                ),
+                evidence_raw=plaintext_clusters,
+                rec_summary=(
+                    "Create a replacement with transit encryption enabled (Memcached 1.6.12 or "
+                    "later; for Valkey or Redis OSS, a replication group), move clients to it over "
+                    "TLS, then delete the old cluster."
+                ),
+                tags=["elasticache", "encryption-in-transit", "compliance"],
+                metadata={"compliance_signal": True, "phi_signal": any_phi},
             )
         )
     return findings

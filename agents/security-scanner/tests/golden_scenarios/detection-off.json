@@ -1,0 +1,104 @@
+{
+  "account": "detection-off",
+  "region": "us-east-1",
+  "checks": [
+    "cloudtrail_posture",
+    "guardduty_enabled",
+    "vpc_flow_logs_coverage",
+    "config_recorder_status"
+  ],
+  "why": "A production account whose detection services were never switched on: no GuardDuty detector, no Config recorder, no flow log on either of its two VPCs (the default VPC and app-prod), and one CloudTrail trail that is sound (log file validation, a KMS key, CloudWatch Logs) but single-Region, so every other Region's API activity is unrecorded. Each gap sits on the absent side of its check, the case the rubric grades hardest.",
+  "responses": {
+    "cloudtrail": {
+      "describe_trails": {
+        "response": {
+          "trailList": [
+            {
+              "Name": "management-events",
+              "S3BucketName": "cloudtrail-logs-111122223333",
+              "IncludeGlobalServiceEvents": true,
+              "IsMultiRegionTrail": false,
+              "HomeRegion": "us-east-1",
+              "TrailARN": "arn:aws:cloudtrail:us-east-1:111122223333:trail/management-events",
+              "LogFileValidationEnabled": true,
+              "CloudWatchLogsLogGroupArn": "arn:aws:logs:us-east-1:111122223333:log-group:cloudtrail/management-events:*",
+              "CloudWatchLogsRoleArn": "arn:aws:iam::111122223333:role/cloudtrail-cloudwatch-logs",
+              "KmsKeyId": "arn:aws:kms:us-east-1:111122223333:key/7c4e2a9f-3b1d-4f6e-a8c5-2d9b7e1f4a6c",
+              "HasCustomEventSelectors": false,
+              "HasInsightSelectors": false,
+              "IsOrganizationTrail": false
+            }
+          ]
+        }
+      }
+    },
+    "guardduty": {
+      "list_detectors": {
+        "pages": [{"DetectorIds": []}]
+      }
+    },
+    "ec2": {
+      "describe_vpcs": {
+        "pages": [
+          {
+            "Vpcs": [
+              {
+                "VpcId": "vpc-0d1e2f3a4b5c6d7e8",
+                "CidrBlock": "172.31.0.0/16",
+                "DhcpOptionsId": "dopt-0f1e2d3c4b5a69788",
+                "State": "available",
+                "OwnerId": "111122223333",
+                "InstanceTenancy": "default",
+                "CidrBlockAssociationSet": [
+                  {
+                    "AssociationId": "vpc-cidr-assoc-0a9b8c7d6e5f4a3b2",
+                    "CidrBlock": "172.31.0.0/16",
+                    "CidrBlockState": {"State": "associated"}
+                  }
+                ],
+                "IsDefault": true
+              },
+              {
+                "VpcId": "vpc-0a9b8c7d6e5f4a3b2",
+                "CidrBlock": "10.20.0.0/16",
+                "DhcpOptionsId": "dopt-0f1e2d3c4b5a69788",
+                "State": "available",
+                "OwnerId": "111122223333",
+                "InstanceTenancy": "default",
+                "CidrBlockAssociationSet": [
+                  {
+                    "AssociationId": "vpc-cidr-assoc-0c1d2e3f4a5b6c7d8",
+                    "CidrBlock": "10.20.0.0/16",
+                    "CidrBlockState": {"State": "associated"}
+                  }
+                ],
+                "IsDefault": false,
+                "Tags": [{"Key": "Name", "Value": "app-prod"}]
+              }
+            ]
+          }
+        ]
+      },
+      "describe_flow_logs": {
+        "match": [
+          {
+            "params": {"Filter": [{"Name": "resource-id", "Values": ["vpc-0d1e2f3a4b5c6d7e8"]}]},
+            "pages": [{"FlowLogs": []}]
+          },
+          {
+            "params": {"Filter": [{"Name": "resource-id", "Values": ["vpc-0a9b8c7d6e5f4a3b2"]}]},
+            "pages": [{"FlowLogs": []}]
+          }
+        ]
+      }
+    },
+    "config": {
+      "describe_configuration_recorders": {
+        "response": {"ConfigurationRecorders": []}
+      },
+      "describe_configuration_recorder_status": {
+        "response": {"ConfigurationRecordersStatus": []}
+      }
+    }
+  }
+}

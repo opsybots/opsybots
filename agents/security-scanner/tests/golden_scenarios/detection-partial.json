@@ -1,0 +1,104 @@
+{
+  "account": "detection-partial",
+  "region": "us-east-1",
+  "checks": ["cloudtrail_posture", "config_recorder_status"],
+  "why": "A production account whose detection services are on but incomplete: its one CloudTrail trail is multi-Region, logging, validated and KMS-encrypted, with read and write management events, but not integrated with CloudWatch Logs; and its Config recorder is recording successfully, but only five chosen resource types rather than all supported ones. Each sits on the configured-but-incomplete side of its check, clear of the rubric's critical line for a disabled or unprotected trail.",
+  "responses": {
+    "cloudtrail": {
+      "describe_trails": {
+        "response": {
+          "trailList": [
+            {
+              "Name": "management-events",
+              "S3BucketName": "cloudtrail-logs-111122223333",
+              "IncludeGlobalServiceEvents": true,
+              "IsMultiRegionTrail": true,
+              "HomeRegion": "us-east-1",
+              "TrailARN": "arn:aws:cloudtrail:us-east-1:111122223333:trail/management-events",
+              "LogFileValidationEnabled": true,
+              "KmsKeyId": "arn:aws:kms:us-east-1:111122223333:key/7c4e2a9f-3b1d-4f6e-a8c5-2d9b7e1f4a6c",
+              "HasCustomEventSelectors": false,
+              "HasInsightSelectors": false,
+              "IsOrganizationTrail": false
+            }
+          ]
+        }
+      },
+      "get_trail_status": {
+        "match": [
+          {
+            "params": {"Name": "arn:aws:cloudtrail:us-east-1:111122223333:trail/management-events"},
+            "response": {
+              "IsLogging": true,
+              "LatestDeliveryTime": "2026-11-30T23:55:12Z",
+              "StartLoggingTime": "2025-02-03T15:04:11Z",
+              "LatestDigestDeliveryTime": "2026-11-30T23:41:07Z",
+              "LatestDeliveryAttemptTime": "2026-11-30T23:55:12Z",
+              "LatestDeliveryAttemptSucceeded": "2026-11-30T23:55:12Z",
+              "TimeLoggingStarted": "2025-02-03T15:04:11Z"
+            }
+          }
+        ]
+      },
+      "get_event_selectors": {
+        "match": [
+          {
+            "params": {
+              "TrailName": "arn:aws:cloudtrail:us-east-1:111122223333:trail/management-events"
+            },
+            "response": {
+              "TrailARN": "arn:aws:cloudtrail:us-east-1:111122223333:trail/management-events",
+              "EventSelectors": [
+                {
+                  "ReadWriteType": "All",
+                  "IncludeManagementEvents": true,
+                  "DataResources": [],
+                  "ExcludeManagementEventSources": []
+                }
+              ]
+            }
+          }
+        ]
+      }
+    },
+    "config": {
+      "describe_configuration_recorders": {
+        "response": {
+          "ConfigurationRecorders": [
+            {
+              "name": "default",
+              "roleARN": "arn:aws:iam::111122223333:role/aws-service-role/config.amazonaws.com/AWSServiceRoleForConfig",
+              "recordingGroup": {
+                "allSupported": false,
+                "includeGlobalResourceTypes": false,
+                "resourceTypes": [
+                  "AWS::EC2::Instance",
+                  "AWS::EC2::SecurityGroup",
+                  "AWS::EC2::VPC",
+                  "AWS::RDS::DBInstance",
+                  "AWS::S3::Bucket"
+                ],
+                "exclusionByResourceTypes": {"resourceTypes": []},
+                "recordingStrategy": {"useOnly": "INCLUSION_BY_RESOURCE_TYPES"}
+              },
+              "recordingMode": {"recordingFrequency": "CONTINUOUS", "recordingModeOverrides": []}
+            }
+          ]
+        }
+      },
+      "describe_configuration_recorder_status": {
+        "response": {
+          "ConfigurationRecordersStatus": [
+            {
+              "name": "default",
+              "lastStartTime": "2025-02-03T15:10:42Z",
+              "recording": true,
+              "lastStatus": "SUCCESS",
+              "lastStatusChangeTime": "2026-11-30T23:20:31Z"
+            }
+          ]
+        }
+      }
+    }
+  }
+}

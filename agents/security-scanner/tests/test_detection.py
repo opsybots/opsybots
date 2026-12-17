@@ -794,6 +794,41 @@ def test_config_pending_and_absent_last_status_are_not_problems():
     )
 
 
+def test_config_last_status_is_read_without_regard_to_case():
+    """#931: AWS documents `lastStatus` two ways. The API reference and botocore's model give
+    `Pending | Success | Failure | NotApplicable`, while the CLI reference's example output shows
+    `SUCCESS`. Comparing in one case only would report every healthy recorder as broken if the
+    live answer is the other, so both spellings of a healthy status must read as healthy."""
+    from security_scanner.scanners import scan_config_recorder_status
+
+    for healthy in ("Success", "Pending", "SUCCESS", "PENDING", "success"):
+        cfg = _FakeConfig([_recorder()], [_status(last_status=healthy)])
+        assert scan_config_recorder_status("us-east-1", cfg) == [], healthy
+
+
+def test_config_title_case_failure_is_still_flagged_as_aws_reported_it():
+    from security_scanner.scanners import scan_config_recorder_status
+
+    cfg = _FakeConfig([_recorder()], [_status(last_status="Failure")])
+
+    findings = scan_config_recorder_status("us-east-1", cfg)
+
+    assert findings[0].evidence.raw[0]["problems"] == ["last_status=Failure"]
+
+
+def test_config_not_applicable_status_is_still_flagged():
+    """AWS documents `NotApplicable` without saying what it means, so it keeps the behavior it
+    had before #931 (anything not known to be healthy is reported) rather than gaining a meaning
+    nobody has observed."""
+    from security_scanner.scanners import scan_config_recorder_status
+
+    cfg = _FakeConfig([_recorder()], [_status(last_status="NotApplicable")])
+
+    findings = scan_config_recorder_status("us-east-1", cfg)
+
+    assert findings[0].evidence.raw[0]["problems"] == ["last_status=NotApplicable"]
+
+
 def test_config_recorder_not_recording_all_types_is_flagged():
     from security_scanner.scanners import scan_config_recorder_status
 

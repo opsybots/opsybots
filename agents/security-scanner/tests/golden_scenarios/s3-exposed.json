@@ -1,0 +1,154 @@
+{
+  "account": "s3-exposed",
+  "region": "us-east-1",
+  "checks": ["s3_posture"],
+  "why": "An account whose partner-exports-prod bucket has a public bucket policy, which its public access block lets through (BlockPublicPolicy and RestrictPublicBuckets off), and whose patient-records-prod bucket answers GetBucketEncryption with ServerSideEncryptionConfigurationNotFoundError. AWS has applied default encryption to every bucket since January 2023, so a real bucket is unlikely to give that answer now; it is kept to measure sec-s3-no-default-encryption, a check that still ships, and whether that check should stay is a separate issue. The PHI-adjacent name is on the unencrypted bucket, so sec-s3-no-default-encryption takes its PHI path; the public bucket's name is neutral, so its two findings (the public policy, and the block that let it through) are graded on the policy alone. Versioning is on and every bucket logs to access-logs-prod, which logs into itself under its own prefix (AWS allows a bucket to be its own log target), so no other S3 finding fires.",
+  "responses": {
+    "s3": {
+      "list_buckets": {
+        "pages": [
+          {
+            "Buckets": [
+              {
+                "Name": "access-logs-prod",
+                "CreationDate": "2021-03-01T10:04:51Z"
+              },
+              {
+                "Name": "partner-exports-prod",
+                "CreationDate": "2024-06-11T09:15:42Z"
+              },
+              {
+                "Name": "patient-records-prod",
+                "CreationDate": "2021-03-08T14:22:10Z"
+              }
+            ],
+            "Owner": {
+              "ID": "a3f1c2e4b5d6978810fa2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f70"
+            }
+          }
+        ]
+      },
+      "get_public_access_block": {
+        "match": [
+          {
+            "params": {"Bucket": "access-logs-prod"},
+            "response": {
+              "PublicAccessBlockConfiguration": {
+                "BlockPublicAcls": true,
+                "IgnorePublicAcls": true,
+                "BlockPublicPolicy": true,
+                "RestrictPublicBuckets": true
+              }
+            }
+          },
+          {
+            "params": {"Bucket": "partner-exports-prod"},
+            "response": {
+              "PublicAccessBlockConfiguration": {
+                "BlockPublicAcls": true,
+                "IgnorePublicAcls": true,
+                "BlockPublicPolicy": false,
+                "RestrictPublicBuckets": false
+              }
+            }
+          },
+          {
+            "params": {"Bucket": "patient-records-prod"},
+            "response": {
+              "PublicAccessBlockConfiguration": {
+                "BlockPublicAcls": true,
+                "IgnorePublicAcls": true,
+                "BlockPublicPolicy": true,
+                "RestrictPublicBuckets": true
+              }
+            }
+          }
+        ]
+      },
+      "get_bucket_encryption": {
+        "match": [
+          {
+            "params": {"Bucket": "access-logs-prod"},
+            "response": {
+              "ServerSideEncryptionConfiguration": {
+                "Rules": [
+                  {
+                    "ApplyServerSideEncryptionByDefault": {"SSEAlgorithm": "AES256"},
+                    "BucketKeyEnabled": false
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "params": {"Bucket": "partner-exports-prod"},
+            "response": {
+              "ServerSideEncryptionConfiguration": {
+                "Rules": [
+                  {
+                    "ApplyServerSideEncryptionByDefault": {"SSEAlgorithm": "AES256"},
+                    "BucketKeyEnabled": false
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "params": {"Bucket": "patient-records-prod"},
+            "error": {
+              "Code": "ServerSideEncryptionConfigurationNotFoundError",
+              "Message": "The server side encryption configuration was not found"
+            }
+          }
+        ]
+      },
+      "get_bucket_versioning": {
+        "response": {"Status": "Enabled"}
+      },
+      "get_bucket_logging": {
+        "match": [
+          {
+            "params": {"Bucket": "access-logs-prod"},
+            "response": {
+              "LoggingEnabled": {"TargetBucket": "access-logs-prod", "TargetPrefix": "access-logs-prod/"}
+            }
+          },
+          {
+            "params": {"Bucket": "partner-exports-prod"},
+            "response": {
+              "LoggingEnabled": {
+                "TargetBucket": "access-logs-prod",
+                "TargetPrefix": "partner-exports-prod/"
+              }
+            }
+          },
+          {
+            "params": {"Bucket": "patient-records-prod"},
+            "response": {
+              "LoggingEnabled": {
+                "TargetBucket": "access-logs-prod",
+                "TargetPrefix": "patient-records-prod/"
+              }
+            }
+          }
+        ]
+      },
+      "get_bucket_policy_status": {
+        "match": [
+          {
+            "params": {"Bucket": "access-logs-prod"},
+            "response": {"PolicyStatus": {"IsPublic": false}}
+          },
+          {
+            "params": {"Bucket": "partner-exports-prod"},
+            "response": {"PolicyStatus": {"IsPublic": true}}
+          },
+          {
+            "params": {"Bucket": "patient-records-prod"},
+            "response": {"PolicyStatus": {"IsPublic": false}}
+          }
+        ]
+      }
+    }
+  }
+}

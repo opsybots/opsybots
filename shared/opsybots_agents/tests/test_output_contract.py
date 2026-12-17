@@ -14,6 +14,7 @@ from opsybots_agents.output_contract import (
     MAX_DELTA,
     MAX_SEVERITY,
     RUNNER_OWNED_TAG_PREFIXES,
+    SEVERITY_PINNED_TAGS,
     ReviewOutcome,
     apply_review,
     check_narrative,
@@ -81,6 +82,7 @@ def test_config_covers_every_llm_agent():
         "commitment-scanner",
         "sunset-scanner",
         "threat-scanner",
+        "quantum-scanner",
     }
     assert MAX_SEVERITY == {
         "performance-scanner": "high",
@@ -624,6 +626,7 @@ def test_runner_owned_tag_prefixes_cover_the_known_runner_tags():
         "resource-type:",
         "direction:",
         "check:",
+        "deadline",
     )
 
 
@@ -711,6 +714,65 @@ def test_a_model_invented_check_tag_is_stripped():
 
     assert "check:invented_check" not in tags
     assert "check:real_check" in tags
+
+
+# --- Date-derived severity is pinned -----------------------------------------------------------
+#
+# quantum-scanner's Chrome P-256 finding takes its severity from a date, in Python. The golden run
+# showed the model raising it from high to critical 4 of 6 times at 104 days out.
+
+
+def test_deadline_is_a_pinned_tag():
+    assert "deadline" in SEVERITY_PINNED_TAGS
+
+
+def test_a_critical_verdict_on_a_deadline_high_candidate_leaves_it_high_and_tagged():
+    c = [candidate("qr-acm-p256-chrome-us-east-1", "high", tags=["post-quantum", "deadline"])]
+    r = FakeReview(
+        finding_reviews=[
+            FakeItem("qr-acm-p256-chrome-us-east-1", severity="critical", tags=["certificate"])
+        ]
+    )
+
+    out = apply_review("quantum-scanner", c, r)
+
+    (f,) = out.findings
+    assert f.severity == "high"
+    assert "deadline" in f.tags
+    assert out.violations.get("severity-pinned-finding") == 1
+
+
+@pytest.mark.parametrize("resource_ids", [["vol-1"], None])
+def test_a_deadline_tag_survives_suppressions_rebuild(resource_ids):
+    from opsybots_agents.suppressions import Suppression, SuppressionFile
+    from opsybots_agents.suppressions import apply as apply_suppressions
+
+    c = candidate("f1", "high", tags=["deadline"])
+    c = c.model_copy(update={"resource": Resource(type="aws:ec2:volume", ids=["vol-1", "vol-2"])})
+    r = FakeReview(finding_reviews=[FakeItem("f1", severity="high", tags=[])])
+    (reviewed,) = apply_review("quantum-scanner", [c], r).findings
+    doc = SuppressionFile(
+        suppressions=[
+            Suppression(
+                finding_id="f1",
+                resource_ids=resource_ids,
+                reason="accepted",
+                added_by="test",
+                added_at="2026-12-01",
+            )
+        ]
+    )
+    (kept,), *_ = apply_suppressions([reviewed], doc)
+    assert "deadline" in kept.tags
+
+
+def test_the_model_cannot_author_a_deadline_tag():
+    c = [candidate("f1", "medium", tags=["post-quantum"])]
+    r = FakeReview(finding_reviews=[FakeItem("f1", severity="medium", tags=["Deadline"])])
+
+    (f,) = apply_review("quantum-scanner", c, r).findings
+
+    assert "deadline" not in f.tags
 
 
 # --- Coverage findings are pinned (#190) --------------------------------------------------------

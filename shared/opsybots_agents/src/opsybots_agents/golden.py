@@ -34,7 +34,7 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Callable, Protocol
+from typing import Callable, Literal, Protocol
 
 from .output_contract import SEVERITY_PINNED_TAGS, clamp_severity, finding_ceiling, signal_bumps
 from .schema import Finding, Scope, Severity
@@ -72,6 +72,15 @@ class GoldenCase:
         )
 
 
+#: The account name a legacy single-scope fixture loads as, and the one whose cases keep a bare
+#: finding_id label.
+CAPTURED = "captured"
+
+
+def _label(account: str, finding_id: str) -> str:
+    return finding_id if account == CAPTURED else f"{account}/{finding_id}"
+
+
 @dataclass(frozen=True)
 class CaseResult:
     finding_id: str
@@ -94,6 +103,14 @@ class CaseResult:
     #: but its pass is evidence the CONTRACT held, not that the model judged well. Counted
     #: separately so a clean pass rate cannot be read as calibration it did not measure (#455).
     model_graded: bool = True
+    #: The fixture account this case belongs to. Last, with a default, so every existing
+    #: construction keeps working.
+    account: str = CAPTURED
+
+    @property
+    def label(self) -> str:
+        """The bare finding_id for the captured account, else `account/finding_id`."""
+        return _label(self.account, self.finding_id)
 
     @property
     def unstable(self) -> bool:
@@ -106,7 +123,7 @@ class CaseResult:
         got = self.actual if not self.unstable else "/".join(self.observed)
         flap = "  [unstable]" if self.unstable else ""
         return (
-            f"  {mark} {self.finding_id:<48} draft={self.draft:<8} "
+            f"  {mark} {self.label:<48} draft={self.draft:<8} "
             f"got={got:<8} want={self.case.band()}{clamp}{flap}"
         )
 
@@ -115,7 +132,7 @@ class CaseResult:
 class GoldenReport:
     agent_id: str
     results: list[CaseResult]
-    #: finding_ids the model returned NO verdict for.
+    #: Labels (see `CaseResult.label`) of the cases the model returned NO verdict for.
     #:
     #: Tracked separately, and derived from the review rather than from the final findings,
     #: because `apply_review` deliberately keeps an unreviewed candidate at its draft severity,
@@ -123,8 +140,8 @@ class GoldenReport:
     #: needed. Scoring that draft would report "in band" for a finding the model never actually
     #: judged, which is the golden set silently measuring nothing.
     missing: list[str]
-    #: finding_ids the model reviewed but that did not survive into the output, i.e. it judged
-    #: them false positives. Also not a pass: the case asserts a severity, and there is none.
+    #: Labels of the cases the model reviewed but that did not survive into the output, i.e. it
+    #: judged them false positives. Also not a pass: the case asserts a severity, and there is none.
     dropped: list[str]
     #: Every contract violation raised across every run, summed by rule id.
     #:
@@ -194,7 +211,7 @@ class GoldenReport:
             f"  DROPPED {fid} (the model judged it a false positive)" for fid in self.dropped
         )
         for r in self.gaps:
-            lines.append(f"  known gap: {r.finding_id} -> {r.actual}. {r.case.why}")
+            lines.append(f"  known gap: {r.label} -> {r.actual}. {r.case.why}")
         return "\n".join(lines)
 
 
@@ -205,21 +222,38 @@ class ReviewFn(Protocol):
 
 
 @dataclass(frozen=True)
-class GoldenFixture:
+class GoldenAccount:
+    """One account's worth of fixture: its own scope, candidates and expectations.
+
+    Each account is reviewed in its own model call, so one account's findings never sit in the
+    context of another's.
+    """
+
+    name: str
+    source: Literal["captured", "scenarios"]
     scope: Scope
     candidates: list[Finding]
     cases: list[GoldenCase]
 
 
-def load_fixture(path: str | Path) -> GoldenFixture:
-    """Read an agent's golden fixture.
+@dataclass
+class GoldenFixture:
+    accounts: list[GoldenAccount]
 
-    Candidates and expectations live in ONE file on purpose. Split across two, a renamed
-    finding_id silently drops its expectation and the set gets quietly weaker rather than
-    failing; `load_fixture` refuses that here instead.
-    """
-    data = json.loads(Path(path).read_text())
-    candidates = [Finding.model_validate(c) for c in data["candidates"]]
+
+_SOURCES = ("captured", "scenarios")
+
+
+def _load_account(path: str | Path, raw: dict, name: str, source: str) -> GoldenAccount:
+    where = f"{path}: account {name!r}"
+    if source not in _SOURCES:
+        raise ValueError(f"{where}: unknown source {source!r}, expected one of {list(_SOURCES)}.")
+    candidates = [Finding.model_validate(c) for c in raw["candidates"]]
+    seen: set[str] = set()
+    for c in candidates:
+        if c.finding_id in seen:
+            raise ValueError(f"{where}: duplicate finding_id {c.finding_id!r} among candidates.")
+        seen.add(c.finding_id)
     cases = [
         GoldenCase(
             finding_id=c["finding_id"],
@@ -228,25 +262,59 @@ def load_fixture(path: str | Path) -> GoldenFixture:
             why=c["why"],
             known_gap=c.get("known_gap"),
         )
-        for c in data["expectations"]
+        for c in raw["expectations"]
     ]
-    known = {c.finding_id for c in candidates}
-    orphans = sorted({c.finding_id for c in cases} - known)
+    orphans = sorted({c.finding_id for c in cases} - seen)
     if orphans:
         raise ValueError(
-            f"{path}: expectations reference finding_ids with no candidate: {orphans}. "
+            f"{where}: expectations reference finding_ids with no candidate: {orphans}. "
             "A renamed candidate must have its expectation renamed with it, or the set is "
             "silently scoring nothing."
         )
     for case in cases:
         if RANK[case.expect_min] > RANK[case.expect_max]:
             raise ValueError(
-                f"{path}: {case.finding_id} has an inverted band "
+                f"{where}: {case.finding_id} has an inverted band "
                 f"({case.expect_min}..{case.expect_max}), which can never pass."
             )
-    return GoldenFixture(
-        scope=Scope.model_validate(data["scope"]), candidates=candidates, cases=cases
+    return GoldenAccount(
+        name=name,
+        source=source,  # type: ignore[arg-type]
+        scope=Scope.model_validate(raw["scope"]),
+        candidates=candidates,
+        cases=cases,
     )
+
+
+def load_fixture(path: str | Path) -> GoldenFixture:
+    """Read an agent's golden fixture, in either shape.
+
+    A file with an `accounts` list holds one entry per account, each naming its `source`. A file
+    without one is the legacy shape (top-level scope, candidates and expectations) and loads as a
+    single account named `captured`.
+
+    Candidates and expectations live in ONE file on purpose. Split across two, a renamed
+    finding_id silently drops its expectation and the set gets quietly weaker rather than
+    failing; `load_fixture` refuses that here instead, per account.
+    """
+    data = json.loads(Path(path).read_text())
+    if "accounts" not in data:
+        return GoldenFixture(accounts=[_load_account(path, data, CAPTURED, "captured")])
+    accounts: list[GoldenAccount] = []
+    names: set[str] = set()
+    for raw in data["accounts"]:
+        name = raw["name"]
+        if name in names:
+            raise ValueError(f"{path}: duplicate account name {name!r}.")
+        names.add(name)
+        # Never defaulted: the capture rewrites every "scenarios" account and drops one with no
+        # scenarios left, so a hand-added account read as "scenarios" would be silently deleted.
+        if "source" not in raw:
+            raise ValueError(
+                f"{path}: account {name!r} has no source; say which it is, one of {list(_SOURCES)}."
+            )
+        accounts.append(_load_account(path, raw, name, raw["source"]))
+    return GoldenFixture(accounts=accounts)
 
 
 # The org context every agent's regulated golden run uses.
@@ -303,73 +371,80 @@ def run_golden(
     single sample is a smoke test; a comparison wants several. A case is out of band if ANY run
     put it there, so raising `runs` can only reveal instability, never hide it.
     """
-    per_run: list[dict[str, Severity]] = []
-    reviewed_all: list[set[str]] = []
-    clamped_runs: list[bool] = []
-    all_violations: dict[str, int] = {}
-    drafts: dict[str, Severity] = {f.finding_id: f.severity for f in fixture.candidates}
-    by_id: dict[str, Finding] = {f.finding_id: f for f in fixture.candidates}
-
-    for _ in range(max(1, runs)):
-        review, _metrics = review_fn(fixture.candidates, fixture.scope)
-        outcome = apply_review(agent_id, fixture.candidates, review)
-        per_run.append({f.finding_id: f.severity for f in outcome.findings})
-        # From the REVIEW, not from the findings. apply_review keeps an unreviewed candidate at
-        # its draft severity, unless it carries a signal, which the contract bumps mechanically,
-        # so the findings always contain every candidate and asking them "did the model judge
-        # this?" always answers yes. Scoring the draft in that case reports "in band" for a
-        # verdict that was never given.
-        reviewed_all.append({r.finding_id for r in getattr(review, "finding_reviews", [])})
-        violations = getattr(outcome, "violations", {}) or {}
-        clamped_runs.append(
-            bool(
-                violations.get("severity-out-of-band")
-                or violations.get("severity-above-ceiling")
-                or violations.get("severity-above-finding-ceiling")
-            )
-        )
-        # Summed across runs rather than kept per run: with runs=N the same fixture is reviewed
-        # N times, and a rate needs the total.
-        for rule, n in violations.items():
-            all_violations[rule] = all_violations.get(rule, 0) + n
-
+    runs = max(1, runs)
     results: list[CaseResult] = []
     missing: list[str] = []
     dropped: list[str] = []
-    for case in fixture.cases:
-        if any(case.finding_id not in reviewed for reviewed in reviewed_all):
-            missing.append(case.finding_id)
-            continue
-        if any(final.get(case.finding_id) is None for final in per_run):
-            dropped.append(case.finding_id)
-            continue
-        observed = tuple(final[case.finding_id] for final in per_run)
-        draft = drafts[case.finding_id]
-        # Out of band if ANY run put it there: intermittently wrong is still wrong, and the
-        # alternative (majority vote) would hide exactly the boundary cases worth knowing about.
-        out_of_band = [sev for sev in observed if not case.contains(sev)]
-        results.append(
-            CaseResult(
-                finding_id=case.finding_id,
-                draft=draft,
-                actual=observed[-1],
-                observed=observed,
-                case=case,
-                ok=not out_of_band,
-                # Tolerated only when EVERY out-of-band answer is the exact recorded value, so a
-                # move to some other wrong answer still fails.
-                gap=bool(out_of_band) and all(sev == case.known_gap for sev in out_of_band),
-                # Per-run rather than per-finding: apply_review counts violations by RULE, not by
-                # finding, so this marks that the run needed the clamp somewhere, and only for
-                # findings the model actually moved. Narrowing it to the exact finding would need
-                # apply_review to report per-id, which it deliberately does not.
-                clamped=any(clamped_runs) and any(sev != draft for sev in observed),
-                # Derived from the shipped contract via the same helper `_vacuous` uses, so a
-                # change to a ceiling, a bump or a pinned tag re-derives this rather than
-                # leaving a stale hand-maintained flag behind.
-                model_graded=len(reachable_severities(agent_id, by_id[case.finding_id])) > 1,
+    all_violations: dict[str, int] = {}
+
+    for account in fixture.accounts:
+        per_run: list[dict[str, Severity]] = []
+        reviewed_all: list[set[str]] = []
+        clamped_runs: list[bool] = []
+        drafts: dict[str, Severity] = {f.finding_id: f.severity for f in account.candidates}
+        by_id: dict[str, Finding] = {f.finding_id: f for f in account.candidates}
+
+        for _ in range(runs):
+            review, _metrics = review_fn(account.candidates, account.scope)
+            outcome = apply_review(agent_id, account.candidates, review)
+            per_run.append({f.finding_id: f.severity for f in outcome.findings})
+            # From the REVIEW, not from the findings. apply_review keeps an unreviewed candidate
+            # at its draft severity, unless it carries a signal, which the contract bumps
+            # mechanically, so the findings always contain every candidate and asking them "did
+            # the model judge this?" always answers yes. Scoring the draft in that case reports
+            # "in band" for a verdict that was never given.
+            reviewed_all.append({r.finding_id for r in getattr(review, "finding_reviews", [])})
+            violations = getattr(outcome, "violations", {}) or {}
+            clamped_runs.append(
+                bool(
+                    violations.get("severity-out-of-band")
+                    or violations.get("severity-above-ceiling")
+                    or violations.get("severity-above-finding-ceiling")
+                )
             )
-        )
+            # Summed across accounts and runs rather than kept per run: the same fixture is
+            # reviewed once per account per run, and a rate needs the total.
+            for rule, n in violations.items():
+                all_violations[rule] = all_violations.get(rule, 0) + n
+
+        for case in account.cases:
+            label = _label(account.name, case.finding_id)
+            if any(case.finding_id not in reviewed for reviewed in reviewed_all):
+                missing.append(label)
+                continue
+            if any(final.get(case.finding_id) is None for final in per_run):
+                dropped.append(label)
+                continue
+            observed = tuple(final[case.finding_id] for final in per_run)
+            draft = drafts[case.finding_id]
+            # Out of band if ANY run put it there: intermittently wrong is still wrong, and the
+            # alternative (majority vote) would hide exactly the boundary cases worth knowing
+            # about.
+            out_of_band = [sev for sev in observed if not case.contains(sev)]
+            results.append(
+                CaseResult(
+                    finding_id=case.finding_id,
+                    draft=draft,
+                    actual=observed[-1],
+                    observed=observed,
+                    case=case,
+                    ok=not out_of_band,
+                    # Tolerated only when EVERY out-of-band answer is the exact recorded value,
+                    # so a move to some other wrong answer still fails.
+                    gap=bool(out_of_band) and all(sev == case.known_gap for sev in out_of_band),
+                    # Per-run rather than per-finding: apply_review counts violations by RULE,
+                    # not by finding, so this marks that the run needed the clamp somewhere, and
+                    # only for findings the model actually moved. Narrowing it to the exact
+                    # finding would need apply_review to report per-id, which it deliberately
+                    # does not.
+                    clamped=any(clamped_runs) and any(sev != draft for sev in observed),
+                    # Derived from the shipped contract via the same helper `_vacuous` uses, so a
+                    # change to a ceiling, a bump or a pinned tag re-derives this rather than
+                    # leaving a stale hand-maintained flag behind.
+                    model_graded=len(reachable_severities(agent_id, by_id[case.finding_id])) > 1,
+                    account=account.name,
+                )
+            )
     return GoldenReport(
         agent_id=agent_id,
         results=results,

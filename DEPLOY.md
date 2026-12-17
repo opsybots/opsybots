@@ -123,7 +123,7 @@ aws cloudformation create-stack \
 | `ResourcePrefix` | `opsybots` | Names every resource; the findings bucket is `<prefix>-agent-findings`. S3 bucket names are global, so pick a prefix of your own: the wizard uses `opsybots-<account id>` |
 | `Regions` | `us-east-1` | The comma-separated regions the per-region agents scan |
 | `DeployCostWatchdog`, `DeployIamAuditor`, `DeploySecurityScanner`, `DeployDriftWatcher` | `yes` | Whether to deploy that agent |
-| `DeployReliabilityScanner`, `DeployThreatScanner`, `DeployPerformanceScanner`, `DeployCommitmentScanner`, `DeploySunsetScanner` | `no` | Whether to deploy that agent |
+| `DeployReliabilityScanner`, `DeployThreatScanner`, `DeployPerformanceScanner`, `DeployCommitmentScanner`, `DeploySunsetScanner`, `DeployQuantumScanner` | `no` | Whether to deploy that agent |
 | `OrgContext` | `an organization running on AWS` | The compliance context woven into each agent's model prompt, which shapes how the model grades compliance-sensitive findings (a HIPAA-regulated organization says so here) |
 | `ArtifactVersion` | the template's own release | The release whose zips the stack loads. With the default `ArtifactBucket`: a published version, v0.38.0 or later |
 | `ArtifactBucket` | empty | Empty loads the zips from the OpsyBots artifact bucket in the launch region; see section 2 |
@@ -131,7 +131,7 @@ aws cloudformation create-stack \
 | `PermissionsBoundaryArn` | empty | An IAM permissions boundary every role in the stack carries. Leave it empty unless your account requires one |
 
 Each agent runs on its own schedule: security-scanner and drift-watcher daily at 13:00 UTC, the
-other seven weekly on Monday. iam-auditor and commitment-scanner are account-global, so each runs
+other eight weekly on Monday. iam-auditor and commitment-scanner are account-global, so each runs
 once whatever `Regions` lists.
 
 ## 2. A copy of a release, or a build you re-sign

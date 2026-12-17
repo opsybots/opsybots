@@ -29,6 +29,8 @@ ALL_SCANS = {
     "kms_no_rotation",
     "ecr_posture",
     "elb_tls_policies",
+    "apigateway_tls_policy",
+    "elasticache_transit_encryption",
     "coverage_gap",
 }
 

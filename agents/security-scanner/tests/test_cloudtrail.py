@@ -67,6 +67,26 @@ def _ids(findings):
     return {f.finding_id: f for f in findings}
 
 
+def _single_region_trail(name):
+    return {
+        "Name": name,
+        "TrailARN": f"arn:aws:cloudtrail:us-east-1:111:trail/{name}",
+        "IsMultiRegionTrail": False,
+    }
+
+
+@pytest.mark.parametrize("single_region", [0, 1, 2])
+def test_no_multiregion_evidence_counts_the_trails_that_do_exist(single_region):
+    """#932: the finding fires when no trail is MULTI-region, so an account with single-region
+    trails must not be told it has no trails at all."""
+    ct = _FakeCT([_single_region_trail(f"t{i}") for i in range(single_region)])
+
+    (finding,) = scan_cloudtrail_posture("us-east-1", ct)
+
+    assert finding.finding_id == "sec-cloudtrail-no-multiregion-us-east-1"
+    assert finding.evidence.raw == {"trail_count": single_region, "multi_region_count": 0}
+
+
 def test_a_fully_configured_and_logging_trail_produces_nothing():
     ct = _FakeCT([_healthy_trail()], logging=True, selectors={_TRAIL_ARN: _all_management_events()})
     assert scan_cloudtrail_posture("us-east-1", ct) == []

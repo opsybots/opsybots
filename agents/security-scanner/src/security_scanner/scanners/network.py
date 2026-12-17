@@ -243,3 +243,167 @@ def scan_elb_tls_policies(region: str, elbv2) -> list[Finding]:
             metadata={"compliance_signal": True},
         )
     ]
+
+
+# ============ API Gateway REST API TLS posture (per-region) ============
+#
+# TLS_1_0 is the one policy that still negotiates TLS 1.0 and 1.1, for every endpoint type, and it
+# is what AWS ASSIGNS a Regional or edge-optimized REST API created without one. Private APIs and
+# every custom domain type default to TLS_1_2, so only an explicit TLS_1_0 fails them. HTTP and
+# WebSocket APIs (apigatewayv2) are TLS 1.2 only, so they cannot fail and are not read.
+# Source: https://docs.aws.amazon.com/apigateway/latest/developerguide/apigateway-security-policies-list.html
+# Verified 2026-12-16.
+#
+# PRIVATE endpoints are skipped, the same line elb_tls_policies draws at internal load balancers:
+# the rubric places this finding as an internet-facing one, and a private API answers only inside
+# the VPC.
+#
+# GetRestApis and GetDomainNames are both authorized as apigateway:GET, so the role grants it on
+# exactly their two collection paths and nothing else (on "*" it would reach API key values).
+#
+# The recommendations follow what AWS lets each resource move to. A REST API cannot be updated from
+# TLS_1_0 to TLS_1_2, so an API's fix is an enhanced SecurityPolicy_* policy, and every enhanced
+# policy needs an endpoint access mode. Only Regional and private endpoints offer the PQ policies
+# (hybrid post-quantum key exchange, none of them TLS 1.3-only); an edge-optimized API or domain
+# takes only the *_EDGE policies, TLS_1_0, and (domains only) TLS_1_2. The PQ policy named below
+# accepts TLS 1.3 and the same TLS 1.2 ciphers as TLS_1_2. An enhanced policy rules out mutual TLS
+# on a domain and an HTTP API mapped to it, which leaves TLS_1_2 as the minimum fix there.
+# Sources: the supported-policies page above; apigateway-security-policies.html ("You can't
+# update the security policy for an API from TLS_1_0 to TLS_1_2"); and
+# apigateway-custom-domain-tls-version.html. Verified 2026-12-16.
+_APIGW_PQ_POLICY = "SecurityPolicy_TLS13_1_2_PQ_2025_09"
+_APIGW_TLS10_POLICIES = frozenset({"TLS_1_0"})
+_APIGW_API_DEFAULT_POLICY = "TLS_1_0"  # Regional and edge-optimized REST APIs
+
+
+def _endpoint_types(item: dict) -> list[str]:
+    return list((item.get("endpointConfiguration") or {}).get("types") or [])
+
+
+def scan_apigateway_tls_policy(region: str, apigateway) -> list[Finding]:
+    """REST APIs and custom domain names whose security policy still allows TLS 1.0 and 1.1."""
+    apis: list[dict] = []
+    try:
+        for page in apigateway.get_paginator("get_rest_apis").paginate():
+            apis.extend(page.get("items", []))
+    except ClientError as e:
+        # Recorded, and the domains below are still judged.
+        if not skip_if_refused(e, "apigateway:GET"):
+            raise
+    domains: list[dict] = []
+    try:
+        for page in apigateway.get_paginator("get_domain_names").paginate():
+            domains.extend(page.get("items", []))
+    except ClientError as e:
+        if not skip_if_refused(e, "apigateway:GET"):
+            raise
+
+    weak_apis: list[dict] = []
+    for api in apis:
+        # A disabled default endpoint answers no client: the API is reached only through a
+        # custom domain, whose own policy is judged below.
+        if api.get("disableExecuteApiEndpoint"):
+            continue
+        types = _endpoint_types(api)
+        if "PRIVATE" in types:
+            continue
+        policy = api.get("securityPolicy")
+        if (policy or _APIGW_API_DEFAULT_POLICY) not in _APIGW_TLS10_POLICIES:
+            continue
+        weak_apis.append(
+            {
+                "api_id": api["id"],
+                "name": api.get("name"),
+                "endpoint_types": types,
+                # None means the API never set one and runs on AWS's default for its type.
+                "security_policy": policy,
+            }
+        )
+
+    weak_domains: list[dict] = []
+    for d in domains:
+        types = _endpoint_types(d)
+        if "PRIVATE" in types:
+            continue
+        policy = d.get("securityPolicy")
+        if policy not in _APIGW_TLS10_POLICIES:
+            continue
+        weak_domains.append(
+            {"domain_name": d["domainName"], "endpoint_types": types, "security_policy": policy}
+        )
+
+    out: list[Finding] = []
+    if weak_apis:
+        out.append(
+            _candidate(
+                finding_id=f"sec-apigw-api-deprecated-tls-{region}",
+                severity_str="medium",
+                title=(
+                    f"{len(weak_apis)} API Gateway REST API(s) accepting TLS 1.0 and 1.1 in {region}"
+                ),
+                description=(
+                    f"{len(weak_apis)} REST API(s) in {region} serve their default execute-api "
+                    "endpoint under the TLS_1_0 security policy, which still negotiates TLS 1.0 "
+                    "and 1.1. It is the policy AWS assigns a Regional or edge-optimized REST API "
+                    "created without one, so an API nobody configured lands on it. Most compliance "
+                    "frameworks require TLS 1.2 or later."
+                ),
+                resource_type="aws:apigateway:restapi",
+                resource_ids=[a["api_id"] for a in weak_apis],
+                region=region,
+                evidence_query=(
+                    "apigateway.get_rest_apis filter securityPolicy (unset reads as TLS_1_0) == "
+                    "TLS_1_0, excluding PRIVATE endpoints and disableExecuteApiEndpoint=true"
+                ),
+                evidence_raw=weak_apis,
+                rec_summary=(
+                    "AWS does not let a REST API move from TLS_1_0 to TLS_1_2, so set an enhanced "
+                    "policy: one update-rest-api call patching /securityPolicy and "
+                    "/endpointAccessMode (BASIC while clients are checked, then STRICT), then "
+                    "redeploy the API. For a Regional API use "
+                    f"{_APIGW_PQ_POLICY}, which accepts TLS 1.3 and the same TLS 1.2 ciphers as "
+                    "TLS_1_2 and offers a hybrid post-quantum key exchange. An edge-optimized API "
+                    "has no post-quantum policy; use SecurityPolicy_TLS12_2018_EDGE. If clients "
+                    "reach the API only through a custom domain, disable the default execute-api "
+                    "endpoint instead."
+                ),
+                tags=["apigateway", "tls", "compliance"],
+                metadata={"compliance_signal": True},
+            )
+        )
+    if weak_domains:
+        out.append(
+            _candidate(
+                finding_id=f"sec-apigw-domain-deprecated-tls-{region}",
+                severity_str="medium",
+                title=(
+                    f"{len(weak_domains)} API Gateway custom domain name(s) accepting TLS 1.0 "
+                    f"and 1.1 in {region}"
+                ),
+                description=(
+                    f"{len(weak_domains)} API Gateway custom domain name(s) in {region} use the "
+                    "TLS_1_0 security policy, which still negotiates TLS 1.0 and 1.1 for every API "
+                    "mapped to them. Most compliance frameworks require TLS 1.2 or later."
+                ),
+                resource_type="aws:apigateway:domainname",
+                resource_ids=[d["domain_name"] for d in weak_domains],
+                region=region,
+                evidence_query=(
+                    "apigateway.get_domain_names filter securityPolicy == TLS_1_0, excluding "
+                    "PRIVATE endpoints"
+                ),
+                evidence_raw=weak_domains,
+                rec_summary=(
+                    "Set each domain's security policy with update-domain-name. For a Regional "
+                    f"domain use {_APIGW_PQ_POLICY} with /endpointAccessMode (BASIC while clients "
+                    "are checked, then STRICT): it accepts TLS 1.3 and the same TLS 1.2 ciphers "
+                    "as TLS_1_2 and offers a hybrid post-quantum key exchange. An edge-optimized "
+                    "domain has no post-quantum policy, and no enhanced policy can serve a domain "
+                    "an HTTP API is mapped to or one using mutual TLS; for those, set TLS_1_2, "
+                    "the minimum fix."
+                ),
+                tags=["apigateway", "tls", "compliance"],
+                metadata={"compliance_signal": True},
+            )
+        )
+    return out

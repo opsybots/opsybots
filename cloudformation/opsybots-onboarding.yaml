@@ -3,7 +3,8 @@ AWSTemplateFormatVersion: "2010-09-09"
 Description: >-
   Opsybots agents: scheduled, read-only scanners for THIS account's cost waste, IAM risk, security
   posture, infrastructure drift, reliability and performance gaps, Savings Plans and Reserved
-  Instance commitments, end-of-support risk, and GuardDuty, Inspector and Security Hub findings.
+  Instance commitments, end-of-support risk, post-quantum readiness, and GuardDuty, Inspector and
+  Security Hub findings.
   They change nothing they scan, and write their findings to an encrypted S3 bucket this stack
   creates. Your own Opsybots dashboard assumes two roles here: a reader (reads findings and agent
   status, saves suppressions and reports, calls Bedrock for the weekly brief) and a manager (runs
@@ -16,7 +17,7 @@ Metadata:
       - Label: { default: Opsybots dashboard connection }
         Parameters: [DashboardPrincipalArn, ExternalId]
       - Label: { default: What to deploy }
-        Parameters: [DeployCostWatchdog, DeployIamAuditor, DeploySecurityScanner, DeployDriftWatcher, DeployReliabilityScanner, DeployThreatScanner, DeployPerformanceScanner, DeployCommitmentScanner, DeploySunsetScanner, Regions]
+        Parameters: [DeployCostWatchdog, DeployIamAuditor, DeploySecurityScanner, DeployDriftWatcher, DeployReliabilityScanner, DeployThreatScanner, DeployPerformanceScanner, DeployCommitmentScanner, DeploySunsetScanner, DeployQuantumScanner, Regions]
       - Label: { default: Advanced }
         Parameters: [ResourcePrefix, ArtifactVersion, OrgContext, ArtifactBucket, PermissionsBoundaryArn, AdditionalSigningProfileArns]
 
@@ -85,6 +86,11 @@ Parameters:
     AllowedValues: ["yes", "no"]
     Default: "no"
     Description: Deploy the Sunset Scanner agent (end-of-support / currency, deprecated runtimes, EOL engines, previous-gen hardware, expiring CA certs, pending forced maintenance).
+  DeployQuantumScanner:
+    Type: String
+    AllowedValues: ["yes", "no"]
+    Default: "no"
+    Description: Deploy the Quantum Readiness agent (post-quantum readiness of key exchange, keys and certificates, with a cryptographic inventory).
   ResourcePrefix:
     Type: String
     Default: opsybots
@@ -92,7 +98,7 @@ Parameters:
     Description: Names every resource; findings bucket is <prefix>-agent-findings.
   ArtifactVersion:
     Type: String
-    Default: v1.2.0
+    Default: v1.3.0
     Description: Pinned agent artifact version under s3://opsybots-artifacts-<region>/agents/.
   OrgContext:
     Type: String
@@ -178,6 +184,7 @@ Conditions:
   CreatePerformanceScanner: !Equals [!Ref DeployPerformanceScanner, "yes"]
   CreateCommitmentScanner: !Equals [!Ref DeployCommitmentScanner, "yes"]
   CreateSunsetScanner: !Equals [!Ref DeploySunsetScanner, "yes"]
+  CreateQuantumScanner: !Equals [!Ref DeployQuantumScanner, "yes"]
   UseDefaultArtifactBucket: !Equals [!Ref ArtifactBucket, ""]
   HasPermissionsBoundary: !Not [!Equals [!Ref PermissionsBoundaryArn, ""]]
   HasAdditionalSigningProfiles: !Not [!Equals [!Ref AdditionalSigningProfileArns, ""]]
@@ -497,6 +504,7 @@ Resources:
                   - !Sub "arn:aws:lambda:*:*:function:${ResourcePrefix}-commitment-scanner"
                   - !Sub "arn:aws:lambda:*:*:function:${ResourcePrefix}-sunset-scanner"
                   - !Sub "arn:aws:lambda:*:*:function:${ResourcePrefix}-threat-scanner"
+                  - !Sub "arn:aws:lambda:*:*:function:${ResourcePrefix}-quantum-scanner"
               - Sid: RetuneSchedules
                 Effect: Allow
                 Action:
@@ -914,6 +922,23 @@ Resources:
                   - "s3:GetBucketVersioning"
                   - "s3:GetBucketLogging"
                   - "tag:GetResources"
+                  # elasticache_transit_encryption. Named, not elasticache:Describe*, like the
+                  # ecr grants above. ListTagsForResource feeds the PHI signal (Compliance=HIPAA).
+                  - "elasticache:DescribeCacheClusters"
+                  - "elasticache:DescribeReplicationGroups"
+                  - "elasticache:ListTagsForResource"
+              # apigateway_tls_policy. API Gateway authorizes every management read as
+              # apigateway:GET, so the resource path is the only scope it has: on "*" it reaches
+              # API key VALUES (GetApiKeys with includeValues=true), exports and SDKs. The check
+              # calls GetRestApis and GetDomainNames and nothing else: these are their two
+              # collection paths. The Region is a wildcard because one function scans every
+              # Region in REGIONS. A trailing "*" would reopen every API's children.
+              - Sid: ReadApiGatewayTls
+                Effect: Allow
+                Action: "apigateway:GET"
+                Resource:
+                  - "arn:aws:apigateway:*::/restapis"
+                  - "arn:aws:apigateway:*::/domainnames"
               - Sid: STSGetCaller
                 Effect: Allow
                 Action: "sts:GetCallerIdentity"
@@ -1469,7 +1494,8 @@ Resources:
                   # Scheduled scaling adds capacity without any scaling policy.
                   - "autoscaling:DescribeScheduledActions"
                   - "cloudfront:ListDistributions"
-                  - "apigateway:GET"
+                  # NOT apigateway:GET here: on "*" it reaches API key VALUES (GetApiKeys with
+                  # includeValues=true). It is scoped in ReadApiGatewayStages below.
                   - "s3:ListAllMyBuckets"
                   - "s3:GetBucketWebsite"
                   # --- Compute Optimizer prerequisites ---
@@ -1496,6 +1522,17 @@ Resources:
                   - "compute-optimizer:GetLambdaFunctionRecommendations"
                   - "compute-optimizer:GetECSServiceRecommendations"
                   - "compute-optimizer:GetRDSDatabaseRecommendations"
+              # API Gateway authorizes every management read as apigateway:GET, so the resource
+              # path is the only scope it has. apigw_stage_no_caching calls GetRestApis and
+              # GetStages and nothing else: these are their two resource types (RestApis, Stages).
+              # The Region is a wildcard because one function scans every Region in REGIONS.
+              # A trailing "*" or a bare /restapis/* would reopen exports and SDKs.
+              - Sid: ReadApiGatewayStages
+                Effect: Allow
+                Action: "apigateway:GET"
+                Resource:
+                  - "arn:aws:apigateway:*::/restapis"
+                  - "arn:aws:apigateway:*::/restapis/*/stages"
               - Sid: STSGetCaller
                 Effect: Allow
                 Action: "sts:GetCallerIdentity"
@@ -1875,6 +1912,177 @@ Resources:
       Principal: events.amazonaws.com
       SourceArn: !GetAtt SunsetScannerSchedule.Arn
 
+  # ---- quantum-scanner (weekly, post-quantum readiness) --------------------
+  QuantumScannerRole:
+    Type: AWS::IAM::Role
+    Condition: CreateQuantumScanner
+    Properties:
+      RoleName: !Sub "${ResourcePrefix}-quantum-scanner"
+      PermissionsBoundary: !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref "AWS::NoValue"]
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: { Service: lambda.amazonaws.com }
+            Action: "sts:AssumeRole"
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole
+      Policies:
+        - PolicyName: scan
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: ReadCryptoPosture
+                Effect: Allow
+                Resource: "*"
+                Action:
+                  - "elasticloadbalancing:DescribeLoadBalancers"
+                  - "elasticloadbalancing:DescribeListeners"
+                  - "cloudfront:ListDistributions"
+                  - "acm:ListCertificates"
+                  - "kms:ListKeys"
+                  - "kms:DescribeKey"
+                  - "acm-pca:ListCertificateAuthorities"
+                  - "transfer:ListServers"
+                  - "transfer:DescribeServer"
+                  - "transfer:DescribeSecurityPolicy"
+                  # DescribeVpnConnections also returns tunnel pre-shared keys; the scanner reads
+                  # only the key-exchange fields and writes nothing else (vpn.py).
+                  - "ec2:DescribeVpnConnections"
+                  - "ec2:DescribeClientVpnEndpoints"
+                  - "es:ListDomainNames"
+                  - "es:DescribeDomains"
+                  - "rds:DescribeDBInstances"
+                  - "rds:DescribeDBProxies"
+                  - "rds:DescribeDBParameters"
+                  - "rds:DescribeEngineDefaultParameters"
+                  - "elasticache:DescribeCacheClusters"
+                  - "cognito-idp:ListUserPools"
+                  - "cognito-idp:DescribeUserPool"
+                  - "cognito-idp:DescribeUserPoolDomain"
+                  # Whole events come back; the scanner keeps principal, SDK family and key
+                  # exchange only.
+                  - "cloudtrail:LookupEvents"
+                  - "signer:ListSigningProfiles"
+                  - "iot:ListDomainConfigurations"
+              - Sid: ReadApiGatewayInventory
+                Effect: Allow
+                Action: "apigateway:GET"
+                # Never "*": apigateway:GET on "*" also reads API key values.
+                Resource:
+                  - !Sub "arn:${AWS::Partition}:apigateway:*::/restapis"
+                  - !Sub "arn:${AWS::Partition}:apigateway:*::/domainnames"
+                  - !Sub "arn:${AWS::Partition}:apigateway:*::/domainnames/*/apimappings"
+                  - !Sub "arn:${AWS::Partition}:apigateway:*::/apis"
+              - Sid: STSGetCaller
+                Effect: Allow
+                Action: "sts:GetCallerIdentity"
+                Resource: "*"
+              - Sid: WriteFindings
+                Effect: Allow
+                Action: "s3:PutObject"
+                Resource: !Sub "${FindingsBucket.Arn}/agent_id=quantum-scanner/*"
+              - Sid: WriteInventory
+                Effect: Allow
+                Action: "s3:PutObject"
+                Resource: !Sub "${FindingsBucket.Arn}/_inventory/quantum-scanner/*"
+              - Sid: ListFindingsBucket
+                Effect: Allow
+                Action: "s3:ListBucket"
+                Resource: !GetAtt FindingsBucket.Arn
+              - Sid: ReadSuppressions
+                Effect: Allow
+                Action: "s3:GetObject"
+                Resource: !Sub "${FindingsBucket.Arn}/_config/quantum-scanner/*"
+              - Sid: FindingsKMS
+                Effect: Allow
+                Action: ["kms:GenerateDataKey", "kms:Encrypt", "kms:Decrypt", "kms:DescribeKey"]
+                Resource: !GetAtt FindingsKey.Arn
+              - Sid: BedrockInvoke
+                Effect: Allow
+                Action:
+                  - "bedrock:InvokeModel"
+                  - "bedrock:InvokeModelWithResponseStream"
+                Resource:
+                  - !Sub
+                    - "arn:aws:bedrock:${AWS::Region}:${AWS::AccountId}:inference-profile/${Geo}.anthropic.claude-sonnet-4-6"
+                    - Geo: !FindInMap [RegionToGeo, !Ref "AWS::Region", Geo]
+                  - !Sub
+                    - "arn:aws:bedrock:${AWS::Region}:${AWS::AccountId}:inference-profile/${Geo}.anthropic.claude-haiku-4-5-20251001-v1:0"
+                    - Geo: !FindInMap [RegionToGeo, !Ref "AWS::Region", Geo]
+                  - "arn:aws:bedrock:*::foundation-model/anthropic.claude-sonnet-4-6"
+                  - "arn:aws:bedrock:*::foundation-model/anthropic.claude-haiku-4-5-20251001-v1:0"
+
+  QuantumScannerLogGroup:
+    Type: AWS::Logs::LogGroup
+    Condition: CreateQuantumScanner
+    Properties:
+      LogGroupName: !Sub "/aws/lambda/${ResourcePrefix}-quantum-scanner"
+      RetentionInDays: 30
+
+  QuantumScannerFunction:
+    Type: AWS::Lambda::Function
+    Condition: CreateQuantumScanner
+    DependsOn: QuantumScannerLogGroup
+    Properties:
+      FunctionName: !Sub "${ResourcePrefix}-quantum-scanner"
+      Role: !GetAtt QuantumScannerRole.Arn
+      CodeSigningConfigArn: !GetAtt CodeSigningConfig.CodeSigningConfigArn
+      Runtime: python3.12
+      Handler: quantum_scanner.lambda_handler.handler_multiregion
+      Timeout: 900
+      MemorySize: 1024
+      Code:
+        S3Bucket: !If [UseDefaultArtifactBucket, !Sub "opsybots-artifacts-${AWS::Region}", !Ref ArtifactBucket]
+        S3Key: !Sub "agents/${ArtifactVersion}/quantum-scanner.zip"
+      Environment:
+        Variables:
+          FINDINGS_BUCKET: !Ref FindingsBucket
+          FINDINGS_KMS_KEY_ID: !GetAtt FindingsKey.Arn
+          ENVIRONMENT: prod
+          AWS_RETRY_MODE: standard
+          AWS_MAX_ATTEMPTS: "5"
+          ORG_CONTEXT: !Ref OrgContext
+          # Not a stack Parameter: the economy tier was measured against the golden set on
+          # 2026-08-30 and graded a non-urgent RDS upgrade as critical, so it is not offered.
+          # Re-exposing it later is one Parameter and a `!Ref`; see inference.py _TIERS.
+          MODEL_TIER: balanced
+          REGIONS: !Ref Regions
+          ARTIFACT_VERSION: !Ref ArtifactVersion
+          # The CloudTrail client check reports this stack's own roles (named
+          # <prefix>-...) and the dashboard's (this principal, and its stack's roles named
+          # after it) as inventory, not as a finding the customer cannot act on.
+          RESOURCE_PREFIX: !Ref ResourcePrefix
+          DASHBOARD_PRINCIPAL_ARN: !Ref DashboardPrincipalArn
+
+  QuantumScannerInvokeConfig:
+    Type: AWS::Lambda::EventInvokeConfig
+    Condition: CreateQuantumScanner
+    Properties:
+      FunctionName: !Ref QuantumScannerFunction
+      Qualifier: "$LATEST"
+      MaximumRetryAttempts: 0
+
+  QuantumScannerSchedule:
+    Type: AWS::Events::Rule
+    Condition: CreateQuantumScanner
+    Properties:
+      Name: !Sub "${ResourcePrefix}-quantum-scanner-weekly"
+      ScheduleExpression: "cron(0 16 ? * MON *)"
+      Targets:
+        - Id: lambda
+          Arn: !GetAtt QuantumScannerFunction.Arn
+          Input: "{}"
+
+  QuantumScannerPermission:
+    Type: AWS::Lambda::Permission
+    Condition: CreateQuantumScanner
+    Properties:
+      FunctionName: !Ref QuantumScannerFunction
+      Action: "lambda:InvokeFunction"
+      Principal: events.amazonaws.com
+      SourceArn: !GetAtt QuantumScannerSchedule.Arn
+
   # ---- One-time first-run kickoff (best-effort, per enabled agent) ---------
   FirstRunKickoffRole:
     Type: AWS::IAM::Role
@@ -1909,6 +2117,7 @@ Resources:
                   - !Sub "arn:aws:lambda:*:${AWS::AccountId}:function:${ResourcePrefix}-commitment-scanner"
                   - !Sub "arn:aws:lambda:*:${AWS::AccountId}:function:${ResourcePrefix}-sunset-scanner"
                   - !Sub "arn:aws:lambda:*:${AWS::AccountId}:function:${ResourcePrefix}-threat-scanner"
+                  - !Sub "arn:aws:lambda:*:${AWS::AccountId}:function:${ResourcePrefix}-quantum-scanner"
 
   # Named off the default for the reason EmptyBucketLogGroup is.
   FirstRunKickoffLogGroup:
@@ -1994,6 +2203,13 @@ Resources:
     Properties:
       ServiceToken: !GetAtt FirstRunKickoffFunction.Arn
       TargetFunctionArn: !GetAtt SunsetScannerFunction.Arn
+
+  QuantumScannerFirstRun:
+    Type: AWS::CloudFormation::CustomResource
+    Condition: CreateQuantumScanner
+    Properties:
+      ServiceToken: !GetAtt FirstRunKickoffFunction.Arn
+      TargetFunctionArn: !GetAtt QuantumScannerFunction.Arn
 
 Outputs:
   FindingsBucketName:

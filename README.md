@@ -2,8 +2,8 @@
 
 A fleet of scheduled AI agents that keep an AWS account healthy, scanning on a schedule for
 **cost waste**, **IAM risk**, **security posture**, **infrastructure drift**, **reliability gaps**,
-**performance gaps**, **commitment posture** (Savings Plans and Reserved Instances), and
-**end-of-support risk**, and publishing structured findings to S3. Findings are read straight from
+**performance gaps**, **commitment posture** (Savings Plans and Reserved Instances),
+**end-of-support risk** and **post-quantum readiness**, and publishing structured findings to S3. Findings are read straight from
 S3 or reviewed in the **OpsyBots dashboard**, which runs in your own AWS account.
 
 Everything is **prefix-driven**, a single prefix (the agents template's `ResourcePrefix`) names every
@@ -41,7 +41,7 @@ it accordingly); the default is compliance-neutral.
 
 ## The fleet
 
-Nine agents, grouped by the AWS Well-Architected pillar they report against. Each runs on its
+Ten agents, grouped by the AWS Well-Architected pillar they report against. Each runs on its
 own EventBridge schedule, which the agents template sets. The **Runs** column is that schedule; the
 OpsyBots dashboard can change it per agent to suit your account.
 
@@ -59,6 +59,7 @@ OpsyBots dashboard can change it per agent to suit your account.
 | **IAM Auditor** (`iam-auditor`) | Stale credentials, over-broad trust and privilege, root hygiene | account-global | weekly (Mon) |
 | **Guardrail Auditor** (`security-scanner`) | Detection coverage, exposure, encryption, TLS and rotation posture | per-region | daily |
 | **Threat Digest** (`threat-scanner`) | Active threat signal from GuardDuty and friends, summarised | per-region | weekly (Mon) |
+| **Quantum Readiness** (`quantum-scanner`) | Where AWS offers post-quantum key exchange for TLS, VPN and database connections and it is not in use, KMS keys and certificates that rely on RSA or elliptic curves, and a per-region cryptographic inventory. It reports what AWS offers per surface and never claims the account is quantum-safe | per-region | weekly (Mon) |
 
 ### Reliability and performance
 
@@ -133,7 +134,7 @@ existence diff; otherwise the shape is identical across agents.
 not per-agent.** Each agent owns only its `scanners.py`, its system prompt + severity rubric, and a
 thin `suppress.py` wrapper.
 
-Three of the nine agents, for illustration; the same shape holds across the rest of the fleet:
+Three of the ten agents, for illustration; the same shape holds across the rest of the fleet:
 
 | | cost-watchdog | iam-auditor | security-scanner |
 |---|---|---|---|
@@ -176,13 +177,13 @@ The OpsyBots dashboard keeps a hand-written **Zod mirror** of this schema, so th
 ## Repository layout
 
 ```
-agents/<name>/             # one uv-managed Python project per agent (nine: cost-watchdog, iam-auditor,
+agents/<name>/             # one uv-managed Python project per agent (ten: cost-watchdog, iam-auditor,
                             # security-scanner, drift-watcher, reliability-scanner, performance-scanner,
-                            # commitment-scanner, sunset-scanner, threat-scanner)
+                            # commitment-scanner, sunset-scanner, threat-scanner, quantum-scanner)
   src/<name>/              # runner.py · lambda_handler.py always; scanners.py or a scanners/ package
                             # (drift-watcher has neither: diff.py/inventory.py/snapshot.py instead, no
-                            # LLM step); agent.py for the eight LLM agents; suppress.py for eight of
-                            # nine (commitment-scanner has none yet, see "Managing suppressions" below)
+                            # LLM step); agent.py for the nine LLM agents; suppress.py for nine of
+                            # ten (commitment-scanner has none yet, see "Managing suppressions" below)
   tests/                   # pytest
 shared/opsybots_agents/   # shared lib (schema, severity, s3_writer, suppressions, suppress_cli, config, session, multiregion, evidence_writer)
 cloudformation/            # opsybots-onboarding.yaml (the agents) and opsybots-dashboard.yaml (the dashboard's install)
@@ -286,7 +287,7 @@ Suppressions are an S3 config file per agent (`_config/<agent>/suppressions.json
 .venv/bin/python -m cost_watchdog.suppress remove <finding_id> --bucket <prefix>-agent-findings
 ```
 
-(The same CLI exists for eight of the nine agents: `python -m iam_auditor.suppress …`,
+(The same CLI exists for nine of the ten agents: `python -m iam_auditor.suppress …`,
 `python -m security_scanner.suppress …`. The exception is commitment-scanner: its runner applies
 suppressions from `_config/commitment-scanner/suppressions.json` same as every other agent, but it
 ships no `suppress.py`, so there is no CLI yet to author them for it.)

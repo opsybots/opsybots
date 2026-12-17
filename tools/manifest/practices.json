@@ -139,6 +139,28 @@
       "references": []
     },
     {
+      "id": "apigateway-modern-tls",
+      "label": "No internet-facing API Gateway REST API or custom domain name accepts TLS 1.0 or 1.1",
+      "why": "TLS_1_0 is the policy AWS gives a REST API created without one, so an API nobody configured keeps TLS 1.0 on offer to any client that asks for it.",
+      "pillar": "security",
+      "checks": [
+        { "agent": "security-scanner", "check": "apigateway_tls_policy" }
+      ],
+      "references": []
+    },
+    {
+      "id": "elasticache-encrypted-in-transit",
+      "label": "Every node-based ElastiCache cache requires TLS for client connections",
+      "why": "Without it a client sends cached data and commands in plaintext, and a Valkey or Redis OSS cache cannot have an AUTH password at all, so its security groups are the only lock.",
+      "pillar": "security",
+      "checks": [
+        { "agent": "security-scanner", "check": "elasticache_transit_encryption" }
+      ],
+      "references": [
+        { "framework": "fsbp", "id": "ElastiCache.5" }
+      ]
+    },
+    {
       "id": "s3-bucket-posture",
       "label": "S3 buckets block public access and are encrypted, versioned and access logged",
       "why": "A bucket that is public, unencrypted or unlogged turns one mistake into a disclosure nobody can reconstruct afterwards.",
@@ -257,6 +279,70 @@
       "pillar": "security",
       "checks": [
         { "agent": "iam-auditor", "check": "password_policy" }
+      ],
+      "references": []
+    },
+    {
+      "id": "pq-endpoint-key-exchange",
+      "label": "Load balancers, APIs, SFTP servers, search domains and sign-in domains offer post-quantum key exchange",
+      "why": "Traffic to an endpoint that negotiates only classical key exchange can be recorded today and decrypted later, once a quantum computer can break that exchange.",
+      "pillar": "security",
+      "checks": [
+        { "agent": "quantum-scanner", "check": "elb_listener_key_exchange" },
+        { "agent": "quantum-scanner", "check": "api_gateway_key_exchange" },
+        { "agent": "quantum-scanner", "check": "transfer_key_exchange" },
+        { "agent": "quantum-scanner", "check": "opensearch_key_exchange" },
+        { "agent": "quantum-scanner", "check": "cognito_domain_key_exchange" }
+      ],
+      "references": []
+    },
+    {
+      "id": "pq-vpn-key-exchange",
+      "label": "Site-to-site VPN tunnels add an ML-KEM key exchange",
+      "why": "A tunnel whose keys are agreed only classically can be recorded today and decrypted later, once a quantum computer can break that exchange.",
+      "pillar": "security",
+      "checks": [
+        { "agent": "quantum-scanner", "check": "vpn_key_exchange" }
+      ],
+      "references": []
+    },
+    {
+      "id": "pq-database-key-exchange",
+      "label": "PostgreSQL databases can offer post-quantum key exchange",
+      "why": "A database session agreed only with classical key exchange can be recorded today and decrypted later, once a quantum computer can break that exchange.",
+      "pillar": "security",
+      "checks": [
+        { "agent": "quantum-scanner", "check": "database_key_exchange" }
+      ],
+      "references": []
+    },
+    {
+      "id": "pq-kms-encryption",
+      "label": "No KMS key encrypts or agrees keys with RSA or elliptic-curve cryptography",
+      "why": "Data encrypted or keys agreed under an RSA or elliptic-curve KMS key can be captured today and decrypted later, once a quantum computer can break those algorithms.",
+      "pillar": "security",
+      "checks": [
+        { "agent": "quantum-scanner", "check": "kms_encryption_keys" }
+      ],
+      "references": []
+    },
+    {
+      "id": "pq-public-cert-chrome",
+      "label": "No public certificate depends on a P-256 certificate authority Chrome will distrust",
+      "why": "Chrome stops trusting public certificates that chain to a P-256 certificate authority on March 15, 2027, and from that day it refuses any site still serving one.",
+      "pillar": "security",
+      "checks": [
+        { "agent": "quantum-scanner", "check": "public_cert_p256_chains" }
+      ],
+      "references": []
+    },
+    {
+      "id": "pq-aws-api-clients",
+      "label": "Workloads negotiate post-quantum key exchange with AWS APIs",
+      "why": "What a workload sends to AWS over classical key exchange can be recorded today and decrypted later, once a quantum computer can break that exchange.",
+      "pillar": "security",
+      "checks": [
+        { "agent": "quantum-scanner", "check": "aws_api_client_key_exchange" }
       ],
       "references": []
     },

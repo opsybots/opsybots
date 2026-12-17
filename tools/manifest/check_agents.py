@@ -428,6 +428,10 @@ _DECLARED_CAPS = {
         "agents/threat-scanner/src/threat_scanner/scanners/threats.py",
         "_CAP",
     ): "paginates fully then truncates, so it reports 'read N of M'",
+    (
+        "agents/quantum-scanner/src/quantum_scanner/scanners/api_clients.py",
+        "CLOUDTRAIL_SAMPLE_CAP",
+    ): "a sample, and says so: the finding's description and evidence.raw.events_sampled state how many calls were read",
 }
 
 _CAP_NAME = re.compile(r"(^|_)(CAP|LIMIT)($|_)")
@@ -472,6 +476,7 @@ _MANUAL_PAGINATION_EXEMPTIONS = {
 _TOKEN_PAGINATED_WITHOUT_PAGINATOR = {
     ("wafv2", "list_web_acls"): "NextMarker",
     ("savingsplans", "describe_savings_plans"): "nextToken",
+    ("apigatewayv2", "get_api_mappings"): "NextToken",
 }
 
 
@@ -651,6 +656,10 @@ _WILDCARD_DENIED_DATA_PLANE: tuple[tuple[str, str], ...] = (
     ("logs:GetLogEvents", "reads log CONTENT, which routinely contains PII"),
     ("logs:FilterLogEvents", "reads log CONTENT, which routinely contains PII"),
     ("kms:Decrypt", "decrypts arbitrary ciphertext under any key in the account"),
+    # API Gateway authorizes EVERY management read as this one action, so its scope is the
+    # resource path. On `*` it reaches /apikeys (GetApiKeys with includeValues=true returns key
+    # VALUES), /usageplans/<id>/keys (which carry the value too), and stage exports and SDKs.
+    ("apigateway:GET", "reaches API key VALUES via GetApiKeys includeValues=true"),
 )
 
 
@@ -1260,7 +1269,7 @@ def run_checks(repo_root: Path, *, online: bool = False, head_status=_http_head_
 
     # Check 3g: an agent's rubric may not declare a severity band its contract forbids (#489).
     #
-    # MAX_SEVERITY caps three agents at `high`, because severity is ONE scale shared by all nine and
+    # MAX_SEVERITY caps three agents at `high`, because severity is ONE scale shared by all ten and
     # the dashboard rolls up across pillars, so `critical` has to mean the same thing whichever
     # agent emitted it. Two of those three nonetheless told the model, in their own rubric, that a
     # finding over $500/mo is `critical`. The model complied, the contract clamped every one, and
@@ -1341,7 +1350,7 @@ def run_checks(repo_root: Path, *, online: bool = False, head_status=_http_head_
                 errors.append(f"{DASHBOARD_TEMPLATE}: check 25: AgentsStack passes {name}, which no agent in the manifest has")
 
     # Check 6: fleet-wide runtime settings present in the template (#185, #200).
-    # These are near-identical edits across nine places, so a missed one is invisible without
+    # These are near-identical edits across ten places, so a missed one is invisible without
     # a guard, and a new agent would silently ship without them.
     for a in m.agents:
         # The 403-vs-404 grant. Removing a wildcard s3:ListBucket from two agent roles (#476)
@@ -1524,9 +1533,9 @@ def run_checks(repo_root: Path, *, online: bool = False, head_status=_http_head_
             )
         else:
             exemptions_used: set[tuple[str, str | None, str]] = set()
-            # Every unit that ships AWS calls, not just the nine agents. The shared lib's code
-            # runs INSIDE all nine, so one unpaginated call added there would be unguarded in
-            # nine places at once - the widest blast radius in the tree (#299). It makes no
+            # Every unit that ships AWS calls, not just the ten agents. The shared lib's code
+            # runs INSIDE all ten, so one unpaginated call added there would be unguarded in
+            # ten places at once - the widest blast radius in the tree (#299). It makes no
             # paginated calls today (get_object, put_object, assume_role, get_secret_value), so
             # this finds nothing now; it closes the hole before something lands in it.
             #
@@ -1733,6 +1742,7 @@ def run_checks(repo_root: Path, *, online: bool = False, head_status=_http_head_
         "222222222222",
         "222233334444",
         "000000000000",
+        "444455556666",  # the golden scenarios' second synthetic account (a foreign principal)
     }
     # Exactly 12 digits, not part of a longer run: an account id is 12, and a 13-digit number is
     # something else (a timestamp, a size) rather than a redacted account.
@@ -3075,6 +3085,8 @@ class GoldenCoverage:
     agent_id: str
     types: int
     cases: int
+    #: How many of those cases a scenario-built account grades (a subset of `cases`).
+    scenario_cases: int
     #: Whether this agent's severities are mostly INHERITED from an AWS detector (GuardDuty,
     #: Security Hub, Inspector) and bounded by a ceiling, or derived by our own rubric. It is the
     #: sharper way to read the coverage column: a gap matters most where the grade is ours.
@@ -3083,6 +3095,28 @@ class GoldenCoverage:
     @property
     def coverage(self) -> int:
         return round(100 * self.cases / self.types)
+
+
+def golden_case_counts(fixture: dict) -> tuple[int, int]:
+    """(distinct cases, distinct scenario-built cases) in one parsed golden.json of either shape.
+
+    A case's identity is its finding_id with `-<its account's scope.aws_region>` removed from the
+    end, so one type graded in two accounts counts once. Standard library only: this file ships
+    public and must not import opsybots_agents.
+    """
+    accounts = fixture["accounts"] if "accounts" in fixture else [fixture]
+    every: set[str] = set()
+    scenario: set[str] = set()
+    for acct in accounts:
+        suffix = "-" + str((acct.get("scope") or {}).get("aws_region", ""))
+        for exp in acct.get("expectations", []):
+            fid = exp["finding_id"]
+            if len(suffix) > 1 and fid.endswith(suffix):
+                fid = fid[: -len(suffix)]
+            every.add(fid)
+            if acct.get("source") == "scenarios":
+                scenario.add(fid)
+    return len(every), len(scenario)
 
 
 def golden_coverage(repo_root: Path) -> list[GoldenCoverage]:
@@ -3124,13 +3158,14 @@ def golden_coverage(repo_root: Path) -> list[GoldenCoverage]:
                 stem = _finding_id_stem(fid)
                 if stem:
                     types.add(stem)
-        cases = len(json.loads(fixture.read_text())["expectations"])
+        cases, scenario_cases = golden_case_counts(json.loads(fixture.read_text()))
         if types:
             rows.append(
                 GoldenCoverage(
                     agent_id=a.id,
                     types=len(types),
                     cases=cases,
+                    scenario_cases=scenario_cases,
                     aws_graded=aws_severity_reads > 0,
                 )
             )
@@ -3143,16 +3178,18 @@ def render_golden_coverage(rows: list[GoldenCoverage]) -> str:
     width = max((len(r.agent_id) for r in order), default=10)
     lines = [
         "golden coverage (finding types with a severity case; reported, not enforced):",
-        f"  {'agent':<{width}}  {'types':>5} {'cases':>5} {'cov':>5}  severity source",
+        f"  {'agent':<{width}}  {'types':>5} {'cases':>5} {'scen':>5} {'cov':>5}  severity source",
     ]
     for r in order:
         src = "AWS detector, ceiling-bounded" if r.aws_graded else "our rubric"
         lines.append(
-            f"  {r.agent_id:<{width}}  {r.types:>5} {r.cases:>5} {r.coverage:>4}%  {src}"
+            f"  {r.agent_id:<{width}}  {r.types:>5} {r.cases:>5} {r.scenario_cases:>5}"
+            f" {r.coverage:>4}%  {src}"
         )
     t, c = sum(r.types for r in order), sum(r.cases for r in order)
+    sc = sum(r.scenario_cases for r in order)
     if t:
-        lines.append(f"  {'FLEET':<{width}}  {t:>5} {c:>5} {round(100 * c / t):>4}%")
+        lines.append(f"  {'FLEET':<{width}}  {t:>5} {c:>5} {sc:>5} {round(100 * c / t):>4}%")
     return "\n".join(lines)
 
 

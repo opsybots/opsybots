@@ -49,7 +49,9 @@ def test_coverage_gap_lists_uncovered_security_relevant_services():
     tagging = _FakeTagging(
         [
             "arn:aws:es:us-east-1:111:domain/logs",  # OpenSearch -> uncovered, security-relevant
-            "arn:aws:apigateway:us-east-1::/restapis/abc",  # API Gateway -> uncovered
+            "arn:aws:redshift:us-east-1:111:cluster:wh",  # Redshift -> uncovered
+            "arn:aws:apigateway:us-east-1::/restapis/abc",  # API Gateway -> dedicated-covered
+            "arn:aws:elasticache:us-east-1:111:cluster:c1",  # ElastiCache -> dedicated-covered
             "arn:aws:s3:::my-bucket",  # S3 -> dedicated-covered, excluded
             "arn:aws:dynamodb:us-east-1:111:table/widgets",  # DynamoDB -> uncovered
             "arn:aws:logs:us-east-1:111:log-group:/x",  # not security-relevant -> excluded
@@ -59,7 +61,7 @@ def test_coverage_gap_lists_uncovered_security_relevant_services():
     assert len(findings) == 1
     f = findings[0]
     assert f.severity == "info"
-    assert set(f.resource.ids) == {"es", "apigateway", "dynamodb"}
+    assert set(f.resource.ids) == {"es", "redshift", "dynamodb"}
 
 
 def test_coverage_gap_empty_when_all_covered():

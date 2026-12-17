@@ -66,7 +66,7 @@ def scan_cloudtrail_posture(region: str, ct) -> list[Finding]:
                 resource_ids=["(none)"],
                 region=region,
                 evidence_query="cloudtrail.describe_trails(includeShadowTrails=True)",
-                evidence_raw={"trail_count": 0, "multi_region_count": 0},
+                evidence_raw={"trail_count": len(trails), "multi_region_count": 0},
                 rec_summary="Create a multi-region trail with log file validation, KMS encryption, and CW Logs integration as the canonical audit source.",
                 tags=["cloudtrail", "compliance", "detection"],
                 metadata={"compliance_signal": True},
@@ -508,8 +508,13 @@ def scan_config_recorder_status(region: str, cfg) -> list[Finding]:
         problems = []
         if not status.get("recording"):
             problems.append("not_recording")
-        if status.get("lastStatus") not in (None, "SUCCESS", "PENDING"):
-            problems.append(f"last_status={status.get('lastStatus')}")
+        # Compared without regard to case (#931): the API reference and botocore's model spell
+        # the values `Success` and `Pending`, the CLI reference's example shows `SUCCESS`, and a
+        # one-case comparison reports every healthy recorder as broken if AWS answers the other.
+        # The value is reported as AWS returned it.
+        last_status = status.get("lastStatus")
+        if last_status is not None and last_status.upper() not in ("SUCCESS", "PENDING"):
+            problems.append(f"last_status={last_status}")
         if not rg.get("allSupported"):
             problems.append("not_all_supported")
         if problems:

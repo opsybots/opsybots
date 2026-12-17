@@ -26,7 +26,7 @@ ifdef ACCOUNT
   STATE_ARG      := -state=terraform.$(ACCOUNT).tfstate
 endif
 
-.PHONY: help print-agents test guard-account bootstrap tf-init sync-agents check-agents cfn-lint golden lock
+.PHONY: help print-agents test guard-account bootstrap tf-init sync-agents check-agents cfn-lint golden golden-capture lock
 
 help:
 	@echo "Opsybots make targets:"
@@ -87,6 +87,21 @@ golden:
 		echo "=== $$a ==="; \
 		( cd agents/$$a && OPSYBOTS_GOLDEN=1 .venv/bin/pytest tests/test_golden.py -q -s ) || rc=1; \
 	done; exit $$rc
+
+# Rebuild the scenario-built accounts in each agent's golden.json from its AWS-response scenarios
+# (#455). Offline, no AWS and no Bedrock. AGENT=<id> limits it to one agent, and fails when that
+# agent has no scenarios (a misspelled id would otherwise do nothing and exit 0); without it,
+# agents with no scenarios are skipped. Expectations are never written: a new candidate needs
+# one written by hand, from the rubric, and the capture lists it and exits non-zero until then.
+golden-capture:
+	@test -n "$(strip $(AGENTS))" || { echo "AGENTS is empty - agents.manifest.json read failed"; exit 1; }
+	@test -z "$(AGENT)" || test -d agents/$(AGENT)/tests/golden_scenarios || { \
+		echo "AGENT=$(AGENT): agents/$(AGENT)/tests/golden_scenarios does not exist, so there is nothing to capture" >&2; exit 1; }
+	@for a in $(if $(AGENT),$(AGENT),$(AGENTS)); do \
+		test -d agents/$$a/tests/golden_scenarios || continue; \
+		echo "=== $$a ==="; \
+		( cd agents/$$a && .venv/bin/python -m opsybots_agents.golden_scenarios capture tests ) || exit 1; \
+	done
 
 # Regenerate the workspace lock and every agent's hash-pinned install input.
 # The zip build (tools/build-artifacts/build_artifacts.py) installs from these files, so they

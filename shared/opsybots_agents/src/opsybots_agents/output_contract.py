@@ -32,11 +32,13 @@ MAX_DELTA: dict[str, int] = {
     "performance-scanner": 2,
     "reliability-scanner": 2,  # prod and compliance bumps stack
     "sunset-scanner": 2,  # prod and regulated bumps stack
+    "quantum-scanner": 1,  # the one-level move is the model's contextual judgment (exposure and
+    # data sensitivity); the agent has no signal bumps
 }
 
 # Absolute caps, for agents whose rubric forbids a level outright regardless of the draft.
 #
-# The two cost-pillar agents are capped because severity is ONE scale shared by all nine: the
+# The two cost-pillar agents are capped because severity is ONE scale shared by all ten: the
 # dashboard sorts and rolls up across pillars, so `critical` must mean the same thing whichever
 # agent emitted it, and a dollar figure is an opportunity rather than an emergency (#300). Their
 # own bands cap at `high` too, and both halves are needed: a band cap alone leaves the model free
@@ -132,7 +134,14 @@ def signal_bumps(agent_id: str, candidate: Finding) -> tuple[int, Severity | Non
 #
 # A prompt rule was the alternative and is strictly weaker: the model already had one and followed
 # it about 60% of the time, which is exactly the flakiness that makes a signal ignorable.
-SEVERITY_PINNED_TAGS = frozenset({"coverage", "summary"})
+#
+# `deadline` - a finding whose severity is computed from a date, in Python: quantum-scanner's
+# Chrome P-256 finding is high until 30 days before Chrome's distrust date and critical from then.
+# The date already decided the severity, so the model has nothing to add, and the golden run
+# showed it raising that finding from high to critical 4 of 6 times at 104 days out. It is also
+# registered in RUNNER_OWNED_TAG_PREFIXES below, so the model can neither drop the tag nor author
+# one: the pin reads the candidate's tags, and the stored finding keeps saying why it is pinned.
+SEVERITY_PINNED_TAGS = frozenset({"coverage", "summary", "deadline"})
 
 
 # SEVERITY_CEILING_KEY is defined in .severity, one layer down, so that `Rubric` can stamp a
@@ -222,7 +231,16 @@ def clamp_severity(
 # checklist keys on check: to link a practice to the findings that produced it. They are not
 # model output, so they survive the review untouched. Normalizing would strip their colons, and
 # the prompts tell the model to keep candidate tags, so it echoes them and they arrive mangled.
-RUNNER_OWNED_TAG_PREFIXES = ("domain:", "source:", "resource-type:", "direction:", "check:")
+# `deadline` is the one bare word: it is a SEVERITY_PINNED_TAGS tag that only a scanner may set,
+# and as a prefix it also discards any model tag that starts with it.
+RUNNER_OWNED_TAG_PREFIXES = (
+    "domain:",
+    "source:",
+    "resource-type:",
+    "direction:",
+    "check:",
+    "deadline",
+)
 
 _TAG_SEPARATORS = re.compile(r"[\s_]+")
 _TAG_DISALLOWED = re.compile(r"[^a-z0-9-]")

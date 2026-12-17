@@ -1,0 +1,392 @@
+{
+  "account": "data-stores",
+  "region": "us-east-1",
+  "checks": ["kms_no_rotation", "rds_security_posture", "ec2_imdsv1", "elb_tls_policies"],
+  "why": "A production account with two PostgreSQL databases: patient-records-prod, encrypted with a rotating customer key and private, but with no deletion protection and the API's default one-day backup retention (backups exist, below the scanner's seven-day threshold); and analytics-prod, protected and backed up for seven days, but publicly accessible and unencrypted. The RDS check reads every instance's name, so the PHI-adjacent patient-records-prod carries the PHI path for the two findings it is in, while analytics-prod's neutral name leaves the public and unencrypted findings to compliance_signal alone; the KMS, IMDSv1 and ELB checks apply no name-based PHI signal, so their resources keep neutral names: one customer key without rotation, two web instances still allowing IMDSv1 beside a worker that requires IMDSv2, and an internet-facing load balancer created in 2021 whose HTTPS listener keeps ELBSecurityPolicy-2016-08, which still negotiates TLS 1.0 and 1.1.",
+  "responses": {
+    "kms": {
+      "list_keys": {
+        "pages": [
+          {
+            "Keys": [
+              {
+                "KeyId": "0f7c2d4e-5a6b-4c8d-9e1f-2a3b4c5d6e7f",
+                "KeyArn": "arn:aws:kms:us-east-1:111122223333:key/0f7c2d4e-5a6b-4c8d-9e1f-2a3b4c5d6e7f"
+              },
+              {
+                "KeyId": "3e8a1b5c-7d2f-4a9e-8b6c-1d4f7a2e9c3b",
+                "KeyArn": "arn:aws:kms:us-east-1:111122223333:key/3e8a1b5c-7d2f-4a9e-8b6c-1d4f7a2e9c3b"
+              },
+              {
+                "KeyId": "9b2e4d6f-1a3c-4e5b-8d7f-0c2e4a6b8d1f",
+                "KeyArn": "arn:aws:kms:us-east-1:111122223333:key/9b2e4d6f-1a3c-4e5b-8d7f-0c2e4a6b8d1f"
+              }
+            ]
+          }
+        ]
+      },
+      "list_aliases": {
+        "pages": [
+          {
+            "Aliases": [
+              {
+                "AliasName": "alias/app-config",
+                "AliasArn": "arn:aws:kms:us-east-1:111122223333:alias/app-config",
+                "TargetKeyId": "3e8a1b5c-7d2f-4a9e-8b6c-1d4f7a2e9c3b",
+                "CreationDate": "2022-04-12T17:03:29Z",
+                "LastUpdatedDate": "2022-04-12T17:03:29Z"
+              },
+              {
+                "AliasName": "alias/aws/ebs",
+                "AliasArn": "arn:aws:kms:us-east-1:111122223333:alias/aws/ebs",
+                "TargetKeyId": "9b2e4d6f-1a3c-4e5b-8d7f-0c2e4a6b8d1f",
+                "CreationDate": "2021-02-18T11:47:05Z",
+                "LastUpdatedDate": "2021-02-18T11:47:05Z"
+              },
+              {
+                "AliasName": "alias/aws/rds",
+                "AliasArn": "arn:aws:kms:us-east-1:111122223333:alias/aws/rds"
+              },
+              {
+                "AliasName": "alias/patient-records",
+                "AliasArn": "arn:aws:kms:us-east-1:111122223333:alias/patient-records",
+                "TargetKeyId": "0f7c2d4e-5a6b-4c8d-9e1f-2a3b4c5d6e7f",
+                "CreationDate": "2021-03-08T13:55:40Z",
+                "LastUpdatedDate": "2021-03-08T13:55:40Z"
+              }
+            ]
+          }
+        ]
+      },
+      "describe_key": {
+        "match": [
+          {
+            "params": {"KeyId": "0f7c2d4e-5a6b-4c8d-9e1f-2a3b4c5d6e7f"},
+            "response": {
+              "KeyMetadata": {
+                "AWSAccountId": "111122223333",
+                "KeyId": "0f7c2d4e-5a6b-4c8d-9e1f-2a3b4c5d6e7f",
+                "Arn": "arn:aws:kms:us-east-1:111122223333:key/0f7c2d4e-5a6b-4c8d-9e1f-2a3b4c5d6e7f",
+                "CreationDate": "2021-03-08T13:55:38Z",
+                "Enabled": true,
+                "Description": "Encrypts the patient-records-prod database",
+                "KeyUsage": "ENCRYPT_DECRYPT",
+                "KeyState": "Enabled",
+                "Origin": "AWS_KMS",
+                "KeyManager": "CUSTOMER",
+                "CustomerMasterKeySpec": "SYMMETRIC_DEFAULT",
+                "KeySpec": "SYMMETRIC_DEFAULT",
+                "EncryptionAlgorithms": ["SYMMETRIC_DEFAULT"],
+                "MultiRegion": false
+              }
+            }
+          },
+          {
+            "params": {"KeyId": "3e8a1b5c-7d2f-4a9e-8b6c-1d4f7a2e9c3b"},
+            "response": {
+              "KeyMetadata": {
+                "AWSAccountId": "111122223333",
+                "KeyId": "3e8a1b5c-7d2f-4a9e-8b6c-1d4f7a2e9c3b",
+                "Arn": "arn:aws:kms:us-east-1:111122223333:key/3e8a1b5c-7d2f-4a9e-8b6c-1d4f7a2e9c3b",
+                "CreationDate": "2022-04-12T17:03:27Z",
+                "Enabled": true,
+                "Description": "Encrypts application configuration parameters",
+                "KeyUsage": "ENCRYPT_DECRYPT",
+                "KeyState": "Enabled",
+                "Origin": "AWS_KMS",
+                "KeyManager": "CUSTOMER",
+                "CustomerMasterKeySpec": "SYMMETRIC_DEFAULT",
+                "KeySpec": "SYMMETRIC_DEFAULT",
+                "EncryptionAlgorithms": ["SYMMETRIC_DEFAULT"],
+                "MultiRegion": false
+              }
+            }
+          },
+          {
+            "params": {"KeyId": "9b2e4d6f-1a3c-4e5b-8d7f-0c2e4a6b8d1f"},
+            "response": {
+              "KeyMetadata": {
+                "AWSAccountId": "111122223333",
+                "KeyId": "9b2e4d6f-1a3c-4e5b-8d7f-0c2e4a6b8d1f",
+                "Arn": "arn:aws:kms:us-east-1:111122223333:key/9b2e4d6f-1a3c-4e5b-8d7f-0c2e4a6b8d1f",
+                "CreationDate": "2021-02-18T11:47:03Z",
+                "Enabled": true,
+                "Description": "Default key that protects my EBS volumes when no other key is defined",
+                "KeyUsage": "ENCRYPT_DECRYPT",
+                "KeyState": "Enabled",
+                "Origin": "AWS_KMS",
+                "KeyManager": "AWS",
+                "CustomerMasterKeySpec": "SYMMETRIC_DEFAULT",
+                "KeySpec": "SYMMETRIC_DEFAULT",
+                "EncryptionAlgorithms": ["SYMMETRIC_DEFAULT"],
+                "MultiRegion": false
+              }
+            }
+          }
+        ]
+      },
+      "get_key_rotation_status": {
+        "match": [
+          {
+            "params": {"KeyId": "0f7c2d4e-5a6b-4c8d-9e1f-2a3b4c5d6e7f"},
+            "response": {
+              "KeyRotationEnabled": true,
+              "KeyId": "0f7c2d4e-5a6b-4c8d-9e1f-2a3b4c5d6e7f",
+              "RotationPeriodInDays": 365,
+              "NextRotationDate": "2027-03-08T13:55:38Z"
+            }
+          },
+          {
+            "params": {"KeyId": "3e8a1b5c-7d2f-4a9e-8b6c-1d4f7a2e9c3b"},
+            "response": {
+              "KeyRotationEnabled": false,
+              "KeyId": "3e8a1b5c-7d2f-4a9e-8b6c-1d4f7a2e9c3b"
+            }
+          }
+        ]
+      }
+    },
+    "rds": {
+      "describe_db_instances": {
+        "pages": [
+          {
+            "DBInstances": [
+              {
+                "DBInstanceIdentifier": "analytics-prod",
+                "DBInstanceClass": "db.r6g.large",
+                "Engine": "postgres",
+                "DBInstanceStatus": "available",
+                "MasterUsername": "postgres",
+                "Endpoint": {
+                  "Address": "analytics-prod.c7exampleab4.us-east-1.rds.amazonaws.com",
+                  "Port": 5432,
+                  "HostedZoneId": "Z2R2ITUGPM61AM"
+                },
+                "AllocatedStorage": 200,
+                "InstanceCreateTime": "2023-01-24T20:11:36Z",
+                "PreferredBackupWindow": "07:00-07:30",
+                "BackupRetentionPeriod": 7,
+                "VpcSecurityGroups": [{"VpcSecurityGroupId": "sg-0b3d5f7a9c1e2b4d6", "Status": "active"}],
+                "AvailabilityZone": "us-east-1a",
+                "PreferredMaintenanceWindow": "sun:08:00-sun:08:30",
+                "MultiAZ": false,
+                "EngineVersion": "16.4",
+                "AutoMinorVersionUpgrade": true,
+                "PubliclyAccessible": true,
+                "StorageType": "gp3",
+                "DbInstancePort": 0,
+                "StorageEncrypted": false,
+                "DbiResourceId": "db-7QWEXAMPLEANALYTICSDB4KZ2M",
+                "DBInstanceArn": "arn:aws:rds:us-east-1:111122223333:db:analytics-prod",
+                "DeletionProtection": true,
+                "TagList": [{"Key": "Environment", "Value": "prod"}]
+              },
+              {
+                "DBInstanceIdentifier": "patient-records-prod",
+                "DBInstanceClass": "db.r6g.xlarge",
+                "Engine": "postgres",
+                "DBInstanceStatus": "available",
+                "MasterUsername": "postgres",
+                "Endpoint": {
+                  "Address": "patient-records-prod.c7exampleab4.us-east-1.rds.amazonaws.com",
+                  "Port": 5432,
+                  "HostedZoneId": "Z2R2ITUGPM61AM"
+                },
+                "AllocatedStorage": 500,
+                "InstanceCreateTime": "2021-03-08T14:02:19Z",
+                "PreferredBackupWindow": "06:00-06:30",
+                "BackupRetentionPeriod": 1,
+                "VpcSecurityGroups": [{"VpcSecurityGroupId": "sg-0e2a4c6e8a0c2e4a6", "Status": "active"}],
+                "AvailabilityZone": "us-east-1b",
+                "PreferredMaintenanceWindow": "sun:09:00-sun:09:30",
+                "MultiAZ": true,
+                "EngineVersion": "16.4",
+                "AutoMinorVersionUpgrade": true,
+                "SecondaryAvailabilityZone": "us-east-1c",
+                "PubliclyAccessible": false,
+                "StorageType": "gp3",
+                "DbInstancePort": 0,
+                "StorageEncrypted": true,
+                "KmsKeyId": "arn:aws:kms:us-east-1:111122223333:key/0f7c2d4e-5a6b-4c8d-9e1f-2a3b4c5d6e7f",
+                "DbiResourceId": "db-M2REXAMPLEPATIENTRECDB9XAQ",
+                "DBInstanceArn": "arn:aws:rds:us-east-1:111122223333:db:patient-records-prod",
+                "DeletionProtection": false,
+                "TagList": [{"Key": "Environment", "Value": "prod"}]
+              }
+            ]
+          }
+        ]
+      }
+    },
+    "ec2": {
+      "describe_instances": {
+        "pages": [
+          {
+            "Reservations": [
+              {
+                "ReservationId": "r-0c4e6a8c0e2a4c6e8",
+                "OwnerId": "111122223333",
+                "Groups": [],
+                "Instances": [
+                  {
+                    "InstanceId": "i-04f2a9c1e7b3d5a6f",
+                    "ImageId": "ami-0d5e7f9a1b3c5d7e9",
+                    "InstanceType": "m5.large",
+                    "State": {"Code": 16, "Name": "running"},
+                    "LaunchTime": "2024-09-17T12:30:08Z",
+                    "Placement": {"AvailabilityZone": "us-east-1a", "Tenancy": "default"},
+                    "PrivateIpAddress": "10.20.1.15",
+                    "SubnetId": "subnet-0a2c4e6a8c0e2a4c6",
+                    "VpcId": "vpc-0a9b8c7d6e5f4a3b2",
+                    "MetadataOptions": {
+                      "State": "applied",
+                      "HttpTokens": "optional",
+                      "HttpPutResponseHopLimit": 1,
+                      "HttpEndpoint": "enabled",
+                      "HttpProtocolIpv6": "disabled",
+                      "InstanceMetadataTags": "disabled"
+                    },
+                    "Tags": [{"Key": "Name", "Value": "web-1"}]
+                  }
+                ]
+              },
+              {
+                "ReservationId": "r-0a5c7e9a1c3e5a7c9",
+                "OwnerId": "111122223333",
+                "Groups": [],
+                "Instances": [
+                  {
+                    "InstanceId": "i-09b7d5c3a1e8f6d4b",
+                    "ImageId": "ami-0d5e7f9a1b3c5d7e9",
+                    "InstanceType": "m5.large",
+                    "State": {"Code": 16, "Name": "running"},
+                    "LaunchTime": "2024-09-17T12:34:51Z",
+                    "Placement": {"AvailabilityZone": "us-east-1b", "Tenancy": "default"},
+                    "PrivateIpAddress": "10.20.2.23",
+                    "SubnetId": "subnet-0b3d5f7b9d1f3b5d7",
+                    "VpcId": "vpc-0a9b8c7d6e5f4a3b2",
+                    "MetadataOptions": {
+                      "State": "applied",
+                      "HttpTokens": "optional",
+                      "HttpPutResponseHopLimit": 1,
+                      "HttpEndpoint": "enabled",
+                      "HttpProtocolIpv6": "disabled",
+                      "InstanceMetadataTags": "disabled"
+                    },
+                    "Tags": [{"Key": "Name", "Value": "web-2"}]
+                  }
+                ]
+              },
+              {
+                "ReservationId": "r-0f1b3d5f7b9d1f3b5",
+                "OwnerId": "111122223333",
+                "Groups": [],
+                "Instances": [
+                  {
+                    "InstanceId": "i-0e6c8a4f2d0b9e7c5",
+                    "ImageId": "ami-0a8c2e4a6c8e0a2c4",
+                    "InstanceType": "c6i.xlarge",
+                    "State": {"Code": 16, "Name": "running"},
+                    "LaunchTime": "2026-10-05T08:12:44Z",
+                    "Placement": {"AvailabilityZone": "us-east-1a", "Tenancy": "default"},
+                    "PrivateIpAddress": "10.20.1.87",
+                    "SubnetId": "subnet-0a2c4e6a8c0e2a4c6",
+                    "VpcId": "vpc-0a9b8c7d6e5f4a3b2",
+                    "MetadataOptions": {
+                      "State": "applied",
+                      "HttpTokens": "required",
+                      "HttpPutResponseHopLimit": 2,
+                      "HttpEndpoint": "enabled",
+                      "HttpProtocolIpv6": "disabled",
+                      "InstanceMetadataTags": "disabled"
+                    },
+                    "Tags": [{"Key": "Name", "Value": "batch-worker"}]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    },
+    "elbv2": {
+      "describe_load_balancers": {
+        "pages": [
+          {
+            "LoadBalancers": [
+              {
+                "LoadBalancerArn": "arn:aws:elasticloadbalancing:us-east-1:111122223333:loadbalancer/app/web-prod/5d1f3a7c9e2b4d6f",
+                "DNSName": "web-prod-1580446712.us-east-1.elb.amazonaws.com",
+                "CanonicalHostedZoneId": "Z35SXDOTRQ7X7K",
+                "CreatedTime": "2021-08-19T16:02:47Z",
+                "LoadBalancerName": "web-prod",
+                "Scheme": "internet-facing",
+                "VpcId": "vpc-0a9b8c7d6e5f4a3b2",
+                "State": {"Code": "active"},
+                "Type": "application",
+                "AvailabilityZones": [
+                  {"ZoneName": "us-east-1a", "SubnetId": "subnet-0e1a3c5e7a9c1e3a5"},
+                  {"ZoneName": "us-east-1b", "SubnetId": "subnet-0f2b4d6f8b0d2f4b6"}
+                ],
+                "SecurityGroups": ["sg-0a7c9e1a3c5e7a9c1"],
+                "IpAddressType": "ipv4"
+              }
+            ]
+          }
+        ]
+      },
+      "describe_listeners": {
+        "match": [
+          {
+            "params": {
+              "LoadBalancerArn": "arn:aws:elasticloadbalancing:us-east-1:111122223333:loadbalancer/app/web-prod/5d1f3a7c9e2b4d6f"
+            },
+            "pages": [
+              {
+                "Listeners": [
+                  {
+                    "ListenerArn": "arn:aws:elasticloadbalancing:us-east-1:111122223333:listener/app/web-prod/5d1f3a7c9e2b4d6f/8a3c5e7b9d1f2a4c",
+                    "LoadBalancerArn": "arn:aws:elasticloadbalancing:us-east-1:111122223333:loadbalancer/app/web-prod/5d1f3a7c9e2b4d6f",
+                    "Port": 443,
+                    "Protocol": "HTTPS",
+                    "Certificates": [
+                      {
+                        "CertificateArn": "arn:aws:acm:us-east-1:111122223333:certificate/5b7d9f1b-3d5f-4b7d-9f1b-3d5f7b9d1f3b"
+                      }
+                    ],
+                    "SslPolicy": "ELBSecurityPolicy-2016-08",
+                    "DefaultActions": [
+                      {
+                        "Type": "forward",
+                        "TargetGroupArn": "arn:aws:elasticloadbalancing:us-east-1:111122223333:targetgroup/web-prod/6b2d4f8a1c3e5a7b"
+                      }
+                    ]
+                  },
+                  {
+                    "ListenerArn": "arn:aws:elasticloadbalancing:us-east-1:111122223333:listener/app/web-prod/5d1f3a7c9e2b4d6f/2c4e6a8b0d1f3a5c",
+                    "LoadBalancerArn": "arn:aws:elasticloadbalancing:us-east-1:111122223333:loadbalancer/app/web-prod/5d1f3a7c9e2b4d6f",
+                    "Port": 80,
+                    "Protocol": "HTTP",
+                    "DefaultActions": [
+                      {
+                        "Type": "redirect",
+                        "RedirectConfig": {
+                          "Protocol": "HTTPS",
+                          "Port": "443",
+                          "Host": "#{host}",
+                          "Path": "/#{path}",
+                          "Query": "#{query}",
+                          "StatusCode": "HTTP_301"
+                        }
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    }
+  }
+}

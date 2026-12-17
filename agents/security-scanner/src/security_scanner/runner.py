@@ -62,6 +62,8 @@ def _build_plan(region: str, session: boto3.Session) -> list[PlannedScan]:
     kms = session.client("kms", region_name=region)
     ecr = session.client("ecr", region_name=region)
     elbv2 = session.client("elbv2", region_name=region)
+    elasticache = session.client("elasticache", region_name=region)
+    apigateway = session.client("apigateway", region_name=region)
     tagging = session.client("resourcegroupstaggingapi", region_name=region)
     s3 = session.client("s3", region_name="us-east-1")  # S3 listing is global
 
@@ -133,6 +135,16 @@ def _build_plan(region: str, session: boto3.Session) -> list[PlannedScan]:
             "elb_tls_policies",
             "network",
             lambda: scanners.scan_elb_tls_policies(region, elbv2),
+        ),
+        PlannedScan(
+            "apigateway_tls_policy",
+            "network",
+            lambda: scanners.scan_apigateway_tls_policy(region, apigateway),
+        ),
+        PlannedScan(
+            "elasticache_transit_encryption",
+            "encryption",
+            lambda: scanners.scan_elasticache_transit_encryption(region, elasticache),
         ),
         PlannedScan(
             "coverage_gap",

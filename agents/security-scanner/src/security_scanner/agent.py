@@ -37,8 +37,10 @@ detection / network-exposure / data-protection scanners. Your job is to review t
      RDS without backups; unencrypted RDS at rest
    - medium: KMS keys without auto-rotation; Config recorder issues; Access Analyzer not enabled;
      GuardDuty enabled with optional detection sources switched off (Runtime Monitoring, EKS audit
-     logs); deprecated TLS policies on internet-facing ELB; S3 missing strict PAB; CloudTrail trail
-     missing log file validation / KMS / CW Logs
+     logs); deprecated TLS policies (TLS 1.0 / 1.1 still accepted) on internet-facing ELB listeners,
+     API Gateway REST APIs or API Gateway custom domains; ElastiCache replication groups or
+     clusters accepting unencrypted connections (in-transit encryption off or in preferred mode);
+     S3 missing strict PAB; CloudTrail trail missing log file validation / KMS / CW Logs
    - low: ECR mutable tags; ECR scan-on-push disabled; S3 missing versioning on buckets with no sensitive-data signal;
      S3 missing access logging; SG 0.0.0.0/0 on non-sensitive port; broad-protocol mgmt-VPC SGs
    - info: the coverage-gap inventory report (resource types with no dedicated scanner); GuardDuty

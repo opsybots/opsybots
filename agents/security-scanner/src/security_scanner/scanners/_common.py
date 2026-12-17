@@ -7,6 +7,8 @@ from typing import Any
 
 from opsybots_agents.schema import Evidence, Finding, Recommendation, Resource, Severity
 
+from ..severity import looks_phi_adjacent
+
 UTC = timezone.utc
 
 # list_analyzers returns six types: ACCOUNT, ORGANIZATION, ACCOUNT_UNUSED_ACCESS,
@@ -70,3 +72,12 @@ def _candidate(
         tags=tags or [],
         metadata=metadata,
     )
+
+
+def _tags_or_name_phi(tags: list[dict] | None, *extra: str) -> bool:
+    """True when a name, description or tag (key or value) looks PHI-adjacent."""
+    vals = list(extra)
+    for t in tags or []:
+        vals.append(t.get("Value", ""))
+        vals.append(t.get("Key", ""))
+    return any(looks_phi_adjacent(v) for v in vals)

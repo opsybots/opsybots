@@ -9,15 +9,7 @@ from opsybots_agents.refusals import skip_if_refused
 from opsybots_agents.schema import Finding, Severity
 
 from ..severity import bump_for_phi, looks_phi_adjacent
-from ._common import EXTERNAL_ACCESS_ANALYZER_TYPES, _candidate
-
-
-def _tags_or_name_phi(tags: list[dict] | None, *extra: str) -> bool:
-    vals = list(extra)
-    for t in tags or []:
-        vals.append(t.get("Value", ""))
-        vals.append(t.get("Key", ""))
-    return any(looks_phi_adjacent(v) for v in vals)
+from ._common import EXTERNAL_ACCESS_ANALYZER_TYPES, _candidate, _tags_or_name_phi
 
 
 def scan_public_ebs_snapshots(region: str, ec2: Any) -> list[Finding]:

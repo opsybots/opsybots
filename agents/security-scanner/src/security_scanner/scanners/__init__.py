@@ -11,12 +11,18 @@ from .detection import (
     scan_access_analyzer_enabled,
     scan_detection_coverage_map,
 )
-from .network import scan_sg_internet_exposure, scan_ec2_imdsv1, scan_elb_tls_policies
+from .network import (
+    scan_sg_internet_exposure,
+    scan_ec2_imdsv1,
+    scan_elb_tls_policies,
+    scan_apigateway_tls_policy,
+)
 from .encryption import (
     scan_rds_security_posture,
     scan_kms_no_rotation,
     scan_s3_posture,
     scan_ecr_posture,
+    scan_elasticache_transit_encryption,
 )
 from .data_exposure import (
     scan_public_ebs_snapshots,
@@ -39,10 +45,12 @@ __all__ = [
     "scan_sg_internet_exposure",
     "scan_ec2_imdsv1",
     "scan_elb_tls_policies",
+    "scan_apigateway_tls_policy",
     "scan_rds_security_posture",
     "scan_kms_no_rotation",
     "scan_s3_posture",
     "scan_ecr_posture",
+    "scan_elasticache_transit_encryption",
     "scan_public_ebs_snapshots",
     "scan_public_rds_snapshots",
     "scan_public_amis",

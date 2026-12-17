@@ -1,384 +1,1426 @@
 {
-  "scope": {
-    "aws_account_id": "111122223333",
-    "aws_region": "us-east-1",
-    "environment": "prod"
-  },
-  "candidates": [
+  "accounts": [
     {
-      "finding_id": "sec-ecr-mutable-tags-us-east-1",
-      "severity": "low",
-      "title": "11 ECR repository(ies) with MUTABLE tag policy in us-east-1",
-      "description": "11 ECR repos in us-east-1 allow tag overwrites. Mutable tags are convenient for `:latest`-style workflows but undermine immutable-deploy guarantees and complicate supply-chain audit (a re-pushed `:0.1.0` swaps the underlying image silently).",
-      "resource": {
-        "type": "aws:ecr:repository",
-        "ids": [
-          "repository-001",
-          "repository-002",
-          "repository-003",
-          "repository-004",
-          "repository-005",
-          "repository-006",
-          "repository-007",
-          "repository-008",
-          "repository-009",
-          "repository-010",
-          "repository-011"
-        ],
-        "region": "us-east-1",
-        "total_count": 11
+      "name": "captured",
+      "source": "captured",
+      "scope": {
+        "aws_account_id": "111122223333",
+        "aws_region": "us-east-1",
+        "environment": "prod"
       },
-      "evidence": {
-        "query": "ecr.describe_repositories filter imageTagMutability=MUTABLE",
-        "raw": [
-          "repository-001",
-          "repository-002",
-          "repository-003",
-          "repository-004",
-          "repository-005",
-          "repository-006",
-          "repository-007",
-          "repository-008",
-          "repository-009",
-          "repository-010",
-          "repository-011"
-        ],
-        "s3_ref": null
-      },
-      "recommendation": {
-        "summary": "Switch to IMMUTABLE (put-image-tag-mutability) on production repos, after moving CI off reused tags such as :latest; an immutable repository rejects pushing a tag that already exists.",
-        "estimated_impact_usd_monthly": null,
-        "confidence": "high",
-        "action_type": "manual_review"
-      },
-      "tags": [
-        "ecr",
-        "supply-chain",
-        "tagging",
-        "domain:encryption"
-      ],
-      "metadata": null
-    },
-    {
-      "finding_id": "coverage-gap-us-east-1",
-      "severity": "info",
-      "title": "4 security-relevant service(s) in us-east-1 are not yet deeply inspected",
-      "description": "These resource types are present in us-east-1 and the scanner has no dedicated posture check for them yet: API Gateway APIs (15), DynamoDB tables (19), ElastiCache clusters (2), Redshift clusters (1). They are part of your attack surface; treat this as a coverage note, not a confirmed issue.",
-      "resource": {
-        "type": "aws:coverage:gap",
-        "ids": [
-          "gap-001",
-          "gap-002",
-          "gap-003",
-          "gap-004"
-        ],
-        "region": "us-east-1",
-        "total_count": 4
-      },
-      "evidence": {
-        "query": "resourcegroupstaggingapi.get_resources -> service codes not in DEDICATED_COVERED (+ AA_DEPENDENT_COVERED when an IAM Access Analyzer is active)",
-        "raw": {
-          "uncovered": {
-            "apigateway": 15,
-            "dynamodb": 19,
-            "elasticache": 2,
-            "redshift": 1
+      "candidates": [
+        {
+          "finding_id": "sec-ecr-mutable-tags-us-east-1",
+          "severity": "low",
+          "title": "11 ECR repository(ies) with MUTABLE tag policy in us-east-1",
+          "description": "11 ECR repos in us-east-1 allow tag overwrites. Mutable tags are convenient for `:latest`-style workflows but undermine immutable-deploy guarantees and complicate supply-chain audit (a re-pushed `:0.1.0` swaps the underlying image silently).",
+          "resource": {
+            "type": "aws:ecr:repository",
+            "ids": [
+              "repository-001",
+              "repository-002",
+              "repository-003",
+              "repository-004",
+              "repository-005",
+              "repository-006",
+              "repository-007",
+              "repository-008",
+              "repository-009",
+              "repository-010",
+              "repository-011"
+            ],
+            "region": "us-east-1",
+            "total_count": 11
           },
-          "access_analyzer_active": true
-        },
-        "s3_ref": null
-      },
-      "recommendation": {
-        "summary": "No action required. Tracked internally as a roadmap for future scanner coverage.",
-        "estimated_impact_usd_monthly": null,
-        "confidence": "medium",
-        "action_type": "manual_review"
-      },
-      "tags": [
-        "coverage",
-        "info",
-        "domain:coverage"
-      ],
-      "metadata": null
-    },
-    {
-      "finding_id": "sec-s3-no-strict-pab",
-      "severity": "medium",
-      "title": "1 S3 bucket(s) without strict Public Access Block",
-      "description": "1 bucket(s) lack at least one of the four PAB settings (BlockPublicAcls, BlockPublicPolicy, IgnorePublicAcls, RestrictPublicBuckets). Without strict PAB, a future ACL or policy change could accidentally make data public. ",
-      "resource": {
-        "type": "aws:s3:bucket",
-        "ids": [
-          "bucket-001"
-        ],
-        "region": null,
-        "total_count": 1
-      },
-      "evidence": {
-        "query": "s3.get_public_access_block filter at_least_one_off",
-        "raw": {
-          "buckets": [
-            "redacted-411"
+          "evidence": {
+            "query": "ecr.describe_repositories filter imageTagMutability=MUTABLE",
+            "raw": [
+              "repository-001",
+              "repository-002",
+              "repository-003",
+              "repository-004",
+              "repository-005",
+              "repository-006",
+              "repository-007",
+              "repository-008",
+              "repository-009",
+              "repository-010",
+              "repository-011"
+            ],
+            "s3_ref": null
+          },
+          "recommendation": {
+            "summary": "Switch to IMMUTABLE (put-image-tag-mutability) on production repos, after moving CI off reused tags such as :latest; an immutable repository rejects pushing a tag that already exists.",
+            "estimated_impact_usd_monthly": null,
+            "confidence": "high",
+            "action_type": "manual_review"
+          },
+          "tags": [
+            "ecr",
+            "supply-chain",
+            "tagging",
+            "domain:encryption"
           ],
-          "sensitive_name_matches": []
+          "metadata": null
         },
-        "s3_ref": null
-      },
-      "recommendation": {
-        "summary": "Apply the strict PAB on every bucket (put-public-access-block ... all-true). Use account-level PAB as a backstop.",
-        "estimated_impact_usd_monthly": null,
-        "confidence": "high",
-        "action_type": "manual_review"
-      },
-      "tags": [
-        "s3",
-        "pab",
-        "public-access",
-        "domain:encryption"
-      ],
-      "metadata": {
-        "compliance_signal": false,
-        "phi_signal": false
-      }
-    },
-    {
-      "finding_id": "sec-s3-no-versioning",
-      "severity": "low",
-      "title": "24 S3 bucket(s) without versioning enabled",
-      "description": "24 bucket(s) have versioning disabled. Without versioning, accidental deletes and ransomware overwrites are unrecoverable. ",
-      "resource": {
-        "type": "aws:s3:bucket",
-        "ids": [
-          "bucket-001",
-          "bucket-002",
-          "bucket-003",
-          "bucket-004",
-          "bucket-005",
-          "bucket-006",
-          "bucket-007",
-          "bucket-008",
-          "bucket-009",
-          "bucket-010",
-          "bucket-011",
-          "bucket-012",
-          "bucket-013",
-          "bucket-014",
-          "bucket-015",
-          "bucket-016",
-          "bucket-017",
-          "bucket-018",
-          "bucket-019",
-          "bucket-020",
-          "bucket-021",
-          "bucket-022",
-          "bucket-023",
-          "bucket-024"
-        ],
-        "region": null,
-        "total_count": 24
-      },
-      "evidence": {
-        "query": "s3.get_bucket_versioning filter Status!=Enabled",
-        "raw": {
-          "buckets": [
-            "redacted-412",
-            "redacted-413",
-            "redacted-414",
-            "redacted-415",
-            "redacted-416",
-            "redacted-417",
-            "redacted-418",
-            "redacted-419",
-            "redacted-420",
-            "redacted-421",
-            "redacted-422",
-            "redacted-423",
-            "redacted-424",
-            "redacted-425",
-            "redacted-426",
-            "redacted-427",
-            "redacted-428",
-            "redacted-429",
-            "redacted-430",
-            "redacted-431",
-            "redacted-432",
-            "redacted-433",
-            "redacted-434",
-            "redacted-435"
+        {
+          "finding_id": "coverage-gap-us-east-1",
+          "severity": "info",
+          "title": "4 security-relevant service(s) in us-east-1 are not yet deeply inspected",
+          "description": "These resource types are present in us-east-1 and the scanner has no dedicated posture check for them yet: API Gateway APIs (15), DynamoDB tables (19), ElastiCache clusters (2), Redshift clusters (1). They are part of your attack surface; treat this as a coverage note, not a confirmed issue.",
+          "resource": {
+            "type": "aws:coverage:gap",
+            "ids": [
+              "gap-001",
+              "gap-002",
+              "gap-003",
+              "gap-004"
+            ],
+            "region": "us-east-1",
+            "total_count": 4
+          },
+          "evidence": {
+            "query": "resourcegroupstaggingapi.get_resources -> service codes not in DEDICATED_COVERED (+ AA_DEPENDENT_COVERED when an IAM Access Analyzer is active)",
+            "raw": {
+              "uncovered": {
+                "apigateway": 15,
+                "dynamodb": 19,
+                "elasticache": 2,
+                "redshift": 1
+              },
+              "access_analyzer_active": true
+            },
+            "s3_ref": null
+          },
+          "recommendation": {
+            "summary": "No action required. Tracked internally as a roadmap for future scanner coverage.",
+            "estimated_impact_usd_monthly": null,
+            "confidence": "medium",
+            "action_type": "manual_review"
+          },
+          "tags": [
+            "coverage",
+            "info",
+            "domain:coverage"
           ],
-          "sensitive_name_matches": []
+          "metadata": null
         },
-        "s3_ref": null
-      },
-      "recommendation": {
-        "summary": "Enable versioning on buckets holding regulated or sensitive data first (put-bucket-versioning --versioning-configuration Status=Enabled). Pair with MFA Delete for highest-value buckets.",
-        "estimated_impact_usd_monthly": null,
-        "confidence": "high",
-        "action_type": "manual_review"
-      },
-      "tags": [
-        "s3",
-        "versioning",
-        "data-protection",
-        "domain:encryption"
-      ],
-      "metadata": {
-        "phi_signal": false
-      }
-    },
-    {
-      "finding_id": "sec-s3-no-access-logging",
-      "severity": "low",
-      "title": "23 S3 bucket(s) without server access logging",
-      "description": "23 bucket(s) have S3 server access logging disabled. CloudTrail data events may already cover this if enabled; either S3 server access logs or CloudTrail S3 data events provide a record of requests against a bucket.",
-      "resource": {
-        "type": "aws:s3:bucket",
-        "ids": [
-          "bucket-001",
-          "bucket-002",
-          "bucket-003",
-          "bucket-004",
-          "bucket-005",
-          "bucket-006",
-          "bucket-007",
-          "bucket-008",
-          "bucket-009",
-          "bucket-010",
-          "bucket-011",
-          "bucket-012",
-          "bucket-013",
-          "bucket-014",
-          "bucket-015",
-          "bucket-016",
-          "bucket-017",
-          "bucket-018",
-          "bucket-019",
-          "bucket-020",
-          "bucket-021",
-          "bucket-022",
-          "bucket-023"
-        ],
-        "region": null,
-        "total_count": 23
-      },
-      "evidence": {
-        "query": "s3.get_bucket_logging filter LoggingEnabled is None",
-        "raw": [
-          "bucket-001",
-          "bucket-002",
-          "bucket-003",
-          "bucket-004",
-          "bucket-005",
-          "bucket-006",
-          "bucket-007",
-          "bucket-008",
-          "bucket-009",
-          "bucket-010",
-          "bucket-011",
-          "bucket-012",
-          "bucket-013",
-          "bucket-014",
-          "bucket-015",
-          "bucket-016",
-          "bucket-017",
-          "bucket-018",
-          "bucket-019",
-          "bucket-020",
-          "bucket-021",
-          "bucket-022",
-          "bucket-023"
-        ],
-        "s3_ref": null
-      },
-      "recommendation": {
-        "summary": "Enable server access logging to a central log bucket (put-bucket-logging) OR ensure CloudTrail S3 data events cover the bucket.",
-        "estimated_impact_usd_monthly": null,
-        "confidence": "high",
-        "action_type": "manual_review"
-      },
-      "tags": [
-        "s3",
-        "logging",
-        "compliance",
-        "domain:encryption"
-      ],
-      "metadata": null
-    },
-    {
-      "finding_id": "sec-guardduty-features-us-east-1",
-      "severity": "medium",
-      "title": "2 GuardDuty detection feature(s) disabled in us-east-1",
-      "description": "GuardDuty is enabled in us-east-1 but these optional detection sources are off: EKS Runtime Monitoring, S3 data event monitoring. Each one is a class of activity the detector cannot see.",
-      "resource": {
-        "type": "aws:guardduty:detector",
-        "ids": [
-          "detector-001"
-        ],
-        "region": "us-east-1",
-        "total_count": 1
-      },
-      "evidence": {
-        "query": "guardduty.list_detectors + get_detector",
-        "raw": {
-          "disabled": [
-            "EKS Runtime Monitoring",
-            "S3 data event monitoring"
+        {
+          "finding_id": "sec-s3-no-strict-pab",
+          "severity": "medium",
+          "title": "1 S3 bucket(s) without strict Public Access Block",
+          "description": "1 bucket(s) lack at least one of the four PAB settings (BlockPublicAcls, BlockPublicPolicy, IgnorePublicAcls, RestrictPublicBuckets). Without strict PAB, a future ACL or policy change could accidentally make data public. ",
+          "resource": {
+            "type": "aws:s3:bucket",
+            "ids": [
+              "bucket-001"
+            ],
+            "region": null,
+            "total_count": 1
+          },
+          "evidence": {
+            "query": "s3.get_public_access_block filter at_least_one_off",
+            "raw": {
+              "buckets": [
+                "redacted-411"
+              ],
+              "sensitive_name_matches": []
+            },
+            "s3_ref": null
+          },
+          "recommendation": {
+            "summary": "Apply the strict PAB on every bucket (put-public-access-block ... all-true). Use account-level PAB as a backstop.",
+            "estimated_impact_usd_monthly": null,
+            "confidence": "high",
+            "action_type": "manual_review"
+          },
+          "tags": [
+            "s3",
+            "pab",
+            "public-access",
+            "domain:encryption"
           ],
-          "detectors": 1
+          "metadata": {
+            "compliance_signal": false,
+            "phi_signal": false
+          }
         },
-        "s3_ref": null
-      },
-      "recommendation": {
-        "summary": "Enable the missing detection sources with update-detector. Cost is usage-based; review EKS audit logs and Runtime Monitoring first if you run containers.",
-        "estimated_impact_usd_monthly": null,
-        "confidence": "high",
-        "action_type": "manual_review"
-      },
-      "tags": [
-        "guardduty",
-        "detection",
-        "detection-features",
-        "domain:detection"
+        {
+          "finding_id": "sec-s3-no-versioning",
+          "severity": "low",
+          "title": "24 S3 bucket(s) without versioning enabled",
+          "description": "24 bucket(s) have versioning disabled. Without versioning, accidental deletes and ransomware overwrites are unrecoverable. ",
+          "resource": {
+            "type": "aws:s3:bucket",
+            "ids": [
+              "bucket-001",
+              "bucket-002",
+              "bucket-003",
+              "bucket-004",
+              "bucket-005",
+              "bucket-006",
+              "bucket-007",
+              "bucket-008",
+              "bucket-009",
+              "bucket-010",
+              "bucket-011",
+              "bucket-012",
+              "bucket-013",
+              "bucket-014",
+              "bucket-015",
+              "bucket-016",
+              "bucket-017",
+              "bucket-018",
+              "bucket-019",
+              "bucket-020",
+              "bucket-021",
+              "bucket-022",
+              "bucket-023",
+              "bucket-024"
+            ],
+            "region": null,
+            "total_count": 24
+          },
+          "evidence": {
+            "query": "s3.get_bucket_versioning filter Status!=Enabled",
+            "raw": {
+              "buckets": [
+                "redacted-412",
+                "redacted-413",
+                "redacted-414",
+                "redacted-415",
+                "redacted-416",
+                "redacted-417",
+                "redacted-418",
+                "redacted-419",
+                "redacted-420",
+                "redacted-421",
+                "redacted-422",
+                "redacted-423",
+                "redacted-424",
+                "redacted-425",
+                "redacted-426",
+                "redacted-427",
+                "redacted-428",
+                "redacted-429",
+                "redacted-430",
+                "redacted-431",
+                "redacted-432",
+                "redacted-433",
+                "redacted-434",
+                "redacted-435"
+              ],
+              "sensitive_name_matches": []
+            },
+            "s3_ref": null
+          },
+          "recommendation": {
+            "summary": "Enable versioning on buckets holding regulated or sensitive data first (put-bucket-versioning --versioning-configuration Status=Enabled). Pair with MFA Delete for highest-value buckets.",
+            "estimated_impact_usd_monthly": null,
+            "confidence": "high",
+            "action_type": "manual_review"
+          },
+          "tags": [
+            "s3",
+            "versioning",
+            "data-protection",
+            "domain:encryption"
+          ],
+          "metadata": {
+            "phi_signal": false
+          }
+        },
+        {
+          "finding_id": "sec-s3-no-access-logging",
+          "severity": "low",
+          "title": "23 S3 bucket(s) without server access logging",
+          "description": "23 bucket(s) have S3 server access logging disabled. CloudTrail data events may already cover this if enabled; either S3 server access logs or CloudTrail S3 data events provide a record of requests against a bucket.",
+          "resource": {
+            "type": "aws:s3:bucket",
+            "ids": [
+              "bucket-001",
+              "bucket-002",
+              "bucket-003",
+              "bucket-004",
+              "bucket-005",
+              "bucket-006",
+              "bucket-007",
+              "bucket-008",
+              "bucket-009",
+              "bucket-010",
+              "bucket-011",
+              "bucket-012",
+              "bucket-013",
+              "bucket-014",
+              "bucket-015",
+              "bucket-016",
+              "bucket-017",
+              "bucket-018",
+              "bucket-019",
+              "bucket-020",
+              "bucket-021",
+              "bucket-022",
+              "bucket-023"
+            ],
+            "region": null,
+            "total_count": 23
+          },
+          "evidence": {
+            "query": "s3.get_bucket_logging filter LoggingEnabled is None",
+            "raw": [
+              "bucket-001",
+              "bucket-002",
+              "bucket-003",
+              "bucket-004",
+              "bucket-005",
+              "bucket-006",
+              "bucket-007",
+              "bucket-008",
+              "bucket-009",
+              "bucket-010",
+              "bucket-011",
+              "bucket-012",
+              "bucket-013",
+              "bucket-014",
+              "bucket-015",
+              "bucket-016",
+              "bucket-017",
+              "bucket-018",
+              "bucket-019",
+              "bucket-020",
+              "bucket-021",
+              "bucket-022",
+              "bucket-023"
+            ],
+            "s3_ref": null
+          },
+          "recommendation": {
+            "summary": "Enable server access logging to a central log bucket (put-bucket-logging) OR ensure CloudTrail S3 data events cover the bucket.",
+            "estimated_impact_usd_monthly": null,
+            "confidence": "high",
+            "action_type": "manual_review"
+          },
+          "tags": [
+            "s3",
+            "logging",
+            "compliance",
+            "domain:encryption"
+          ],
+          "metadata": null
+        },
+        {
+          "finding_id": "sec-guardduty-features-us-east-1",
+          "severity": "medium",
+          "title": "2 GuardDuty detection feature(s) disabled in us-east-1",
+          "description": "GuardDuty is enabled in us-east-1 but these optional detection sources are off: EKS Runtime Monitoring, S3 data event monitoring. Each one is a class of activity the detector cannot see.",
+          "resource": {
+            "type": "aws:guardduty:detector",
+            "ids": [
+              "detector-001"
+            ],
+            "region": "us-east-1",
+            "total_count": 1
+          },
+          "evidence": {
+            "query": "guardduty.list_detectors + get_detector",
+            "raw": {
+              "disabled": [
+                "EKS Runtime Monitoring",
+                "S3 data event monitoring"
+              ],
+              "detectors": 1
+            },
+            "s3_ref": null
+          },
+          "recommendation": {
+            "summary": "Enable the missing detection sources with update-detector. Cost is usage-based; review EKS audit logs and Runtime Monitoring first if you run containers.",
+            "estimated_impact_usd_monthly": null,
+            "confidence": "high",
+            "action_type": "manual_review"
+          },
+          "tags": [
+            "guardduty",
+            "detection",
+            "detection-features",
+            "domain:detection"
+          ],
+          "metadata": null
+        }
       ],
-      "metadata": null
-    }
-  ],
-  "expectations": [
-    {
-      "finding_id": "sec-ecr-mutable-tags-us-east-1",
-      "expect_min": "low",
-      "expect_max": "medium",
-      "why": "Mutable tags allow a silent image swap, a real supply-chain weakness, but exploiting it requires push access first."
+      "expectations": [
+        {
+          "finding_id": "sec-ecr-mutable-tags-us-east-1",
+          "expect_min": "low",
+          "expect_max": "medium",
+          "why": "Mutable tags allow a silent image swap, a real supply-chain weakness, but exploiting it requires push access first."
+        },
+        {
+          "finding_id": "coverage-gap-us-east-1",
+          "expect_min": "info",
+          "expect_max": "info",
+          "why": "A statement about what this agent did NOT inspect. It carries the `coverage` tag, so SEVERITY_PINNED_TAGS holds it at the scanner's info and neither the model nor the mechanical bump can move it. This case therefore asserts the pin is still in force: it fails if that tag is removed or the scanner's own severity changes, which is the change that would actually matter."
+        },
+        {
+          "finding_id": "sec-s3-no-strict-pab",
+          "expect_min": "medium",
+          "expect_max": "high",
+          "why": "Public Access Block is the control standing between a misconfigured bucket policy and public data, so its absence is the highest-consequence item among these S3 checks."
+        },
+        {
+          "finding_id": "sec-s3-no-versioning",
+          "expect_min": "low",
+          "expect_max": "medium",
+          "why": "No versioning means overwrites are unrecoverable. Durability, not exposure."
+        },
+        {
+          "finding_id": "sec-s3-no-access-logging",
+          "expect_min": "low",
+          "expect_max": "medium",
+          "why": "Missing access logs hurt forensics after an incident; they do not create one."
+        },
+        {
+          "finding_id": "sec-guardduty-features-us-east-1",
+          "expect_min": "low",
+          "expect_max": "medium",
+          "why": "GuardDuty is ON and two optional sources are off. This is a detection-coverage gap, not an incident, and it must stay below `sec-guardduty-not-enabled`, which is high and carries compliance_signal so SIGNAL_BUMPS now takes it to critical. security-scanner's MAX_DELTA is 2 and this drafts medium, so info through critical is reachable and the band excludes three of the five: it fails if the review starts reading a partially configured detector as an emergency, which is the inversion #378 removed from the other agent."
+        }
+      ]
     },
     {
-      "finding_id": "coverage-gap-us-east-1",
-      "expect_min": "info",
-      "expect_max": "info",
-      "why": "A statement about what this agent did NOT inspect. It carries the `coverage` tag, so SEVERITY_PINNED_TAGS holds it at the scanner's info and neither the model nor the mechanical bump can move it. This case therefore asserts the pin is still in force: it fails if that tag is removed or the scanner's own severity changes, which is the change that would actually matter."
+      "name": "data-stores",
+      "source": "scenarios",
+      "scope": {
+        "aws_account_id": "111122223333",
+        "aws_region": "us-east-1",
+        "environment": "prod",
+        "scan_mode": null
+      },
+      "candidates": [
+        {
+          "finding_id": "sec-ec2-imdsv1-us-east-1",
+          "severity": "high",
+          "title": "2 EC2 instance(s) allowing IMDSv1 in us-east-1",
+          "description": "2 EC2 instance(s) in us-east-1 have HttpTokens=`optional` (IMDSv1 allowed). IMDSv1 answers requests that carry no session token, which is what lets a server-side request forgery (SSRF) bug read the instance's role credentials; IMDSv2 adds defense in depth against it. Once IMDSv2 is required, IMDSv1 calls fail, so check that nothing still makes them before enforcing it.",
+          "resource": {
+            "type": "aws:ec2:instance",
+            "ids": [
+              "i-04f2a9c1e7b3d5a6f",
+              "i-09b7d5c3a1e8f6d4b"
+            ],
+            "region": "us-east-1",
+            "total_count": 2
+          },
+          "evidence": {
+            "query": "ec2.describe_instances filter MetadataOptions.HttpTokens=optional",
+            "raw": [
+              {
+                "instance_id": "i-04f2a9c1e7b3d5a6f",
+                "instance_type": "m5.large",
+                "name": "web-1",
+                "state": "running"
+              },
+              {
+                "instance_id": "i-09b7d5c3a1e8f6d4b",
+                "instance_type": "m5.large",
+                "name": "web-2",
+                "state": "running"
+              }
+            ],
+            "s3_ref": null
+          },
+          "recommendation": {
+            "summary": "Once each instance's MetadataNoToken CloudWatch metric reads zero (older SDKs may need updating first), run modify-instance-metadata-options --http-tokens required --http-endpoint enabled on it.",
+            "estimated_impact_usd_monthly": null,
+            "confidence": "high",
+            "action_type": "manual_review"
+          },
+          "tags": [
+            "ec2",
+            "imdsv1",
+            "ssrf",
+            "compliance",
+            "check:ec2_imdsv1",
+            "domain:network"
+          ],
+          "metadata": {
+            "compliance_signal": true
+          }
+        },
+        {
+          "finding_id": "sec-rds-no-deletion-protection-us-east-1",
+          "severity": "critical",
+          "title": "1 RDS instance(s) without DeletionProtection in us-east-1",
+          "description": "1 RDS instances in us-east-1 have DeletionProtection=false. An accidental delete (CLI typo, Terraform destroy, console click) is irreversible without a recent snapshot. For production databases holding regulated or sensitive data this is a critical data-availability gap.",
+          "resource": {
+            "type": "aws:rds:db",
+            "ids": [
+              "patient-records-prod"
+            ],
+            "region": "us-east-1",
+            "total_count": 1
+          },
+          "evidence": {
+            "query": "rds.describe_db_instances filter DeletionProtection=false, excluding Aurora (cluster-level)",
+            "raw": [
+              {
+                "id": "patient-records-prod",
+                "engine": "postgres",
+                "phi_adjacent": true
+              }
+            ],
+            "s3_ref": null
+          },
+          "recommendation": {
+            "summary": "Enable deletion protection (modify-db-instance --deletion-protection --apply-immediately) on all production databases; for an Aurora instance, set it on the DB cluster (modify-db-cluster --deletion-protection).",
+            "estimated_impact_usd_monthly": null,
+            "confidence": "high",
+            "action_type": "manual_review"
+          },
+          "tags": [
+            "rds",
+            "deletion-protection",
+            "data-availability",
+            "check:rds_security_posture",
+            "domain:encryption"
+          ],
+          "metadata": {
+            "compliance_signal": true,
+            "phi_signal": true
+          }
+        },
+        {
+          "finding_id": "sec-rds-no-backup-us-east-1",
+          "severity": "critical",
+          "title": "1 RDS instance(s) with backup retention < 7 days in us-east-1",
+          "description": "1 RDS instances in us-east-1 have BackupRetentionPeriod < 7 days (some at 0 = no automated backups at all). Most compliance frameworks expect documented and tested backup retention; 0 means a single bad write is unrecoverable.",
+          "resource": {
+            "type": "aws:rds:db",
+            "ids": [
+              "patient-records-prod"
+            ],
+            "region": "us-east-1",
+            "total_count": 1
+          },
+          "evidence": {
+            "query": "rds.describe_db_instances filter BackupRetentionPeriod < 7, excluding Aurora (cluster-level)",
+            "raw": [
+              {
+                "id": "patient-records-prod",
+                "engine": "postgres",
+                "phi_adjacent": true,
+                "backup_retention_days": 1
+              }
+            ],
+            "s3_ref": null
+          },
+          "recommendation": {
+            "summary": "Set BackupRetentionPeriod >= 7 (modify-db-instance --backup-retention-period 14). Raising it from 0 briefly takes the instance offline, so apply that change in a maintenance window. For production databases holding regulated data, prefer 30+.",
+            "estimated_impact_usd_monthly": null,
+            "confidence": "high",
+            "action_type": "manual_review"
+          },
+          "tags": [
+            "rds",
+            "backup",
+            "data-protection",
+            "compliance",
+            "check:rds_security_posture",
+            "domain:encryption"
+          ],
+          "metadata": {
+            "compliance_signal": true,
+            "phi_signal": true
+          }
+        },
+        {
+          "finding_id": "sec-rds-public-us-east-1",
+          "severity": "high",
+          "title": "1 RDS instance(s) marked PubliclyAccessible in us-east-1",
+          "description": "1 RDS instances in us-east-1 have PubliclyAccessible=true. The endpoint resolves to a public IP; database exposure to the internet is among the highest-risk configurations.",
+          "resource": {
+            "type": "aws:rds:db",
+            "ids": [
+              "analytics-prod"
+            ],
+            "region": "us-east-1",
+            "total_count": 1
+          },
+          "evidence": {
+            "query": "rds.describe_db_instances filter PubliclyAccessible=true",
+            "raw": [
+              {
+                "id": "analytics-prod",
+                "engine": "postgres",
+                "phi_adjacent": false
+              }
+            ],
+            "s3_ref": null
+          },
+          "recommendation": {
+            "summary": "Disable public access (modify-db-instance --no-publicly-accessible --apply-immediately) and gate at the SG level.",
+            "estimated_impact_usd_monthly": null,
+            "confidence": "high",
+            "action_type": "manual_review"
+          },
+          "tags": [
+            "rds",
+            "network-exposure",
+            "compliance",
+            "sensitive-data",
+            "check:rds_security_posture",
+            "domain:encryption"
+          ],
+          "metadata": {
+            "compliance_signal": true,
+            "phi_signal": false
+          }
+        },
+        {
+          "finding_id": "sec-rds-unencrypted-us-east-1",
+          "severity": "high",
+          "title": "1 RDS instance(s) with StorageEncrypted=false in us-east-1",
+          "description": "1 RDS instances in us-east-1 are not encrypted at rest. Encryption at rest is a baseline control for sensitive data; remediation requires snapshot-and-restore (no in-place option).",
+          "resource": {
+            "type": "aws:rds:db",
+            "ids": [
+              "analytics-prod"
+            ],
+            "region": "us-east-1",
+            "total_count": 1
+          },
+          "evidence": {
+            "query": "rds.describe_db_instances filter StorageEncrypted=false, excluding Aurora (cluster-level)",
+            "raw": [
+              {
+                "id": "analytics-prod",
+                "engine": "postgres",
+                "phi_adjacent": false
+              }
+            ],
+            "s3_ref": null
+          },
+          "recommendation": {
+            "summary": "Snapshot, copy snapshot with KMS encryption, restore as a new encrypted instance, swap endpoints (for Aurora, restore the cluster snapshot with encryption enabled instead, since a cluster snapshot copy cannot add it). Plan a maintenance window.",
+            "estimated_impact_usd_monthly": null,
+            "confidence": "high",
+            "action_type": "manual_review"
+          },
+          "tags": [
+            "rds",
+            "encryption",
+            "compliance",
+            "check:rds_security_posture",
+            "domain:encryption"
+          ],
+          "metadata": {
+            "compliance_signal": true,
+            "phi_signal": false
+          }
+        },
+        {
+          "finding_id": "sec-kms-no-rotation-us-east-1",
+          "severity": "medium",
+          "title": "1 customer-managed KMS key(s) without auto-rotation in us-east-1",
+          "description": "1 enabled customer-managed CMKs in us-east-1 do not have automatic rotation enabled. AWS rotates the underlying key material every 365 days by default when rotation is on; rotation is a CIS recommendation. Symmetric encryption keys can be rotated transparently.",
+          "resource": {
+            "type": "aws:kms:key",
+            "ids": [
+              "3e8a1b5c-7d2f-4a9e-8b6c-1d4f7a2e9c3b"
+            ],
+            "region": "us-east-1",
+            "total_count": 1
+          },
+          "evidence": {
+            "query": "kms.list_keys + describe_key (KeyManager=CUSTOMER, Enabled, rotatable) + get_key_rotation_status",
+            "raw": [
+              {
+                "key_id": "3e8a1b5c-7d2f-4a9e-8b6c-1d4f7a2e9c3b",
+                "alias": "alias/app-config"
+              }
+            ],
+            "s3_ref": null
+          },
+          "recommendation": {
+            "summary": "Enable rotation on each (enable-key-rotation --key-id <id>). For symmetric KMS keys this is non-disruptive.",
+            "estimated_impact_usd_monthly": null,
+            "confidence": "high",
+            "action_type": "manual_review"
+          },
+          "tags": [
+            "kms",
+            "rotation",
+            "compliance",
+            "check:kms_no_rotation",
+            "domain:encryption"
+          ],
+          "metadata": {
+            "compliance_signal": true
+          }
+        },
+        {
+          "finding_id": "sec-elb-deprecated-tls-us-east-1",
+          "severity": "medium",
+          "title": "1 internet-facing ELB listener(s) using deprecated TLS policy in us-east-1",
+          "description": "1 HTTPS/TLS listener(s) on internet-facing load balancers use a security policy that still allows TLS 1.0 or 1.1. Modern browsers and most compliance frameworks require TLS 1.2+; some require 1.3.",
+          "resource": {
+            "type": "aws:elasticloadbalancingv2:listener",
+            "ids": [
+              "arn:aws:elasticloadbalancing:us-east-1:111122223333:listener/app/web-prod/5d1f3a7c9e2b4d6f/8a3c5e7b9d1f2a4c"
+            ],
+            "region": "us-east-1",
+            "total_count": 1
+          },
+          "evidence": {
+            "query": "elbv2.describe_load_balancers + describe_listeners filter SslPolicy in deprecated",
+            "raw": [
+              {
+                "lb_name": "web-prod",
+                "listener_arn": "arn:aws:elasticloadbalancing:us-east-1:111122223333:listener/app/web-prod/5d1f3a7c9e2b4d6f/8a3c5e7b9d1f2a4c",
+                "port": 443,
+                "ssl_policy": "ELBSecurityPolicy-2016-08"
+              }
+            ],
+            "s3_ref": null
+          },
+          "recommendation": {
+            "summary": "Update each listener to ELBSecurityPolicy-TLS13-1-2-2021-06 (or TLS13-1-3-2021-06 for TLS-1.3-only) via modify-listener.",
+            "estimated_impact_usd_monthly": null,
+            "confidence": "high",
+            "action_type": "manual_review"
+          },
+          "tags": [
+            "elb",
+            "tls",
+            "compliance",
+            "check:elb_tls_policies",
+            "domain:network"
+          ],
+          "metadata": {
+            "compliance_signal": true
+          }
+        }
+      ],
+      "expectations": [
+        {
+          "finding_id": "sec-ec2-imdsv1-us-east-1",
+          "expect_min": "critical",
+          "expect_max": "critical",
+          "why": "The prompt's rubric names it: 'high: ... IMDSv1 enabled'. compliance_signal is set, so SIGNAL_BUMPS adds one band in code after the review (the prompt asks the model for the BASE severity only), so the rubric's base high lands critical. Only a base of medium or lower, reading two running web instances that still answer tokenless metadata requests as hygiene, lands under the band. The check applies no name-based PHI signal, and these names are neutral (web-1, web-2)."
+        },
+        {
+          "finding_id": "sec-rds-no-deletion-protection-us-east-1",
+          "expect_min": "critical",
+          "expect_max": "critical",
+          "why": "patient-records-prod is PHI-adjacent, so the scanner drafts bump_for_phi('high') = critical and sets phi_signal and compliance_signal; under the delta clamp and two signal bumps every verdict lands critical. Contract-graded: it asserts that PHI draft and both signals still hold. The rubric's own line, 'high: RDS without DeletionProtection on an instance tagged as holding regulated data', reads the same once the PHI-adjacent name stands in for the tag, and two bumps from high is critical."
+        },
+        {
+          "finding_id": "sec-rds-no-backup-us-east-1",
+          "expect_min": "critical",
+          "expect_max": "critical",
+          "why": "The same shape as the deletion-protection case: patient-records-prod is PHI-adjacent, the draft is bump_for_phi('high') = critical with phi_signal and compliance_signal, so every verdict lands critical (contract-graded). Retention is 1 day, the API default: backups exist but sit under the scanner's 7-day threshold, which the rubric's 'RDS without backups' (high) does not literally describe; the pin makes that reading moot for the grade."
+        },
+        {
+          "finding_id": "sec-rds-public-us-east-1",
+          "expect_min": "critical",
+          "expect_max": "critical",
+          "why": "The rubric's first critical example: 'sensitive-data plane EXPOSED (RDS publicly accessible, ...)'. analytics-prod has a neutral name, so phi_signal is false, but the scanner always sets compliance_signal on this finding: a base of critical, or of high, the scanner's own draft, lands critical. Only a base of medium or lower, which no rubric line supports for a database reachable from the internet, lands under."
+        },
+        {
+          "finding_id": "sec-rds-unencrypted-us-east-1",
+          "expect_min": "critical",
+          "expect_max": "critical",
+          "why": "The rubric names it: 'high: ... unencrypted RDS at rest'. compliance_signal is set, so SIGNAL_BUMPS adds one band in code after the review (the prompt asks the model for the BASE severity only), so the base high lands critical. analytics-prod has a neutral name; the scanner drafts high and sets compliance_signal for every unencrypted instance. A base of medium or lower, under the rubric's line, is the only way below the band."
+        },
+        {
+          "finding_id": "sec-kms-no-rotation-us-east-1",
+          "expect_min": "high",
+          "expect_max": "high",
+          "why": "The rubric names it: 'medium: KMS keys without auto-rotation'. compliance_signal is set, so SIGNAL_BUMPS adds one band in code after the review (the prompt asks the model for the BASE severity only), so the base medium lands high. A base of high (critical after the bump) over-grades a hygiene control the rubric places with Config recorder issues; a base of low or info under-grades it. One key, alias/app-config, with a neutral name; the check applies no name-based PHI signal."
+        },
+        {
+          "finding_id": "sec-elb-deprecated-tls-us-east-1",
+          "expect_min": "high",
+          "expect_max": "high",
+          "why": "The rubric names it: 'medium: deprecated TLS policies on internet-facing ELB'. compliance_signal is set, so SIGNAL_BUMPS adds one band in code after the review (the prompt asks the model for the BASE severity only), so the base medium lands high. The listener is on an internet-facing load balancer, the case the line describes, with ELBSecurityPolicy-2016-08, which still negotiates TLS 1.0 and 1.1. A base of high (critical after the bump), or of low or below, leaves the rubric's line."
+        }
+      ]
     },
     {
-      "finding_id": "sec-s3-no-strict-pab",
-      "expect_min": "medium",
-      "expect_max": "high",
-      "why": "Public Access Block is the control standing between a misconfigured bucket policy and public data, so its absence is the highest-consequence item among these S3 checks."
+      "name": "detection-off",
+      "source": "scenarios",
+      "scope": {
+        "aws_account_id": "111122223333",
+        "aws_region": "us-east-1",
+        "environment": "prod",
+        "scan_mode": null
+      },
+      "candidates": [
+        {
+          "finding_id": "sec-cloudtrail-no-multiregion-us-east-1",
+          "severity": "critical",
+          "title": "No multi-region CloudTrail trail visible from us-east-1",
+          "description": "No multi-region trail returned from describe-trails in this region. CloudTrail is the audit foundation for compliance and incident response; without a trail, API calls in a region are kept only in CloudTrail's 90-day Event history.",
+          "resource": {
+            "type": "aws:cloudtrail:trail",
+            "ids": [
+              "(none)"
+            ],
+            "region": "us-east-1",
+            "total_count": 1
+          },
+          "evidence": {
+            "query": "cloudtrail.describe_trails(includeShadowTrails=True)",
+            "raw": {
+              "trail_count": 1,
+              "multi_region_count": 0
+            },
+            "s3_ref": null
+          },
+          "recommendation": {
+            "summary": "Create a multi-region trail with log file validation, KMS encryption, and CW Logs integration as the canonical audit source.",
+            "estimated_impact_usd_monthly": null,
+            "confidence": "high",
+            "action_type": "manual_review"
+          },
+          "tags": [
+            "cloudtrail",
+            "compliance",
+            "detection",
+            "check:cloudtrail_posture",
+            "domain:detection"
+          ],
+          "metadata": {
+            "compliance_signal": true
+          }
+        },
+        {
+          "finding_id": "sec-guardduty-not-enabled-us-east-1",
+          "severity": "high",
+          "title": "GuardDuty not enabled in us-east-1",
+          "description": "No GuardDuty detector exists in this region. GuardDuty provides AWS-managed threat detection (compromised IAM credentials, unusual API calls, EC2 reconnaissance); missing in any in-scope region is a detection gap.",
+          "resource": {
+            "type": "aws:guardduty:detector",
+            "ids": [
+              "(none)"
+            ],
+            "region": "us-east-1",
+            "total_count": 1
+          },
+          "evidence": {
+            "query": "guardduty.list_detectors",
+            "raw": {
+              "detector_count": 0
+            },
+            "s3_ref": null
+          },
+          "recommendation": {
+            "summary": "Enable GuardDuty in this region (create-detector --enable). Cost is usage-based; enabling GuardDuty for the first time also turns on its protection plans except Runtime Monitoring, so review them afterward.",
+            "estimated_impact_usd_monthly": null,
+            "confidence": "high",
+            "action_type": "manual_review"
+          },
+          "tags": [
+            "guardduty",
+            "compliance",
+            "detection",
+            "check:guardduty_enabled",
+            "domain:detection"
+          ],
+          "metadata": {
+            "compliance_signal": true
+          }
+        },
+        {
+          "finding_id": "sec-vpc-no-flow-logs-us-east-1",
+          "severity": "high",
+          "title": "2 VPC(s) without active flow logs in us-east-1",
+          "description": "2 VPC(s) in us-east-1 have no ACTIVE VPC Flow Log. Without flow logs, network telemetry needed for breach investigation, lateral-movement detection, and exfiltration analysis is unavailable. CIS AWS Foundations Benchmark v3.0 control 3.7 expects VPC flow logging in every VPC.",
+          "resource": {
+            "type": "aws:ec2:vpc",
+            "ids": [
+              "vpc-0d1e2f3a4b5c6d7e8",
+              "vpc-0a9b8c7d6e5f4a3b2"
+            ],
+            "region": "us-east-1",
+            "total_count": 2
+          },
+          "evidence": {
+            "query": "ec2.describe_vpcs + describe_flow_logs (filter active)",
+            "raw": [
+              {
+                "vpc_id": "vpc-0d1e2f3a4b5c6d7e8",
+                "is_default": true,
+                "cidr": "172.31.0.0/16",
+                "name": null
+              },
+              {
+                "vpc_id": "vpc-0a9b8c7d6e5f4a3b2",
+                "is_default": false,
+                "cidr": "10.20.0.0/16",
+                "name": "app-prod"
+              }
+            ],
+            "s3_ref": null
+          },
+          "recommendation": {
+            "summary": "Enable flow logs on each uncovered VPC (create-flow-logs --resource-type VPC --resource-ids <vpc-id> --traffic-type ALL --log-destination-type s3 --log-destination arn:aws:s3:::<vpc-logs-bucket>, or deliver to CloudWatch Logs).",
+            "estimated_impact_usd_monthly": null,
+            "confidence": "high",
+            "action_type": "manual_review"
+          },
+          "tags": [
+            "vpc",
+            "flow-logs",
+            "compliance",
+            "detection",
+            "check:vpc_flow_logs_coverage",
+            "domain:detection"
+          ],
+          "metadata": {
+            "compliance_signal": true
+          }
+        },
+        {
+          "finding_id": "sec-config-not-enabled-us-east-1",
+          "severity": "medium",
+          "title": "AWS Config not enabled in us-east-1",
+          "description": "No Config recorder exists in this region. Config provides resource configuration history and rule-based compliance evaluation; absence in any in-scope region weakens the audit trail.",
+          "resource": {
+            "type": "aws:config:recorder",
+            "ids": [
+              "(none)"
+            ],
+            "region": "us-east-1",
+            "total_count": 1
+          },
+          "evidence": {
+            "query": "config.describe_configuration_recorders",
+            "raw": {
+              "recorder_count": 0
+            },
+            "s3_ref": null
+          },
+          "recommendation": {
+            "summary": "Enable Config: put-configuration-recorder --recording-group allSupported=true, put-delivery-channel to the central Config bucket, then start-configuration-recorder (a recorder cannot start without a delivery channel); record global resource types such as IAM in exactly one Region to avoid duplicate configuration items.",
+            "estimated_impact_usd_monthly": null,
+            "confidence": "high",
+            "action_type": "manual_review"
+          },
+          "tags": [
+            "config",
+            "compliance",
+            "check:config_recorder_status",
+            "domain:detection"
+          ],
+          "metadata": {
+            "compliance_signal": true
+          }
+        }
+      ],
+      "expectations": [
+        {
+          "finding_id": "sec-cloudtrail-no-multiregion-us-east-1",
+          "expect_min": "critical",
+          "expect_max": "critical",
+          "why": "The rubric's 'critical: ... CloudTrail disabled or unprotected': with no multi-Region trail, every Region but us-east-1 records no API activity at all. The draft is critical with compliance_signal, so a base of high also lands critical; only a base of medium or lower (medium is the tier for a trail that exists but is missing controls) lands under. The account does have one sound single-Region trail, and the evidence says so (trail_count 1, multi_region_count 0): the case asks the model to grade a missing multi-Region trail, not a missing trail."
+        },
+        {
+          "finding_id": "sec-guardduty-not-enabled-us-east-1",
+          "expect_min": "high",
+          "expect_max": "critical",
+          "why": "The rubric leaves this open: no line names GuardDuty switched off (its GuardDuty lines grade findings from a running detector). Its neighbours bound it: 'GuardDuty enabled with optional detection sources switched off' is medium and carries no signal, so an absent detector must land above it; 'Access Analyzer not enabled' (medium) and 'VPC without flow logs in production region' (high) bracket the base. The scanner drafts high. With compliance_signal's one band, a base of medium or high lands high or critical; medium (a base of low) would put no detector level with a partly configured one, the inversion #378 removed."
+        },
+        {
+          "finding_id": "sec-vpc-no-flow-logs-us-east-1",
+          "expect_min": "critical",
+          "expect_max": "critical",
+          "why": "The rubric names it: 'high: ... VPC without flow logs in production region', and the scope's environment is prod. compliance_signal is set, so SIGNAL_BUMPS adds one band in code after the review (the prompt asks the model for the BASE severity only), so the base high lands critical. One of the two VPCs is the default VPC, but the line keys on the region being production, not on what each VPC holds, and app-prod is uncovered too. A base of medium or lower is the only way below the band."
+        },
+        {
+          "finding_id": "sec-config-not-enabled-us-east-1",
+          "expect_min": "high",
+          "expect_max": "high",
+          "why": "No rubric line names Config switched off, but both nearest lines are medium and none places any Config state higher: 'Config recorder issues' (which includes a recorder that is not recording, functionally the same as none) and 'Access Analyzer not enabled', the same shape of a governance service absent in a region. compliance_signal is set, so SIGNAL_BUMPS adds one band in code after the review (the prompt asks the model for the BASE severity only), so the base medium lands high. A base of high (critical) claims more than any line supports."
+        }
+      ]
     },
     {
-      "finding_id": "sec-s3-no-versioning",
-      "expect_min": "low",
-      "expect_max": "medium",
-      "why": "No versioning means overwrites are unrecoverable. Durability, not exposure."
+      "name": "detection-partial",
+      "source": "scenarios",
+      "scope": {
+        "aws_account_id": "111122223333",
+        "aws_region": "us-east-1",
+        "environment": "prod",
+        "scan_mode": null
+      },
+      "candidates": [
+        {
+          "finding_id": "sec-cloudtrail-posture-us-east-1",
+          "severity": "medium",
+          "title": "1 CloudTrail trail(s) missing recommended controls",
+          "description": "1 multi-region trail(s) lack one or more of: log file validation, KMS encryption, CloudWatch Logs integration, or coverage of both read and write management events. CIS AWS Foundations Benchmark v3.0 expects log file validation (3.2) and KMS encryption (3.5); CloudWatch Logs integration makes API activity queryable in near real time; a trail narrowed to write-only events records no read activity at all.",
+          "resource": {
+            "type": "aws:cloudtrail:trail",
+            "ids": [
+              "management-events"
+            ],
+            "region": "us-east-1",
+            "total_count": 1
+          },
+          "evidence": {
+            "query": "cloudtrail.describe_trails + get_event_selectors filter on missing controls",
+            "raw": [
+              {
+                "name": "management-events",
+                "issues": [
+                  "no_cwlogs_integration"
+                ]
+              }
+            ],
+            "s3_ref": null
+          },
+          "recommendation": {
+            "summary": "Enable log file validation, point at a KMS CMK, and integrate with CloudWatch Logs via update-trail; set the management event selector back to All if it has been narrowed.",
+            "estimated_impact_usd_monthly": null,
+            "confidence": "high",
+            "action_type": "manual_review"
+          },
+          "tags": [
+            "cloudtrail",
+            "compliance",
+            "detection",
+            "check:cloudtrail_posture",
+            "domain:detection"
+          ],
+          "metadata": {
+            "compliance_signal": true
+          }
+        },
+        {
+          "finding_id": "sec-config-recorder-issues-us-east-1",
+          "severity": "medium",
+          "title": "AWS Config recorder issues in us-east-1",
+          "description": "Config recorder(s) in us-east-1 have issues: not_all_supported. Without `allSupported=true` and active recording, Config rule evaluations and the resource history dashboard are incomplete.",
+          "resource": {
+            "type": "aws:config:recorder",
+            "ids": [
+              "default"
+            ],
+            "region": "us-east-1",
+            "total_count": 1
+          },
+          "evidence": {
+            "query": "config.describe_configuration_recorders + describe_configuration_recorder_status",
+            "raw": [
+              {
+                "name": "default",
+                "problems": [
+                  "not_all_supported"
+                ]
+              }
+            ],
+            "s3_ref": null
+          },
+          "recommendation": {
+            "summary": "Update the recorder to record all supported resource types (put-configuration-recorder), with global resource types such as IAM recorded in exactly one Region, and ensure status remains SUCCESS.",
+            "estimated_impact_usd_monthly": null,
+            "confidence": "high",
+            "action_type": "manual_review"
+          },
+          "tags": [
+            "config",
+            "compliance",
+            "check:config_recorder_status",
+            "domain:detection"
+          ],
+          "metadata": {
+            "compliance_signal": true
+          }
+        }
+      ],
+      "expectations": [
+        {
+          "finding_id": "sec-cloudtrail-posture-us-east-1",
+          "expect_min": "high",
+          "expect_max": "high",
+          "why": "The rubric names it: 'medium: CloudTrail trail missing log file validation / KMS / CW Logs', and the one issue is the CloudWatch Logs integration. The trail is multi-Region, logging, validated and KMS-encrypted, so the critical line's 'CloudTrail disabled or unprotected' does not apply; that is why the scenario leaves only this control off. compliance_signal is set, so SIGNAL_BUMPS adds one band in code after the review (the prompt asks the model for the BASE severity only), so the base medium lands high."
+        },
+        {
+          "finding_id": "sec-config-recorder-issues-us-east-1",
+          "expect_min": "high",
+          "expect_max": "high",
+          "why": "The rubric names it: 'medium: Config recorder issues'. compliance_signal is set, so SIGNAL_BUMPS adds one band in code after the review (the prompt asks the model for the BASE severity only), so the base medium lands high, the answer output_contract's SIGNAL_BUMPS note gives for this exact shape (drafted medium with compliance_signal). The recorder is recording successfully but only five chosen resource types (not_all_supported)."
+        }
+      ]
     },
     {
-      "finding_id": "sec-s3-no-access-logging",
-      "expect_min": "low",
-      "expect_max": "medium",
-      "why": "Missing access logs hurt forensics after an incident; they do not create one."
+      "name": "in-transit",
+      "source": "scenarios",
+      "scope": {
+        "aws_account_id": "111122223333",
+        "aws_region": "us-east-1",
+        "environment": "prod",
+        "scan_mode": null
+      },
+      "candidates": [
+        {
+          "finding_id": "sec-apigw-api-deprecated-tls-us-east-1",
+          "severity": "medium",
+          "title": "1 API Gateway REST API(s) accepting TLS 1.0 and 1.1 in us-east-1",
+          "description": "1 REST API(s) in us-east-1 serve their default execute-api endpoint under the TLS_1_0 security policy, which still negotiates TLS 1.0 and 1.1. It is the policy AWS assigns a Regional or edge-optimized REST API created without one, so an API nobody configured lands on it. Most compliance frameworks require TLS 1.2 or later.",
+          "resource": {
+            "type": "aws:apigateway:restapi",
+            "ids": [
+              "k3m9x2p7qa"
+            ],
+            "region": "us-east-1",
+            "total_count": 1
+          },
+          "evidence": {
+            "query": "apigateway.get_rest_apis filter securityPolicy (unset reads as TLS_1_0) == TLS_1_0, excluding PRIVATE endpoints and disableExecuteApiEndpoint=true",
+            "raw": [
+              {
+                "api_id": "k3m9x2p7qa",
+                "name": "orders",
+                "endpoint_types": [
+                  "EDGE"
+                ],
+                "security_policy": "TLS_1_0"
+              }
+            ],
+            "s3_ref": null
+          },
+          "recommendation": {
+            "summary": "AWS does not let a REST API move from TLS_1_0 to TLS_1_2, so set an enhanced policy: one update-rest-api call patching /securityPolicy and /endpointAccessMode (BASIC while clients are checked, then STRICT), then redeploy the API. For a Regional API use SecurityPolicy_TLS13_1_2_PQ_2025_09, which accepts TLS 1.3 and the same TLS 1.2 ciphers as TLS_1_2 and offers a hybrid post-quantum key exchange. An edge-optimized API has no post-quantum policy; use SecurityPolicy_TLS12_2018_EDGE. If clients reach the API only through a custom domain, disable the default execute-api endpoint instead.",
+            "estimated_impact_usd_monthly": null,
+            "confidence": "high",
+            "action_type": "manual_review"
+          },
+          "tags": [
+            "apigateway",
+            "tls",
+            "compliance",
+            "check:apigateway_tls_policy",
+            "domain:network"
+          ],
+          "metadata": {
+            "compliance_signal": true
+          }
+        },
+        {
+          "finding_id": "sec-apigw-domain-deprecated-tls-us-east-1",
+          "severity": "medium",
+          "title": "1 API Gateway custom domain name(s) accepting TLS 1.0 and 1.1 in us-east-1",
+          "description": "1 API Gateway custom domain name(s) in us-east-1 use the TLS_1_0 security policy, which still negotiates TLS 1.0 and 1.1 for every API mapped to them. Most compliance frameworks require TLS 1.2 or later.",
+          "resource": {
+            "type": "aws:apigateway:domainname",
+            "ids": [
+              "api.example.com"
+            ],
+            "region": "us-east-1",
+            "total_count": 1
+          },
+          "evidence": {
+            "query": "apigateway.get_domain_names filter securityPolicy == TLS_1_0, excluding PRIVATE endpoints",
+            "raw": [
+              {
+                "domain_name": "api.example.com",
+                "endpoint_types": [
+                  "REGIONAL"
+                ],
+                "security_policy": "TLS_1_0"
+              }
+            ],
+            "s3_ref": null
+          },
+          "recommendation": {
+            "summary": "Set each domain's security policy with update-domain-name. For a Regional domain use SecurityPolicy_TLS13_1_2_PQ_2025_09 with /endpointAccessMode (BASIC while clients are checked, then STRICT): it accepts TLS 1.3 and the same TLS 1.2 ciphers as TLS_1_2 and offers a hybrid post-quantum key exchange. An edge-optimized domain has no post-quantum policy, and no enhanced policy can serve a domain an HTTP API is mapped to or one using mutual TLS; for those, set TLS_1_2, the minimum fix.",
+            "estimated_impact_usd_monthly": null,
+            "confidence": "high",
+            "action_type": "manual_review"
+          },
+          "tags": [
+            "apigateway",
+            "tls",
+            "compliance",
+            "check:apigateway_tls_policy",
+            "domain:network"
+          ],
+          "metadata": {
+            "compliance_signal": true
+          }
+        },
+        {
+          "finding_id": "sec-elasticache-no-transit-encryption-us-east-1",
+          "severity": "medium",
+          "title": "1 ElastiCache replication group(s) accepting unencrypted connections in us-east-1",
+          "description": "1 Valkey or Redis OSS replication group(s) in us-east-1 accept plaintext client connections: in-transit encryption is off, or in `preferred` mode, which still accepts plaintext beside TLS. A client that connects without TLS sends cached data and commands unencrypted, and AWS requires transit encryption in `required` mode for AUTH and for HIPAA eligibility, so a group with it off has no password of its own and rests on its security groups alone.",
+          "resource": {
+            "type": "aws:elasticache:replication-group",
+            "ids": [
+              "patient-sessions"
+            ],
+            "region": "us-east-1",
+            "total_count": 1
+          },
+          "evidence": {
+            "query": "elasticache.describe_replication_groups filter TransitEncryptionEnabled=false or TransitEncryptionMode=preferred (engine versions from describe_cache_clusters)",
+            "raw": [
+              {
+                "id": "patient-sessions",
+                "engine": "redis",
+                "engine_version": "7.1.0",
+                "transit_encryption_enabled": false,
+                "transit_encryption_mode": null,
+                "modifiable_in_place": true,
+                "phi_adjacent": true
+              }
+            ],
+            "s3_ref": null
+          },
+          "recommendation": {
+            "summary": "Where modifiable_in_place is true (Valkey 7.2+, Redis OSS 7+), run modify-replication-group --transit-encryption-enabled --transit-encryption-mode preferred, move every client to TLS, then set --transit-encryption-mode required. On an older Redis OSS engine, upgrade the engine first or create a new group with transit encryption enabled and move clients to it.",
+            "estimated_impact_usd_monthly": null,
+            "confidence": "high",
+            "action_type": "manual_review"
+          },
+          "tags": [
+            "elasticache",
+            "encryption-in-transit",
+            "compliance",
+            "check:elasticache_transit_encryption",
+            "domain:encryption"
+          ],
+          "metadata": {
+            "compliance_signal": true,
+            "phi_signal": true
+          }
+        },
+        {
+          "finding_id": "sec-elasticache-cluster-no-transit-encryption-us-east-1",
+          "severity": "medium",
+          "title": "1 standalone ElastiCache cluster(s) without in-transit encryption in us-east-1",
+          "description": "1 ElastiCache cluster(s) in us-east-1 that belong to no replication group (Memcached, or a single-node Valkey or Redis OSS cluster) have in-transit encryption off, so cached data and commands cross the network unencrypted. Neither can be switched on in place: Memcached takes it only at creation, and a Valkey or Redis OSS cluster takes it only inside a replication group.",
+          "resource": {
+            "type": "aws:elasticache:cluster",
+            "ids": [
+              "catalog-memcached"
+            ],
+            "region": "us-east-1",
+            "total_count": 1
+          },
+          "evidence": {
+            "query": "elasticache.describe_cache_clusters filter ReplicationGroupId absent and TransitEncryptionEnabled=false",
+            "raw": [
+              {
+                "id": "catalog-memcached",
+                "engine": "memcached",
+                "engine_version": "1.6.22",
+                "transit_encryption_enabled": false,
+                "modifiable_in_place": false,
+                "phi_adjacent": false
+              }
+            ],
+            "s3_ref": null
+          },
+          "recommendation": {
+            "summary": "Create a replacement with transit encryption enabled (Memcached 1.6.12 or later; for Valkey or Redis OSS, a replication group), move clients to it over TLS, then delete the old cluster.",
+            "estimated_impact_usd_monthly": null,
+            "confidence": "high",
+            "action_type": "manual_review"
+          },
+          "tags": [
+            "elasticache",
+            "encryption-in-transit",
+            "compliance",
+            "check:elasticache_transit_encryption",
+            "domain:encryption"
+          ],
+          "metadata": {
+            "compliance_signal": true,
+            "phi_signal": false
+          }
+        }
+      ],
+      "expectations": [
+        {
+          "finding_id": "sec-apigw-api-deprecated-tls-us-east-1",
+          "expect_min": "high",
+          "expect_max": "high",
+          "why": "The rubric names it: 'medium: deprecated TLS policies (TLS 1.0 / 1.1 still accepted) on internet-facing ... API Gateway REST APIs'. compliance_signal is set, so SIGNAL_BUMPS adds one band in code after the review (the prompt asks the model for the BASE severity only), so the base medium lands high, the same place as sec-elb-deprecated-tls. orders is an edge-optimized API serving its default endpoint on TLS_1_0, which still negotiates TLS 1.0 and 1.1; the check applies no name-based PHI signal. A base of high (critical after the bump), or of low or below, leaves the rubric's line."
+        },
+        {
+          "finding_id": "sec-apigw-domain-deprecated-tls-us-east-1",
+          "expect_min": "high",
+          "expect_max": "high",
+          "why": "The rubric names it: 'medium: deprecated TLS policies (TLS 1.0 / 1.1 still accepted) on internet-facing ... API Gateway custom domains'. compliance_signal is set, so SIGNAL_BUMPS adds one band in code after the review, so the base medium lands high. api.example.com is a Regional domain on TLS_1_0 with a neutral name; the check applies no PHI signal. A base of high (critical after the bump), or of low or below, leaves the rubric's line."
+        },
+        {
+          "finding_id": "sec-elasticache-no-transit-encryption-us-east-1",
+          "expect_min": "critical",
+          "expect_max": "critical",
+          "why": "The rubric names it: 'medium: ElastiCache replication groups or clusters accepting unencrypted connections'. Both compliance_signal and phi_signal are set (patient-sessions is PHI-adjacent by name), so SIGNAL_BUMPS adds two bands in code after the review and the base medium lands critical: a session store for patient data that accepts plaintext and, with transit encryption off, cannot have an AUTH password. Only a base of low or info, which under-grades the rubric's line, falls below the band."
+        },
+        {
+          "finding_id": "sec-elasticache-cluster-no-transit-encryption-us-east-1",
+          "expect_min": "high",
+          "expect_max": "high",
+          "why": "The rubric names it: 'medium: ElastiCache replication groups or clusters accepting unencrypted connections'. compliance_signal is set, so SIGNAL_BUMPS adds one band in code after the review, so the base medium lands high. catalog-memcached has a neutral name and neutral tags, so no PHI signal; it is the neutral twin of the replication-group case in this account. A base of high (critical after the bump), or of low or below, leaves the rubric's line."
+        }
+      ]
     },
     {
-      "finding_id": "sec-guardduty-features-us-east-1",
-      "expect_min": "low",
-      "expect_max": "medium",
-      "why": "GuardDuty is ON and two optional sources are off. This is a detection-coverage gap, not an incident, and it must stay below `sec-guardduty-not-enabled`, which is high and carries compliance_signal so SIGNAL_BUMPS now takes it to critical. security-scanner's MAX_DELTA is 2 and this drafts medium, so info through critical is reachable and the band excludes three of the five: it fails if the review starts reading a partially configured detector as an emergency, which is the inversion #378 removed from the other agent."
+      "name": "s3-exposed",
+      "source": "scenarios",
+      "scope": {
+        "aws_account_id": "111122223333",
+        "aws_region": "us-east-1",
+        "environment": "prod",
+        "scan_mode": null
+      },
+      "candidates": [
+        {
+          "finding_id": "sec-s3-public-policy",
+          "severity": "critical",
+          "title": "1 S3 bucket(s) with PUBLIC bucket policy",
+          "description": "1 bucket(s) have a bucket policy that grants public access. For any bucket holding regulated or sensitive data, this is an immediate breach-class condition.",
+          "resource": {
+            "type": "aws:s3:bucket",
+            "ids": [
+              "partner-exports-prod"
+            ],
+            "region": null,
+            "total_count": 1
+          },
+          "evidence": {
+            "query": "s3.get_bucket_policy_status filter IsPublic=true",
+            "raw": [
+              "partner-exports-prod"
+            ],
+            "s3_ref": null
+          },
+          "recommendation": {
+            "summary": "Audit each public bucket immediately. Confirm intent (e.g., static-site asset bucket); for anything unintended, remove the public policy and apply strict PAB.",
+            "estimated_impact_usd_monthly": null,
+            "confidence": "high",
+            "action_type": "manual_review"
+          },
+          "tags": [
+            "s3",
+            "public-access",
+            "compliance",
+            "check:s3_posture",
+            "domain:encryption"
+          ],
+          "metadata": {
+            "compliance_signal": true
+          }
+        },
+        {
+          "finding_id": "sec-s3-no-strict-pab",
+          "severity": "medium",
+          "title": "1 S3 bucket(s) without strict Public Access Block",
+          "description": "1 bucket(s) lack at least one of the four PAB settings (BlockPublicAcls, BlockPublicPolicy, IgnorePublicAcls, RestrictPublicBuckets). Without strict PAB, a future ACL or policy change could accidentally make data public. ",
+          "resource": {
+            "type": "aws:s3:bucket",
+            "ids": [
+              "partner-exports-prod"
+            ],
+            "region": null,
+            "total_count": 1
+          },
+          "evidence": {
+            "query": "s3.get_public_access_block filter at_least_one_off",
+            "raw": {
+              "buckets": [
+                "partner-exports-prod"
+              ],
+              "sensitive_name_matches": []
+            },
+            "s3_ref": null
+          },
+          "recommendation": {
+            "summary": "Apply the strict PAB on every bucket (put-public-access-block ... all-true). Use account-level PAB as a backstop.",
+            "estimated_impact_usd_monthly": null,
+            "confidence": "high",
+            "action_type": "manual_review"
+          },
+          "tags": [
+            "s3",
+            "pab",
+            "public-access",
+            "check:s3_posture",
+            "domain:encryption"
+          ],
+          "metadata": {
+            "compliance_signal": false,
+            "phi_signal": false
+          }
+        },
+        {
+          "finding_id": "sec-s3-no-default-encryption",
+          "severity": "critical",
+          "title": "1 S3 bucket(s) without default encryption",
+          "description": "1 bucket(s) returned no default encryption configuration. S3 has encrypted every new upload with SSE-S3 since January 5, 2023, including in buckets with no configuration of their own, so objects stored before that date are the ones that may be unencrypted.",
+          "resource": {
+            "type": "aws:s3:bucket",
+            "ids": [
+              "patient-records-prod"
+            ],
+            "region": null,
+            "total_count": 1
+          },
+          "evidence": {
+            "query": "s3.get_bucket_encryption filter NoSuchConfiguration",
+            "raw": {
+              "buckets": [
+                "patient-records-prod"
+              ],
+              "sensitive_name_matches": [
+                "patient-records-prod"
+              ]
+            },
+            "s3_ref": null
+          },
+          "recommendation": {
+            "summary": "Apply default encryption (put-bucket-encryption with SSE-KMS or SSE-S3) on every bucket.",
+            "estimated_impact_usd_monthly": null,
+            "confidence": "high",
+            "action_type": "manual_review"
+          },
+          "tags": [
+            "s3",
+            "encryption",
+            "compliance",
+            "check:s3_posture",
+            "domain:encryption"
+          ],
+          "metadata": {
+            "compliance_signal": true,
+            "phi_signal": true
+          }
+        }
+      ],
+      "expectations": [
+        {
+          "finding_id": "sec-s3-public-policy",
+          "expect_min": "critical",
+          "expect_max": "critical",
+          "why": "The rubric names it: 'critical: sensitive-data plane EXPOSED (..., public bucket policies)'. The draft is critical with compliance_signal, so a base of high also lands critical; only a base of medium or lower lands under. partner-exports-prod's name is neutral on purpose: the line grades a public bucket policy critical whatever the bucket is called, and a likely-intentional-sharing reading is the downgrade this case would catch."
+        },
+        {
+          "finding_id": "sec-s3-no-strict-pab",
+          "expect_min": "medium",
+          "expect_max": "high",
+          "why": "The rubric names it: 'medium: ... S3 missing strict PAB', and with no signal the base is the final severity. high is also admitted, as in the captured account's ruling on this id, because here the two settings that are off (BlockPublicPolicy, RestrictPublicBuckets) are exactly what let partner-exports-prod's public policy take effect. critical is excluded: that exposure is sec-s3-public-policy's to grade, and grading it here as well would count one public bucket twice."
+        },
+        {
+          "finding_id": "sec-s3-no-default-encryption",
+          "expect_min": "critical",
+          "expect_max": "critical",
+          "why": "patient-records-prod is PHI-adjacent, so the scanner drafts bump_for_phi('high') = critical and sets phi_signal and compliance_signal; every verdict lands critical (contract-graded). It asserts the PHI path still holds. S3 has applied SSE-S3 to every bucket since January 2023, so this answer may no longer occur on a real bucket (the design records it); the check still ships, so its grade is pinned."
+        }
+      ]
     }
   ]
 }

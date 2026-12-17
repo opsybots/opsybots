@@ -14,7 +14,7 @@ Metadata:
       - Label: { default: "Email, alarms and sign-in protection" }
         Parameters: [ReportSenderEmail, AlarmEmail, EnableWaf]
       - Label: { default: Scan this account }
-        Parameters: [ScanThisAccount, ScanRegions, DeployCostWatchdog, DeployIamAuditor, DeploySecurityScanner, DeployDriftWatcher, DeployReliabilityScanner, DeployPerformanceScanner, DeployCommitmentScanner, DeploySunsetScanner, DeployThreatScanner, OrgContext]
+        Parameters: [ScanThisAccount, ScanRegions, DeployCostWatchdog, DeployIamAuditor, DeploySecurityScanner, DeployDriftWatcher, DeployReliabilityScanner, DeployPerformanceScanner, DeployCommitmentScanner, DeploySunsetScanner, DeployThreatScanner, DeployQuantumScanner, OrgContext]
       - Label: { default: Advanced }
         Parameters: [ResourcePrefix, ArtifactBucket, PermissionsBoundaryArn, AdditionalSigningProfileArns, AgentsResourcePrefix, AgentsExternalId, AgentsTemplateUrl, AgentsArtifactVersion]
 
@@ -143,6 +143,11 @@ Parameters:
     AllowedValues: ["yes", "no"]
     Default: "no"
     Description: Deploy the Threat Digest agent (reads GuardDuty threats, Inspector CVEs, and Security Hub control failures into a weekly digest).
+  DeployQuantumScanner:
+    Type: String
+    AllowedValues: ["yes", "no"]
+    Default: "no"
+    Description: Deploy the Quantum Readiness agent (post-quantum readiness of key exchange, keys and certificates, with a cryptographic inventory).
   OrgContext:
     Type: String
     Default: an organization running on AWS
@@ -238,7 +243,7 @@ Mappings:
   # an upgrade is a stack update with the new version's template.
   Release:
     Opsybots:
-      Version: v1.2.0
+      Version: v1.3.0
   # The release profile version ARN per home region. The repository holds placeholders; the release
   # pipeline renders the pinned versions into the published copy (release engineering spec 4.5).
   RegionToSigningProfile:
@@ -721,6 +726,7 @@ Resources:
         DeployCommitmentScanner: !Ref DeployCommitmentScanner
         DeploySunsetScanner: !Ref DeploySunsetScanner
         DeployThreatScanner: !Ref DeployThreatScanner
+        DeployQuantumScanner: !Ref DeployQuantumScanner
         ResourcePrefix: !If [HasAgentsResourcePrefix, !Ref AgentsResourcePrefix, !Sub "opsybots-${AWS::AccountId}"]
         # Empty leaves the agents template's own default, its release's version.
         ArtifactVersion: !If [HasAgentsArtifactVersion, !Ref AgentsArtifactVersion, !Ref "AWS::NoValue"]
@@ -833,6 +839,8 @@ Resources:
       SourceArn: !GetAtt JobsSchedule.Arn
 
   # ---- The front door (spec 4.8) -------------------------
+  # A Regional REST API with no policy defaults to TLS_1_0, and only the _PQ_ policies offer hybrid
+  # ML-KEM. An enhanced policy needs an access mode: BASIC is AWS's migration step before STRICT.
   Api:
     Type: AWS::ApiGateway::RestApi
     Properties:
@@ -841,6 +849,8 @@ Resources:
         Types: [REGIONAL]
       BinaryMediaTypes: ["*/*"]
       DisableExecuteApiEndpoint: !If [DisableEndpoint, true, false]
+      SecurityPolicy: SecurityPolicy_TLS13_1_2_PQ_2025_09
+      EndpointAccessMode: BASIC
 
   RootAny:
     Type: AWS::ApiGateway::Method
@@ -1073,7 +1083,7 @@ Resources:
   # One deployment per release AND per DisableExecuteApiEndpoint setting: API Gateway applies that
   # setting, like every API change, only through a new deployment. make
   # sync-agents writes both ids and the stage's line from agents.manifest.json.
-  ApiDeploymentV1x2x0:
+  ApiDeploymentV1x3x0:
     Type: AWS::ApiGateway::Deployment
     Condition: KeepEndpoint
     DependsOn: [RootAny, ProxyAny, StaticGet, BrandGet, GatewayResponse4xx, GatewayResponse5xx, WebInvokePermission]
@@ -1083,7 +1093,7 @@ Resources:
         - "Opsybots ${Version}"
         - Version: !FindInMap [Release, Opsybots, Version]
 
-  ApiDeploymentV1x2x0Closed:
+  ApiDeploymentV1x3x0Closed:
     Type: AWS::ApiGateway::Deployment
     Condition: DisableEndpoint
     DependsOn: [RootAny, ProxyAny, StaticGet, BrandGet, GatewayResponse4xx, GatewayResponse5xx, WebInvokePermission]
@@ -1099,7 +1109,7 @@ Resources:
     Properties:
       RestApiId: !Ref Api
       StageName: app
-      DeploymentId: !If [DisableEndpoint, !Ref ApiDeploymentV1x2x0Closed, !Ref ApiDeploymentV1x2x0]
+      DeploymentId: !If [DisableEndpoint, !Ref ApiDeploymentV1x3x0Closed, !Ref ApiDeploymentV1x3x0]
 
   # ---- The custom domain (spec 4.8 item 2) --------------------------------------
   Certificate:
@@ -1114,6 +1124,8 @@ Resources:
             HostedZoneId: !Ref HostedZoneId
         - !Ref "AWS::NoValue"
 
+  # A Regional custom domain with no policy defaults to TLS_1_2, which offers no hybrid ML-KEM; only
+  # the _PQ_ policies do. Its enhanced policy needs an access mode too, BASIC as on the API.
   ApiDomain:
     Type: AWS::ApiGateway::DomainName
     Condition: HasDomain
@@ -1122,7 +1134,8 @@ Resources:
       RegionalCertificateArn: !If [RequestCertificate, !Ref Certificate, !Ref CertificateArn]
       EndpointConfiguration:
         Types: [REGIONAL]
-      SecurityPolicy: TLS_1_2
+      SecurityPolicy: SecurityPolicy_TLS13_1_2_PQ_2025_09
+      EndpointAccessMode: BASIC
 
   ApiMapping:
     Type: AWS::ApiGateway::BasePathMapping
@@ -1151,6 +1164,8 @@ Resources:
         Types: [REGIONAL]
       # Reachable only through the domain: its own address would redirect to a path that does not exist there.
       DisableExecuteApiEndpoint: true
+      SecurityPolicy: SecurityPolicy_TLS13_1_2_PQ_2025_09
+      EndpointAccessMode: BASIC
 
   RedirectRootAny:
     Type: AWS::ApiGateway::Method
@@ -1247,7 +1262,7 @@ Resources:
   # The id ends with a digest of RedirectApi and everything on it, which a template test computes. An
   # edit to any of them fails that test until the id names the new digest, and the new id is what
   # makes CloudFormation create a deployment that serves the edit.
-  RedirectDeploymente13b13c9:
+  RedirectDeploymentd633e5a0:
     Type: AWS::ApiGateway::Deployment
     Condition: HasDomain
     DependsOn: [RedirectRootAny, RedirectProxyAny, RedirectGatewayResponse4xx, RedirectGatewayResponse5xx]
@@ -1262,7 +1277,7 @@ Resources:
     Properties:
       RestApiId: !Ref RedirectApi
       StageName: redirect
-      DeploymentId: !Ref RedirectDeploymente13b13c9
+      DeploymentId: !Ref RedirectDeploymentd633e5a0
 
   RedirectMapping:
     Type: AWS::ApiGateway::BasePathMapping
@@ -1535,6 +1550,7 @@ Resources:
             DeployCommitmentScanner: !Ref DeployCommitmentScanner
             DeploySunsetScanner: !Ref DeploySunsetScanner
             DeployThreatScanner: !Ref DeployThreatScanner
+            DeployQuantumScanner: !Ref DeployQuantumScanner
           OrgContext: !Ref OrgContext
           TemplateUrl: !Ref AgentsTemplateUrl
           ArtifactVersion: !Ref AgentsArtifactVersion

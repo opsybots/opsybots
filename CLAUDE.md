@@ -6,7 +6,11 @@ Guidance for working in this repository with Claude Code (claude.ai/code).
 
 **Opsybots** is a fleet of scheduled AI agents that scan an AWS account for cost waste, IAM risk,
 security posture, infrastructure drift, reliability gaps, performance gaps, commitment posture
-(Savings Plans and Reserved Instances), and end-of-support risk, writing structured findings to S3.
+(Savings Plans and Reserved Instances), end-of-support risk, and post-quantum readiness, writing
+structured findings to S3. The post-quantum agent (quantum-scanner) reads TLS policies, VPN and
+database key exchange, KMS key specs and certificates read-only, reports per surface what
+post-quantum option AWS offers and whether it is in use, and never claims the account is
+quantum-safe.
 Findings are read from S3, via the Opsybots dashboard or a direct S3 read; the per-agent
 suppression CLI manages suppressions. The agents send no notifications of their own.
 
@@ -22,7 +26,7 @@ data, the agents read infrastructure metadata, not application data.
 ```
 agents/<name>/        # one uv-managed Python project per agent (cost-watchdog, iam-auditor, security-scanner,
                        # drift-watcher, reliability-scanner, performance-scanner, commitment-scanner,
-                       # sunset-scanner, threat-scanner)
+                       # sunset-scanner, threat-scanner, quantum-scanner)
   src/<name>/         # scanners.py, agent.py (Strands+Bedrock review), runner.py, lambda_handler.py
   tests/              # pytest
 shared/opsybots_agents/ # shared lib: schema, severity, s3_writer, suppressions, config, session, multiregion

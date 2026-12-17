@@ -66,3 +66,10 @@ sunset-scanner:ec2_prev_generation  Previous-generation instance families are st
 threat-scanner:guardduty_threats  Reports the GuardDuty findings open right now, which is an incident queue rather than a standard. It also stays silent when GuardDuty is off, so a pass could be a false all-clear.
 threat-scanner:inspector_vulnerabilities  Couples an enablement standard with a live CVE backlog: it fails when Inspector is off and also when any critical or high vulnerability is open. New CVEs are published against unchanged workloads, so no account could hold this green.
 threat-scanner:securityhub_controls  Reports another benchmark's failing controls. Which controls even run depends on the standards the customer switched on, and a fail does not distinguish Security Hub being off from Security Hub being strict.
+
+# quantum-scanner
+quantum-scanner:cloudfront_key_exchange  Inventory only. CloudFront's viewer connections already offer post-quantum key exchange, and the connection to the origin is AWS's to change, so there is no setting for the customer to hold or lose.
+quantum-scanner:private_ca_algorithms  Reports Private CAs that sign with RSA or elliptic-curve keys. A signature cannot be forged retroactively, so nothing here is urgent.
+quantum-scanner:kms_signing_keys  Reports KMS keys that sign with RSA or elliptic-curve algorithms. A signature cannot be forged retroactively, so nothing here is urgent, unlike the encryption keys the catalog covers.
+quantum-scanner:signing_profiles  Inventory only. AWS Signer offers no post-quantum signing option yet, so this is blocked on AWS and tracked rather than held to a standard the customer cannot meet.
+quantum-scanner:iot_domain_key_exchange  Inventory only. IoT Core domain configurations offer no post-quantum key exchange yet, so this is blocked on AWS and tracked rather than held to a standard the customer cannot meet.

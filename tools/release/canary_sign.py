@@ -11,7 +11,7 @@ package spec 4.5) with the pre-release profile at its pinned version (staging/<v
 signed/<version>/ in the pre-release bucket, which is versioned and in the profile's region), checks
 each signed zip against its unsigned build, and writes <out>/<agent>.zip, .zip.sha256 (the signed
 zip's hash), .zip.unsigned.sha256 (the unsigned build's, which change detection compares, so signing
-does not make every merge smoke all nine agents) and .zip.deps.txt, and the same three files for each
+does not make every merge smoke all ten agents) and .zip.deps.txt, and the same three files for each
 function under <out>/functions/. It also renders every published template as release.yml does, from
 the pinned release versions, each checked against Signer.
 

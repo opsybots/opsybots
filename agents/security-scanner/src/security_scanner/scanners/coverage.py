@@ -36,7 +36,10 @@ SECURITY_RELEVANT_SERVICES: dict[str, str] = {
 }
 
 # Service codes deep-inspected by a DEDICATED scanner (encryption/network/snapshot scanners).
-# Covered unconditionally.
+# Covered unconditionally. `apigateway` (apigateway_tls_policy) and `elasticache`
+# (elasticache_transit_encryption) joined on the same footing as `elasticloadbalancing`, whose
+# only check is also its TLS policy. HTTP and WebSocket APIs share the `apigateway` code and are
+# never read, because they are TLS 1.2 only and so cannot fail it.
 DEDICATED_COVERED: frozenset[str] = frozenset(
     {
         "s3",
@@ -45,6 +48,8 @@ DEDICATED_COVERED: frozenset[str] = frozenset(
         "ec2",
         "ecr",
         "elasticloadbalancing",
+        "apigateway",
+        "elasticache",
     }
 )
 # Service codes whose ONLY inspection is scan_resource_policy_exposure, which reads IAM Access

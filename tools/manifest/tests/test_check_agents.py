@@ -527,7 +527,7 @@ def test_wildcard_in_any_cloudformation_template_fails(tmp_path):
 def test_lambda_permission_is_not_treated_as_an_invoke_grant(tmp_path):
     """AWS::Lambda::Permission carries the same action but grants it to a service principal.
 
-    It holds no resource list, so counting it as a grant would report all nine agents missing on
+    It holds no resource list, so counting it as a grant would report all ten agents missing on
     every schedule permission in the template.
     """
     root = _make_repo(tmp_path, _good_manifest())
@@ -1812,6 +1812,82 @@ class TestGoldenCoverageReport:
         assert ts.coverage < 100
 
 
+    def test_case_counts_read_the_legacy_shape(self):
+        from check_agents import golden_case_counts
+
+        legacy = {
+            "scope": {"aws_region": "us-east-1"},
+            "candidates": [],
+            "expectations": [{"finding_id": "a-us-east-1"}, {"finding_id": "b"}],
+        }
+        assert golden_case_counts(legacy) == (2, 0)
+
+    def test_case_counts_read_the_accounts_shape(self):
+        from check_agents import golden_case_counts
+
+        fx = {
+            "accounts": [
+                {
+                    "name": "cap",
+                    "source": "captured",
+                    "scope": {"aws_region": "us-east-1"},
+                    "expectations": [{"finding_id": "x-us-east-1"}],
+                },
+                {
+                    "name": "scn",
+                    "source": "scenarios",
+                    "scope": {"aws_region": "us-east-1"},
+                    "expectations": [{"finding_id": "y-us-east-1"}, {"finding_id": "z"}],
+                },
+            ]
+        }
+        assert golden_case_counts(fx) == (3, 2)
+
+    def test_a_type_graded_in_two_accounts_counts_once(self):
+        from check_agents import golden_case_counts
+
+        fx = {
+            "accounts": [
+                {
+                    "source": "captured",
+                    "scope": {"aws_region": "us-east-1"},
+                    "expectations": [{"finding_id": "sec-s3-no-strict-pab"}],
+                },
+                {
+                    "source": "scenarios",
+                    "scope": {"aws_region": "us-east-1"},
+                    "expectations": [{"finding_id": "sec-s3-no-strict-pab"}],
+                },
+            ]
+        }
+        assert golden_case_counts(fx) == (1, 1)
+
+    def test_the_region_suffix_is_removed_per_account(self):
+        from check_agents import golden_case_counts
+
+        fx = {
+            "accounts": [
+                {
+                    "source": "captured",
+                    "scope": {"aws_region": "us-east-1"},
+                    "expectations": [{"finding_id": "t-us-east-1"}],
+                },
+                {
+                    "source": "scenarios",
+                    "scope": {"aws_region": "eu-west-1"},
+                    "expectations": [{"finding_id": "t-eu-west-1"}],
+                },
+            ]
+        }
+        assert golden_case_counts(fx) == (1, 1)
+
+    def test_the_report_has_a_scenario_column(self):
+        from check_agents import golden_coverage, render_golden_coverage
+
+        text = render_golden_coverage(golden_coverage(REAL_REPO))
+        assert "scen" in text.splitlines()[1]
+
+
 class TestCheck16PhiGradedFindingsRecordTheirSignal:
     """A finding graded on a PHI or compliance signal must record that signal (#449).
 
@@ -2013,6 +2089,11 @@ def test_wildcard_data_plane_denies_what_actually_exposes_data():
         "dynamodb:Scan",
         "logs:FilterLogEvents",
         "kms:Decrypt",
+        # API Gateway authorizes every read as one action, so on `*` it reaches API key values
+        # (GetApiKeys includeValues=true, GetUsagePlanKeys), exports and SDKs.
+        "apigateway:GET",
+        "apigateway:G*",
+        "apigateway:*",
     ):
         assert reason(granted), f"{granted} should be denied on Resource:*"
 
@@ -2055,6 +2136,56 @@ def test_a_reintroduced_wildcard_grant_fails_the_real_template(tmp_path):
     ))
     errors = run_checks(root)
     assert any("lambda:GetFunction*" in e and 'Resource:"*"' in e for e in errors), errors
+
+
+def test_a_reintroduced_wildcard_apigateway_get_fails_the_real_template(tmp_path):
+    """apigateway:GET on Resource:"*" let performance-scanner read API key VALUES
+    (GetApiKeys with includeValues=true). Put it back on the wildcard statement and the
+    check must catch it."""
+    root = tmp_path / "repo"
+    shutil.copytree(REAL_REPO, root, symlinks=True, ignore=_COPYTREE_IGNORE)
+    tpl = root / "cloudformation" / "opsybots-onboarding.yaml"
+    text = tpl.read_text()
+    anchor = (
+        "              - Sid: ReadPerformance\n"
+        "                Effect: Allow\n"
+        '                Resource: "*"\n'
+        "                Action:\n"
+    )
+    assert text.count(anchor) == 1, "anchor moved; re-point this test at the ReadPerformance list"
+    tpl.write_text(text.replace(anchor, anchor + '                  - "apigateway:GET"\n', 1))
+    errors = run_checks(root)
+    assert any(
+        "PerformanceScannerRole" in e and "'apigateway:GET'" in e and 'Resource:"*"' in e
+        for e in errors
+    ), errors
+
+
+def test_performance_scanner_reads_api_gateway_only_where_it_calls():
+    """The agent calls get_rest_apis and get_stages, nothing else, so its apigateway:GET is
+    scoped to those two resource types (Service Authorization Reference: RestApis and Stages),
+    with the Region wildcarded because one function fans out across every scanned Region."""
+    from gen_footprint import load_cfn  # noqa: PLC0415
+
+    doc = load_cfn((REAL_REPO / "cloudformation" / "opsybots-onboarding.yaml").read_text())
+    statements = [
+        s
+        for p in doc["Resources"]["PerformanceScannerRole"]["Properties"]["Policies"]
+        for s in p["PolicyDocument"]["Statement"]
+    ]
+
+    def actions(s):
+        a = s.get("Action", [])
+        return [a] if isinstance(a, str) else a
+
+    granting = [s for s in statements if any(a.startswith("apigateway:") for a in actions(s))]
+    assert len(granting) == 1, granting
+    (stmt,) = granting
+    assert actions(stmt) == ["apigateway:GET"]
+    assert sorted(stmt["Resource"]) == [
+        "arn:aws:apigateway:*::/restapis",
+        "arn:aws:apigateway:*::/restapis/*/stages",
+    ]
 
 
 def test_a_comment_naming_a_denied_action_is_not_read_as_a_grant():
@@ -3276,7 +3407,7 @@ def test_no_agent_posts_to_slack():
     """Stage 4 removed agent Slack. A reintroduced import means a handler is notifying again."""
     root = Path(__file__).resolve().parents[3]
     found = sorted(root.glob("agents/*/src/*/lambda_handler.py"))
-    assert len(found) == 9, f"expected nine handlers, the glob found {len(found)}"
+    assert len(found) == 10, f"expected ten handlers, the glob found {len(found)}"
     handlers = [h for h in found if "slack" in h.read_text().lower()]
     assert handlers == [], f"lambda_handler still references Slack: {handlers}"
     assert not (root / "shared/opsybots_agents/src/opsybots_agents/slack.py").exists()

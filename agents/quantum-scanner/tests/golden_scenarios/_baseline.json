@@ -1,0 +1,154 @@
+{
+  "why": "A clean account in us-east-1, answering every list or describe read the quantum-scanner plan makes with nothing in it: no load balancers, API Gateway APIs or domains, Transfer servers, VPN connections, OpenSearch domains, Cognito user pools, RDS instances, proxies or parameter groups, ElastiCache clusters, CloudTrail events, IoT domain configurations, KMS keys, private CAs, ACM certificates, Signer profiles or CloudFront distributions. A scenario replaces the baseline's answer for each operation it names, so it states only the resources its account holds. Per-resource reads (DescribeListeners, DescribeServer, DescribeKey and the like) are not answered here: with no resource listed, nothing calls them.",
+  "responses": {
+    "elbv2": {
+      "describe_load_balancers": {
+        "response": {
+          "LoadBalancers": []
+        }
+      }
+    },
+    "elb": {
+      "describe_load_balancers": {
+        "response": {
+          "LoadBalancerDescriptions": []
+        }
+      }
+    },
+    "apigateway": {
+      "get_rest_apis": {
+        "response": {
+          "items": []
+        }
+      },
+      "get_domain_names": {
+        "response": {
+          "items": []
+        }
+      }
+    },
+    "apigatewayv2": {
+      "get_apis": {
+        "response": {
+          "Items": []
+        }
+      },
+      "get_api_mappings": {
+        "response": {
+          "Items": []
+        }
+      }
+    },
+    "transfer": {
+      "list_servers": {
+        "response": {
+          "Servers": []
+        }
+      }
+    },
+    "ec2": {
+      "describe_vpn_connections": {
+        "response": {
+          "VpnConnections": []
+        }
+      },
+      "describe_client_vpn_endpoints": {
+        "response": {
+          "ClientVpnEndpoints": []
+        }
+      }
+    },
+    "opensearch": {
+      "list_domain_names": {
+        "response": {
+          "DomainNames": []
+        }
+      },
+      "describe_domains": {
+        "response": {
+          "DomainStatusList": []
+        }
+      }
+    },
+    "cognito-idp": {
+      "list_user_pools": {
+        "response": {
+          "UserPools": []
+        }
+      }
+    },
+    "rds": {
+      "describe_db_instances": {
+        "response": {
+          "DBInstances": []
+        }
+      },
+      "describe_db_proxies": {
+        "response": {
+          "DBProxies": []
+        }
+      }
+    },
+    "elasticache": {
+      "describe_cache_clusters": {
+        "response": {
+          "CacheClusters": []
+        }
+      }
+    },
+    "cloudtrail": {
+      "lookup_events": {
+        "response": {
+          "Events": []
+        }
+      }
+    },
+    "iot": {
+      "list_domain_configurations": {
+        "response": {
+          "domainConfigurations": []
+        }
+      }
+    },
+    "kms": {
+      "list_keys": {
+        "response": {
+          "Keys": []
+        }
+      }
+    },
+    "acm-pca": {
+      "list_certificate_authorities": {
+        "response": {
+          "CertificateAuthorities": []
+        }
+      }
+    },
+    "acm": {
+      "list_certificates": {
+        "response": {
+          "CertificateSummaryList": []
+        }
+      }
+    },
+    "signer": {
+      "list_signing_profiles": {
+        "response": {
+          "profiles": []
+        }
+      }
+    },
+    "cloudfront": {
+      "list_distributions": {
+        "response": {
+          "DistributionList": {
+            "Marker": "",
+            "MaxItems": 100,
+            "IsTruncated": false,
+            "Quantity": 0
+          }
+        }
+      }
+    }
+  }
+}

@@ -22,15 +22,15 @@ def test_render_starts_with_the_dashboards_licence_header():
 
 def test_every_template_resource_is_present():
     rows = _resources()
-    assert len(rows) == 79
+    assert len(rows) == 86
 
 
 def test_custom_resources_are_stack_actions_and_nothing_else_is():
     rows = _resources()
     actions = [r for r in rows if r["kind"] == "stack-action"]
-    assert len(actions) == 10
+    assert len(actions) == 11
     assert all(r["type"] == "AWS::CloudFormation::CustomResource" for r in actions)
-    assert len([r for r in rows if r["kind"] == "standing"]) == 69
+    assert len([r for r in rows if r["kind"] == "standing"]) == 75
 
 
 def test_conditional_resources_carry_their_agent_id():
@@ -66,7 +66,7 @@ def _roles():
 
 
 def test_every_role_in_the_template_is_present():
-    assert len(_roles()) == 13
+    assert len(_roles()) == 14
 
 
 def test_reader_role_statements_are_grouped_by_the_templates_own_sids():
@@ -94,7 +94,7 @@ def test_manager_role_names_every_agent_function_explicitly():
     # template has regressed to `${ResourcePrefix}-*` and check-agents Check 3b should also fire.
     manager = _roles()["ManagerRole"]
     invoke = next(s for s in manager["statements"] if s["sid"] == "InvokeAgents")
-    assert len(invoke["resources"]) == 9
+    assert len(invoke["resources"]) == 10
 
 
 def test_agent_roles_carry_their_agent_id_and_managed_policies():
