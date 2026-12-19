@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: BUSL-1.1
 from __future__ import annotations
 
+from collections.abc import Collection
 from datetime import datetime
 from typing import Any, Literal
 
@@ -51,6 +52,29 @@ class Resource(BaseModel):
         title and its id list silently disagree.
         """
         return cls(type=type, ids=list(ids[:cap]), region=region, total_count=len(ids))
+
+    @property
+    def unlisted_count(self) -> int:
+        """How many resources the scanner found that ``ids`` has no room for.
+
+        0 when ``total_count`` was never recorded, because unknown is not "more". Read it BEFORE
+        suppression: that takes accepted ids out of ``ids`` and leaves ``total_count`` alone, so
+        afterwards this would count the accepted ones too.
+        """
+        return max(0, (self.total_count or 0) - len(self.ids))
+
+    def without(self, dropped: Collection[str]) -> "Resource":
+        """This resource minus ids the finding no longer covers, because another finding already
+        reports them.
+
+        They leave ``total_count`` too. Trimming ``ids`` alone would make them read as found but
+        not listed. An ACCEPTED resource is the opposite case and stays in the count.
+        """
+        kept = [i for i in self.ids if i not in dropped]
+        total = self.total_count
+        if total is not None:
+            total -= len(self.ids) - len(kept)
+        return self.model_copy(update={"ids": kept, "total_count": total})
 
 
 class Evidence(BaseModel):

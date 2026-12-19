@@ -103,8 +103,14 @@ def apply(
 
     Returns: (final_findings, active_applied, expired, partial_summaries)
 
+    A partial suppression that covers every id a finding lists accepts the whole finding only when
+    the finding lists everything it found. `Resource.capped` stores at most RESOURCE_ID_CAP ids, and
+    nobody has accepted the rest, so such a finding keeps its severity with an empty id list and its
+    full total_count. Only a whole-finding entry covers resources that are not listed.
+
     rescale_impact: when True (Cost Watchdog), partial suppressions linearly rescale
-    estimated_impact_usd_monthly by remaining/original resource count. Default False
+    estimated_impact_usd_monthly by remaining/original resource count, over every resource found and
+    not only the listed ones, because the impact covers them all. Default False
     (IAM Auditor / Guardrail Auditor: findings have no $/mo).
     """
     today = _today()
@@ -134,7 +140,10 @@ def apply(
             original_ids = list(f.resource.ids)
             remaining = [i for i in original_ids if i not in suppressed_ids]
             removed = [i for i in original_ids if i in suppressed_ids]
-            if not remaining:
+            unlisted = f.resource.unlisted_count
+            original_count = len(original_ids) + unlisted
+            remaining_count = len(remaining) + unlisted
+            if not remaining_count:
                 whole_match = partial_match  # all resources filtered → degrade to whole-finding
             else:
                 meta = dict(f.metadata or {})
@@ -144,13 +153,13 @@ def apply(
                     "reason": partial_match.reason,
                     "added_by": partial_match.added_by,
                     "expires_at": partial_match.expires_at,
-                    "original_resource_count": len(original_ids),
+                    "original_resource_count": original_count,
                 }
                 rec_update: dict = {"confidence": "low"}
                 if rescale_impact:
                     impact = f.recommendation.estimated_impact_usd_monthly
                     if impact is not None:
-                        new_impact = impact * (len(remaining) / len(original_ids))
+                        new_impact = impact * (remaining_count / original_count)
                         rec_update["estimated_impact_usd_monthly"] = round(new_impact, 2)
                         meta["suppression"]["original_impact_usd_monthly"] = impact
                         meta["suppression"]["impact_rescaling"] = "linear"
@@ -168,7 +177,7 @@ def apply(
                     {
                         "finding_id": f.finding_id,
                         "removed_count": len(removed),
-                        "remaining_count": len(remaining),
+                        "remaining_count": remaining_count,
                     }
                 )
                 continue

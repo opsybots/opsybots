@@ -83,3 +83,27 @@ def test_dedupe_drops_co_resource_already_flagged():
     co_out = next(f for f in out if "source:compute-optimizer" in f.tags)
     assert co_out.resource.ids == ["arn:aws:rds:us-east-1:1:db:spare-db"]
     assert saturation in out
+
+
+def test_dedupe_takes_the_resource_out_of_the_count_and_keeps_the_unlisted_ones():
+    # A finding lists at most 200 ids. Left in the count, the dropped database would read as found
+    # but not listed, and the 14 the list has no room for must not be dropped with it.
+    ids = [f"arn:aws:rds:us-east-1:1:db:db-{i}" for i in range(214)]
+    co_f = _finding(
+        "perf-co-underprovisioned-rds-us-east-1",
+        ids,
+        ["source:compute-optimizer", "resource-type:rds", "direction:under"],
+    )
+    co_f.resource = Resource.capped(type="aws:compute-optimizer:rds", ids=ids, region="us-east-1")
+
+    one = _finding("perf-rds-cpu-saturation-us-east-1", ["db-0"], ["rds", "saturation"])
+    out = runner._dedupe_compute_optimizer([one, co_f.model_copy(deep=True)])
+    co_out = next(f for f in out if "source:compute-optimizer" in f.tags)
+    assert (len(co_out.resource.ids), co_out.resource.total_count) == (199, 213)
+    assert len(co_out.evidence.raw) == 213
+
+    listed = [f"db-{i}" for i in range(200)]
+    every = _finding("perf-rds-cpu-saturation-us-east-1", listed, ["rds", "saturation"])
+    out = runner._dedupe_compute_optimizer([every, co_f.model_copy(deep=True)])
+    co_out = next(f for f in out if "source:compute-optimizer" in f.tags)
+    assert (co_out.resource.ids, co_out.resource.total_count) == ([], 14)

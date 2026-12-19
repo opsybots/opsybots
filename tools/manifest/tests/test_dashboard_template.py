@@ -57,6 +57,24 @@ APP_BASE_URL = {
         {"Fn::Sub": "https://${Api}.execute-api.${AWS::Region}.amazonaws.com/app"},
     ]
 }
+# The one address AI agents use. CloudFormation has no variables, so the template writes it out each time.
+AGENT_BASES = ("https://${DomainName}/app", "https://${Api}.execute-api.${AWS::Region}.amazonaws.com/app")
+
+
+def by_endpoint(text: str) -> dict:
+    """`text` with {base} filled in: the domain's address when the execute-api one is off, else that one."""
+    closed, kept = ({"Fn::Sub": text.replace("{base}", base)} for base in AGENT_BASES)
+    return {"Fn::If": ["DisableEndpoint", closed, kept]}
+
+
+MCP_URL = by_endpoint("{base}/mcp")
+MCP_SCOPE = by_endpoint("{base}/mcp/findings.read")
+
+
+def when_agents(value) -> dict:
+    return {"Fn::If": ["AgentAccess", value, {"Ref": "AWS::NoValue"}]}
+
+
 SECURITY_HEADERS = {
     "Strict-Transport-Security": "max-age=63072000",
     "X-Content-Type-Options": "nosniff",
@@ -330,7 +348,7 @@ def test_the_parameters_are_the_spec_list_and_the_license_is_a_plain_optional_st
     assert set(T["Parameters"]) == {
         "OrganizationName", "AdminEmail", "LicenseKey", "DomainName", "CertificateArn", "HostedZoneId",
         "DisableExecuteApiEndpoint", "ReportSenderEmail", "AlarmEmail", "EnableWaf",
-        "AdditionalSigningProfileArns", "ArtifactBucket", "PermissionsBoundaryArn", "ResourcePrefix",
+        "EnableAgentAccess", "AdditionalSigningProfileArns", "ArtifactBucket", "PermissionsBoundaryArn", "ResourcePrefix",
     } | SCAN_PARAMS
     lk = T["Parameters"]["LicenseKey"]
     assert lk["Type"] == "String" and lk["Default"] == "" and lk["MaxLength"] == 4096 and "NoEcho" not in lk
@@ -591,6 +609,11 @@ def test_each_functions_environment_is_exactly_the_spec_table():
         # The Updates page's stack id and artifact bucket (check-in and updates spec 4.8): the web function only.
         "OPSYBOTS_STACK_ID": {"Ref": "AWS::StackId"},
         "OPSYBOTS_ARTIFACT_BUCKET": {"Fn::If": ["UseDefaultArtifactBucket", {"Ref": "AWS::NoValue"}, {"Ref": "ArtifactBucket"}]},
+        # Agent access: the function takes any one missing as off, so all four are there or none is.
+        "OPSYBOTS_MCP_URL": when_agents(MCP_URL),
+        "OPSYBOTS_MCP_SIGN_IN_URL": when_agents({"Fn::Sub": "https://${SignInDomain}.auth.${AWS::Region}.amazoncognito.com"}),
+        "OPSYBOTS_MCP_APPS_CLIENT_ID": when_agents({"Ref": "AgentAppsClient"}),
+        "OPSYBOTS_MCP_OPS_AGENT_CLIENT_ID": when_agents({"Ref": "OpsAgentClient"}),
         "JOBS_FUNCTION_NAME": {"Fn::Sub": "${ResourcePrefix}-dashboard-jobs"},
         "NEXT_SERVER_ACTIONS_ENCRYPTION_KEY": {"Fn::GetAtt": "ServerActionsKey.Key"},
         "OPEN_NEXT_FORCE_NON_EMPTY_RESPONSE": "true",
@@ -682,7 +705,7 @@ def test_prepare_carries_exactly_its_properties_and_runs_before_the_code_changes
 # ResourcePrefix is left out because it cannot change: it renames the ServiceToken.
 SETTINGS = (
     "DomainName", "CertificateArn", "HostedZoneId", "DisableExecuteApiEndpoint", "ReportSenderEmail",
-    "AlarmEmail", "EnableWaf", "ArtifactBucket", "PermissionsBoundaryArn", "AdditionalSigningProfileArns",
+    "AlarmEmail", "EnableWaf", "EnableAgentAccess", "ArtifactBucket", "PermissionsBoundaryArn", "AdditionalSigningProfileArns",
 )
 
 
@@ -735,7 +758,7 @@ def test_install_runs_last_and_checks_health_through_the_right_address():
     assert R["Install"]["Type"] == "Custom::OpsybotsInstall"
     assert set(p) == {"ServiceToken", "ServiceTimeout", "Version", "OrganizationName", "AdminEmail", "LicenseKey",
                       "SmokeUrl", "Settings", "Stage", "DomainMapping", "RedirectMapping", "AliasRecord", "WafAssociation", "Alarms",
-                      "SignInAlarm", "FindingsKeyAlert", "ThisAccount"}
+                      "SignInAlarm", "FindingsKeyAlert", "AgentAccess", "SignInWaf", "ThisAccount"}
     # Not an ordering property: it makes a change to ANY other parameter change a property, so the smoke
     # check runs on every update (spec 2.3, decision 9). The install function reads only named keys.
     assert p["Settings"] == [{"Ref": name} for name in SETTINGS]
@@ -754,6 +777,11 @@ def test_install_runs_last_and_checks_health_through_the_right_address():
     }
     assert p["SignInAlarm"] == {"Fn::If": ["WafAlarm", {"Ref": "WafBlockedAlarm"}, {"Ref": "AWS::NoValue"}]}
     assert p["FindingsKeyAlert"] == {"Fn::If": ["AlertsThisAccount", {"Ref": "FindingsKeyAlertEmail"}, {"Ref": "AWS::NoValue"}]}
+    # The two clients and the resource server are upstream of these four.
+    assert p["AgentAccess"] == when_agents(
+        [{"Ref": "SignInDomain"}, {"Ref": "AgentAppsPolicy"}, {"Ref": "AgentAppsBranding"}, {"Ref": "OpsAgentBranding"}]
+    )
+    assert p["SignInWaf"] == {"Fn::If": ["AgentAccessWaf", {"Ref": "SignInWafAssociation"}, {"Ref": "AWS::NoValue"}]}
     assert {"WebFunction", "JobsFunction", "JobsSchedule"} <= set(R["Install"]["DependsOn"])
     # The bare address unless it is disabled, and then only with the alias the stack itself wrote,
     # so the check never waits on a DNS name the customer has not created.
@@ -806,21 +834,21 @@ def test_the_condition_helpers_on_literal_cases():
 def test_the_parameter_combinations_the_order_is_checked_under_are_pinned():
     assert set(parameters_read(T)) == {
         "ArtifactBucket", "PermissionsBoundaryArn", "AdditionalSigningProfileArns", "DomainName", "CertificateArn",
-        "HostedZoneId", "DisableExecuteApiEndpoint", "ReportSenderEmail", "AlarmEmail", "EnableWaf",
+        "HostedZoneId", "DisableExecuteApiEndpoint", "ReportSenderEmail", "AlarmEmail", "EnableWaf", "EnableAgentAccess",
         "ScanThisAccount", "ScanRegions", "AgentsResourcePrefix", "AgentsExternalId", "AgentsTemplateUrl", "AgentsArtifactVersion",
     }
     allowed = combinations(T)
     # The four domain-related parameters (DomainName, CertificateArn, HostedZoneId and
     # DisableExecuteApiEndpoint) allow 7 combinations: no domain (1: no certificate, no zone, the
     # execute-api address left on) or a domain with a certificate or not (2) times no zone, or a zone with
-    # the address on or off (3), so 1 + 2 * 3 = 7. The other six parameters (ArtifactBucket,
-    # PermissionsBoundaryArn, AdditionalSigningProfileArns, ReportSenderEmail, AlarmEmail and EnableWaf)
-    # are independent at two values each: 2^6 = 64. 7 * 64 = 448. ScanThisAccount (yes or no) doubles
-    # it: 448 * 2 = 896. The five parameters only ORDER_NEUTRAL_CONDITIONS read (ScanRegions,
+    # the address on or off (3), so 1 + 2 * 3 = 7. The other seven parameters (ArtifactBucket,
+    # PermissionsBoundaryArn, AdditionalSigningProfileArns, ReportSenderEmail, AlarmEmail, EnableWaf and
+    # EnableAgentAccess) are independent at two values each: 2^7 = 128. 7 * 128 = 896. ScanThisAccount
+    # (yes or no) doubles it: 896 * 2 = 1792. The five parameters only ORDER_NEUTRAL_CONDITIONS read (ScanRegions,
     # AgentsResourcePrefix, AgentsExternalId, AgentsTemplateUrl and AgentsArtifactVersion) take "" alone,
     # so they multiply it by 1. A Rules or Conditions change that alters the count must change this
     # number on purpose.
-    assert len(allowed) == 896
+    assert len(allowed) == 1792
     assert {c[name] for c in allowed for name in ("ScanRegions", "AgentsResourcePrefix", "AgentsExternalId", "AgentsTemplateUrl", "AgentsArtifactVersion")} == {""}
     assert not [c for c in allowed if c["DisableExecuteApiEndpoint"] == "yes" and not (c["DomainName"] and c["HostedZoneId"])]
     assert not [c for c in allowed if (c["CertificateArn"] or c["HostedZoneId"]) and not c["DomainName"]]
@@ -853,6 +881,14 @@ def _a_reference_that_may_dangle(t):
     t["Resources"]["Install"]["Properties"]["DomainMapping"] = {"Ref": "ApiMapping"}
 
 
+def _agent_access_left_out_of_install(t):
+    del t["Resources"]["Install"]["Properties"]["AgentAccess"]
+
+
+def _sign_in_waf_under_the_waf_condition(t):
+    t["Resources"]["Install"]["Properties"]["SignInWaf"]["Fn::If"][0] = "UseWaf"
+
+
 @pytest.mark.parametrize(
     "mutate, expected",
     [
@@ -860,8 +896,11 @@ def _a_reference_that_may_dangle(t):
         (_alarms_under_the_waf_condition, "JobsErrorsAlarm exists but Install does not wait for it"),
         (_a_resource_left_out_of_dependson, "ControlPlaneKeyAlias exists but Install does not wait for it"),
         (_a_reference_that_may_dangle, "Install waits for ApiMapping, which does not exist"),
+        (_agent_access_left_out_of_install, "AgentAppsPolicy exists but Install does not wait for it"),
+        (_sign_in_waf_under_the_waf_condition, "Install waits for SignInWafAssociation, which does not exist"),
     ],
-    ids=["alias-record-under-the-smoke-condition", "alarms-under-the-waf-condition", "left-out-of-dependson", "reference-that-may-dangle"],
+    ids=["alias-record-under-the-smoke-condition", "alarms-under-the-waf-condition", "left-out-of-dependson", "reference-that-may-dangle",
+         "agent-access-left-out-of-install", "sign-in-waf-under-the-waf-condition"],
 )
 def test_the_order_check_catches_a_template_that_breaks_it(mutate, expected):
     # The check is only worth having if it fails on the mistakes it exists for. Each case mutates a copy.
@@ -900,8 +939,14 @@ def test_the_api_streams_and_neither_caches_compresses_nor_logs_requests():
     assert set(of_type("AWS::ApiGateway::Stage")) == {"ApiStage", "RedirectStage"}
     assert R["ApiStage"]["Properties"]["StageName"] == "app"
     for stage in ("ApiStage", "RedirectStage"):
-        assert not {"CacheClusterEnabled", "MethodSettings", "AccessLogSetting", "TracingEnabled"} & set(R[stage]["Properties"]), stage
-    for method in ("RootAny", "ProxyAny"):
+        assert not {"CacheClusterEnabled", "AccessLogSetting", "TracingEnabled"} & set(R[stage]["Properties"]), stage
+    # Method settings are also where caching, execution logging and data tracing are turned on, so the
+    # one entry is pinned whole: it slows a looping agent and does nothing else.
+    assert R["ApiStage"]["Properties"]["MethodSettings"] == [
+        {"ResourcePath": "/~1mcp", "HttpMethod": "POST", "ThrottlingRateLimit": 10, "ThrottlingBurstLimit": 20}
+    ]
+    assert "MethodSettings" not in R["RedirectStage"]["Properties"]
+    for method in ("RootAny", "ProxyAny", "McpAny"):
         i = R[method]["Properties"]["Integration"]
         assert i["Type"] == "AWS_PROXY" and i["ResponseTransferMode"] == "STREAM" and i["TimeoutInMillis"] == 60000
         assert i["Uri"] == {"Fn::Sub": "arn:aws:apigateway:${AWS::Region}:lambda:path/2021-11-15/functions/${WebFunction.Arn}/response-streaming-invocations"}
@@ -922,7 +967,8 @@ def test_static_files_and_every_error_carry_the_security_headers():
         for header, value in SECURITY_HEADERS.items():
             assert response["ResponseParameters"][f"method.response.header.{header}"] == f"'{value}'", (method, header)
     assert set(of_type("AWS::ApiGateway::GatewayResponse")) == {
-        "GatewayResponse4xx", "GatewayResponse5xx", "RedirectGatewayResponse4xx", "RedirectGatewayResponse5xx"
+        "GatewayResponse4xx", "GatewayResponse5xx", "GatewayResponseUnauthorized",
+        "RedirectGatewayResponse4xx", "RedirectGatewayResponse5xx",
     }
     for gw in of_type("AWS::ApiGateway::GatewayResponse"):
         params = R[gw]["Properties"]["ResponseParameters"]
@@ -934,14 +980,15 @@ def test_static_files_and_every_error_carry_the_security_headers():
 
 
 def test_a_deployment_follows_every_method_and_response_it_serves():
-    # Built from the template, not typed here: a method or gateway response added later and left out of
-    # the deployments' DependsOn would deploy a stage without it, so it must fail this test.
+    # Built from the template, not typed here: a method, authorizer or gateway response added later and left
+    # out of the deployments' DependsOn would deploy a stage without it, so it must fail this test.
     def serves(api: str) -> set:
-        kinds = ("AWS::ApiGateway::Method", "AWS::ApiGateway::GatewayResponse")
+        kinds = ("AWS::ApiGateway::Method", "AWS::ApiGateway::Authorizer", "AWS::ApiGateway::GatewayResponse")
         return {n for n, r in R.items() if r["Type"] in kinds and r["Properties"]["RestApiId"] == {"Ref": api}}
 
     app = serves("Api") | {"WebInvokePermission"}
-    assert {"RootAny", "ProxyAny", "StaticGet", "BrandGet", "GatewayResponse4xx", "GatewayResponse5xx"} <= app  # not vacuous
+    assert {"RootAny", "ProxyAny", "StaticGet", "BrandGet", "GatewayResponse4xx", "GatewayResponse5xx",
+            "McpAny", "McpAuthorizer", "GatewayResponseUnauthorized"} <= app  # not vacuous
     for d in (DEPLOYMENT, f"{DEPLOYMENT}Closed"):
         assert set(R[d]["DependsOn"]) == app
     redirect = serves("RedirectApi")
@@ -1074,17 +1121,63 @@ def test_the_waf_rate_limits_sign_in_as_hosted_does():
     assert acl["Condition"] == "UseWaf" and acl["Properties"]["Scope"] == "REGIONAL"
     rate = acl["Properties"]["Rules"][0]["Statement"]["RateBasedStatement"]
     assert (rate["Limit"], rate["EvaluationWindowSec"], rate["AggregateKeyType"]) == (100, 300, "IP")
-    match = rate["ScopeDownStatement"]["ByteMatchStatement"]
-    assert match["SearchString"] == "/app/login" and match["PositionalConstraint"] == "STARTS_WITH"
-    assert [t["Type"] for t in match["TextTransformations"]] == ["URL_DECODE", "NORMALIZE_PATH", "LOWERCASE"]
+    matches = [s["ByteMatchStatement"] for s in rate["ScopeDownStatement"]["OrStatement"]["Statements"]]
+    # The dashboard's sign-in page, then the paths Cognito's own page posts a password or a reset to
+    # (/login, /forgotPassword and /confirmForgotPassword), in lower case because LOWERCASE runs first.
+    assert [m["SearchString"] for m in matches] == ["/app/login", "/login", "/forgotpassword", "/confirmforgotpassword"]
+    for match in matches:
+        assert match["PositionalConstraint"] == "STARTS_WITH", match
+        assert match["TextTransformations"] == [
+            {"Priority": 0, "Type": "URL_DECODE"}, {"Priority": 1, "Type": "NORMALIZE_PATH"}, {"Priority": 2, "Type": "LOWERCASE"}
+        ], match
+
+
+def rules_that_reach_past_the_sign_in_paths(acl: dict) -> list:
+    """What in a web ACL's rules could count a request that is not a sign-in page's: a statement other
+    than a rate rule narrowed by an OrStatement, or a branch of it that matches anything but a path."""
+    found = []
+    for rule in acl["Properties"]["Rules"]:
+        narrowed = rule["Statement"].get("RateBasedStatement", {}).get("ScopeDownStatement", {})
+        if set(narrowed) != {"OrStatement"}:
+            found.append(f"{rule['Name']}: no OrStatement")
+            continue
+        for i, branch in enumerate(narrowed["OrStatement"]["Statements"]):
+            match = branch.get("ByteMatchStatement", {})
+            # "/" alone is every path, and it is the path of every Cognito API call.
+            if match.get("FieldToMatch") != {"UriPath": {}} or not re.fullmatch(r"/[a-z/]+", match.get("SearchString", "")):
+                found.append(f"{rule['Name']}: branch {i}")
+    return found
+
+
+def test_the_waf_never_counts_the_dashboards_own_cognito_calls():
+    # With agent access on, the web ACL is on the user pool too, so it sees the API calls the dashboard
+    # makes to sign every person in. They come from a few addresses: a rule that counted them would lock
+    # everyone out. Their path is "/", so a rule that counts only the sign-in pages' paths never does.
+    assert rules_that_reach_past_the_sign_in_paths(R["WebAcl"]) == []
+
+
+def test_the_waf_path_check_catches_a_rule_that_counts_every_request():
+    def broken(change) -> list:
+        acl = copy.deepcopy(R["WebAcl"])
+        change(acl["Properties"]["Rules"][0]["Statement"]["RateBasedStatement"])
+        return rules_that_reach_past_the_sign_in_paths(acl)
+
+    def branches(rate: dict) -> list:
+        return rate["ScopeDownStatement"]["OrStatement"]["Statements"]
+
+    assert broken(lambda rate: rate.pop("ScopeDownStatement")) == ["rate-limit-sign-in: no OrStatement"]
+    assert broken(lambda rate: branches(rate)[1]["ByteMatchStatement"].update(SearchString="/")) == ["rate-limit-sign-in: branch 1"]
+    assert broken(lambda rate: branches(rate)[2]["ByteMatchStatement"].update(FieldToMatch={"Method": {}})) == ["rate-limit-sign-in: branch 2"]
+    assert broken(lambda rate: branches(rate).append({"GeoMatchStatement": {"CountryCodes": ["US"]}})) == ["rate-limit-sign-in: branch 4"]
 
 
 def test_the_waf_description_is_edge_defense_in_depth_not_per_attacker_signin():
-    # The edge rule is a flood control; the app enforces the per-IP sign-in limit. The Description
-    # must not read as THE per-attacker sign-in control, or the install guide would overclaim it.
-    desc = R["WebAcl"]["Properties"]["Description"].lower()
-    assert "defense in depth" in desc
-    assert "sign-in path" not in desc
+    # The edge rule is a flood control. The dashboard limits its own page and Cognito limits its own, so the
+    # description must not read as THE per-attacker sign-in control, or the install guide would overclaim it.
+    assert R["WebAcl"]["Properties"]["Description"] == (
+        "Edge rate limit for direct floods of the sign-in pages. Defense in depth. "
+        "The app and Cognito each enforce their own sign-in limits."
+    )
 
 
 # ---- database, keys, Cognito (spec 4.9 and 2.4, J1) ------------------------------------------------------
@@ -1106,6 +1199,8 @@ def test_the_user_pool_is_admin_only_case_insensitive_and_uses_cognitos_own_send
     assert p["EmailConfiguration"] == {"EmailSendingAccount": "COGNITO_DEFAULT"}
     assert p["DeletionProtection"] == "INACTIVE"
     assert p["MfaConfiguration"] == "OPTIONAL" and p["EnabledMfas"] == ["SOFTWARE_TOKEN_MFA"]
+    # No reset by email, with agent access on or off: a mailbox alone must not be enough to set a password.
+    assert p["AccountRecoverySetting"] == {"RecoveryMechanisms": [{"Name": "admin_only", "Priority": 1}]}
     pw = p["Policies"]["PasswordPolicy"]
     assert (pw["MinimumLength"], pw["RequireUppercase"], pw["RequireLowercase"], pw["RequireNumbers"], pw["TemporaryPasswordValidityDays"]) == (12, True, True, True, 7)
     invite = p["AdminCreateUserConfig"]["InviteMessageTemplate"]
@@ -1119,6 +1214,200 @@ def test_the_user_pool_is_admin_only_case_insensitive_and_uses_cognitos_own_send
     assert client["PreventUserExistenceErrors"] == "ENABLED"
     assert "Name" not in R["CognitoClientSecret"]["Properties"]  # CloudFormation names it: a fixed name stays reserved for 30 days after a delete
     assert R["CognitoClientSecret"]["Properties"]["SecretString"] == {"Fn::GetAtt": "UserPoolClient.ClientSecret"}
+
+
+# ---- agent access: people connect their own AI agents ------------------------------------------------
+
+ALWAYS = {"McpResource", "McpAuthorizer", "McpAny", "GatewayResponseUnauthorized"}
+WHEN_ON = {"SignInDomain", "McpResourceServer", "AgentAppsClient", "OpsAgentClient", "AgentAppsPolicy",
+           "AgentAppsBranding", "OpsAgentBranding"}
+
+
+def test_agent_access_is_off_by_default_and_only_its_cognito_half_is_conditional():
+    p = T["Parameters"]["EnableAgentAccess"]
+    assert p["Default"] == "no" and p["AllowedValues"] == ["no", "yes"]
+    assert T["Conditions"]["AgentAccess"] == {"Fn::Equals": [{"Ref": "EnableAgentAccess"}, "yes"]}
+    assert not [n for n in ALWAYS if "Condition" in R[n]]
+    assert {n for n, r in R.items() if r.get("Condition") == "AgentAccess"} == WHEN_ON
+    assert R["SignInWafAssociation"]["Condition"] == "AgentAccessWaf"
+    # A deployment is a snapshot: anything in the gateway that depended on the switch would not
+    # change when it is turned on between releases.
+    for name in ALWAYS | {"ApiStage", DEPLOYMENT, f"{DEPLOYMENT}Closed"}:
+        assert "AgentAccess" not in json.dumps(R[name]), name
+
+
+def test_agent_access_has_a_parameter_group_of_its_own():
+    groups = [(g["Label"]["default"], g["Parameters"]) for g in T["Metadata"]["AWS::CloudFormation::Interface"]["ParameterGroups"]]
+    at = [label for label, _ in groups].index("Email, alarms and sign-in protection")
+    assert groups[at + 1] == ("Access for your own AI agents", ["EnableAgentAccess"])
+
+
+def test_the_gateway_the_scope_and_the_web_function_agree_on_one_address():
+    [issuer] = R["McpAuthorizer"]["Properties"]["JwtConfiguration"]["Issuers"]
+    identifier = R["McpResourceServer"]["Properties"]["Identifier"]
+    assert issuer["Audiences"] == [identifier] == [MCP_URL]
+    assert env("WebFunction")["OPSYBOTS_MCP_URL"] == {"Fn::If": ["AgentAccess", MCP_URL, {"Ref": "AWS::NoValue"}]}
+    # A scope is the resource server's identifier, a slash and the scope's name.
+    assert R["McpResourceServer"]["Properties"]["Scopes"] == [{"ScopeName": "findings.read", "ScopeDescription": "Read findings"}]
+    assert R["McpAny"]["Properties"]["AuthorizationScopes"] == [MCP_SCOPE]
+    for client in ("AgentAppsClient", "OpsAgentClient"):
+        assert R[client]["Properties"]["AllowedOAuthScopes"] == [MCP_SCOPE], client
+
+
+def test_the_gateway_checks_an_agents_token_and_hands_the_call_to_the_web_function():
+    root = {"Fn::GetAtt": "Api.RootResourceId"}
+    assert R["McpResource"]["Properties"] == {"RestApiId": {"Ref": "Api"}, "ParentId": root, "PathPart": "mcp"}
+    authorizer = R["McpAuthorizer"]["Properties"]
+    assert authorizer["Type"] == "JWT" and authorizer["IdentitySource"] == "method.request.header.Authorization"
+    assert authorizer["JwtConfiguration"] == {
+        "DefaultAlgorithms": ["RS256"],
+        "Issuers": [{"Issuer": {"Fn::Sub": "https://cognito-idp.${AWS::Region}.amazonaws.com/${UserPool}"}, "Audiences": [MCP_URL]}],
+    }
+    assert R["McpAny"]["Properties"] == {
+        "RestApiId": {"Ref": "Api"},
+        "ResourceId": {"Ref": "McpResource"},
+        "HttpMethod": "ANY",
+        "AuthorizationType": "JWT",
+        "AuthorizerId": {"Fn::GetAtt": "McpAuthorizer.AuthorizerId"},
+        "AuthorizationScopes": [MCP_SCOPE],
+        "Integration": R["ProxyAny"]["Properties"]["Integration"],
+    }
+
+
+def test_the_401_tells_an_agent_where_to_sign_in_at_either_address():
+    p = R["GatewayResponseUnauthorized"]["Properties"]
+    assert (p["RestApiId"], p["ResponseType"], p["StatusCode"]) == ({"Ref": "Api"}, "UNAUTHORIZED", "401")
+    # Written out whole, because an agent parses this text: single quotes make it a static value to API Gateway.
+    closed = (
+        "'Bearer resource_metadata=\"https://${DomainName}/app/.well-known/oauth-protected-resource\", "
+        "scope=\"https://${DomainName}/app/mcp/findings.read\"'"
+    )
+    kept = closed.replace("${DomainName}", "${Api}.execute-api.${AWS::Region}.amazonaws.com")
+    assert p["ResponseParameters"]["gatewayresponse.header.WWW-Authenticate"] == {
+        "Fn::If": ["DisableEndpoint", {"Fn::Sub": closed}, {"Fn::Sub": kept}]
+    }
+
+
+def agent_client(name: str, secret: bool, refresh_days: int, callbacks: list) -> dict:
+    return {
+        "UserPoolId": {"Ref": "UserPool"},
+        "ClientName": {"Fn::Sub": f"${{ResourcePrefix}}-dashboard-{name}"},
+        "GenerateSecret": secret,
+        "AllowedOAuthFlowsUserPoolClient": True,
+        "AllowedOAuthFlows": ["code"],
+        "AllowedOAuthScopes": [MCP_SCOPE],
+        "CallbackURLs": callbacks,
+        "SupportedIdentityProviders": ["COGNITO"],
+        # Left out, it would allow ALLOW_REFRESH_TOKEN_AUTH, which Cognito refuses beside rotation. This
+        # one needs AWS credentials to use, so it opens nothing.
+        "ExplicitAuthFlows": ["ALLOW_ADMIN_USER_PASSWORD_AUTH"],
+        "PreventUserExistenceErrors": "ENABLED",
+        "EnableTokenRevocation": True,
+        "AccessTokenValidity": 1,
+        "RefreshTokenValidity": refresh_days,
+        "TokenValidityUnits": {"AccessToken": "hours", "RefreshToken": "days"},
+        "RefreshTokenRotation": {"Feature": "ENABLED", "RetryGracePeriodSeconds": 60},
+    }
+
+
+def test_the_two_agent_clients_are_exactly_these():
+    assert R["AgentAppsClient"]["Properties"] == agent_client(
+        "agent-apps", False, 30, ["http://localhost/callback", "http://127.0.0.1/callback", "cursor://anysphere.cursor-mcp/oauth/callback"]
+    )
+    home_regions = T["Rules"]["SupportedLaunchRegion"]["Assertions"][0]["Assert"]["Fn::Contains"][0]
+    assert len(home_regions) == 6
+    assert R["OpsAgentClient"]["Properties"] == agent_client(
+        "ops-agent", True, 365, [f"https://api.prod.cp.aidevops.{region}.api.aws/v1/register/mcpserver/callback" for region in home_regions]
+    )
+    # Cognito refuses a client that names a scope before the scope exists, and the name alone orders nothing.
+    for client in ("AgentAppsClient", "OpsAgentClient"):
+        assert R[client]["DependsOn"] == "McpResourceServer", client
+
+
+def test_every_clients_tokens_can_be_revoked():
+    # Signing out of the dashboard revokes its refresh token, which Cognito refuses on a client without this.
+    clients = of_type("AWS::Cognito::UserPoolClient")
+    assert set(clients) == {"UserPoolClient", "AgentAppsClient", "OpsAgentClient"}
+    for name, client in clients.items():
+        assert client["Properties"]["EnableTokenRevocation"] is True, name
+
+
+def test_only_the_listed_apps_may_ask_a_person_to_sign_in():
+    assert R["AgentAppsPolicy"]["Type"] == "AWS::Cognito::CIMDPolicy"
+    assert R["AgentAppsPolicy"]["Properties"] == {
+        "UserPoolId": {"Ref": "UserPool"},
+        "ClientId": {"Ref": "AgentAppsClient"},
+        "PolicyName": "agent-apps",
+        "URLPatterns": [
+            "https://claude.ai/oauth/claude-code-client-metadata",
+            "https://claude.ai/oauth/mcp-oauth-client-metadata",
+            "https://vscode.dev/oauth/client-metadata.json",
+            "https://chatgpt.com/oauth/codex/client.json",
+            "https://chatgpt.com/oauth/codex/*/client.json",
+        ],
+    }
+    # Open registration would let anyone on the internet add an app to the pool.
+    assert "DcrConfiguration" not in R["UserPool"]["Properties"]
+
+
+def from_api_id(expr, api_id: str):
+    """Evaluate the functions SignInDomain's prefix uses, for one REST API's ID."""
+    if isinstance(expr, str):
+        return expr
+    if expr == {"Ref": "Api"}:
+        return api_id
+    [(fn, arg)] = expr.items()
+    if fn == "Fn::Split":
+        return from_api_id(arg[1], api_id).split(arg[0])
+    if fn == "Fn::Join":
+        return arg[0].join(from_api_id(arg[1], api_id))
+    if fn == "Fn::Sub":
+        text, variables = arg
+        return _SUB_NAME.sub(lambda m: from_api_id(variables[m.group(1)], api_id), text)
+    raise ValueError(f"cannot evaluate the function {fn}")
+
+
+def test_the_sign_in_pages_address_comes_from_the_apis_id():
+    p = R["SignInDomain"]["Properties"]
+    assert p["UserPoolId"] == {"Ref": "UserPool"} and p["ManagedLoginVersion"] == 2
+    assert p["Domain"] == {"Fn::Sub": ["opsybots-${ApiId}", {"ApiId": {"Fn::Join": ["0", {"Fn::Split": ["aws", {"Ref": "Api"}]}]}}]}
+    assert from_api_id(p["Domain"], "a1b2c3d4e5") == "opsybots-a1b2c3d4e5"
+    # Cognito refuses a prefix that holds "aws", which a REST API's ID can.
+    for api_id, prefix in (
+        ("aws1b2c3d4", "opsybots-01b2c3d4"), ("a1baws2c3d", "opsybots-a1b02c3d"), ("a1b2c3daws", "opsybots-a1b2c3d0"),
+        ("awsawsaws1", "opsybots-0001"), ("aawsws1b2c", "opsybots-a0ws1b2c"),
+    ):
+        made = from_api_id(p["Domain"], api_id)
+        assert made == prefix and "aws" not in made, api_id
+        assert re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", made), api_id
+
+
+def test_the_public_sign_in_address_holds_no_part_of_the_stacks_id():
+    # The end of the stack's ID is the default ExternalId of this account's scanning role (EXTERNAL_ID).
+    assert {"Ref": "AWS::StackId"} in list(dicts(EXTERNAL_ID))
+    assert "AWS::StackId" not in json.dumps(R["SignInDomain"])
+
+
+def test_each_agent_client_has_a_sign_in_page():
+    # Cognito serves "Login pages unavailable" for a client without branding of its own.
+    brandings = {n: r["Properties"] for n, r in of_type("AWS::Cognito::ManagedLoginBranding").items()}
+    assert brandings == {
+        "AgentAppsBranding": {"UserPoolId": {"Ref": "UserPool"}, "ClientId": {"Ref": "AgentAppsClient"}, "UseCognitoProvidedValues": True},
+        "OpsAgentBranding": {"UserPoolId": {"Ref": "UserPool"}, "ClientId": {"Ref": "OpsAgentClient"}, "UseCognitoProvidedValues": True},
+    }
+
+
+def test_the_waf_protects_the_sign_in_page_when_both_are_on():
+    assert T["Conditions"]["AgentAccessWaf"] == {"Fn::And": [{"Fn::Condition": "UseWaf"}, {"Fn::Condition": "AgentAccess"}]}
+    association = R["SignInWafAssociation"]
+    assert association["Type"] == "AWS::WAFv2::WebACLAssociation" and association["DependsOn"] == "WebAclAssociation"
+    assert association["Properties"] == {"ResourceArn": {"Fn::GetAtt": "UserPool.Arn"}, "WebACLArn": {"Fn::GetAtt": "WebAcl.Arn"}}
+
+
+def test_turning_agent_access_on_creates_its_resources_before_the_welcome_email():
+    # ordering_misses proves this for every combination; this names the resources, so it cannot pass
+    # because none of them exists.
+    assert WHEN_ON | ALWAYS | {"SignInWafAssociation"} <= closure("Install")
 
 
 # ---- IAM (spec 4.10) ------------------------------------------------------------------
@@ -1193,7 +1482,8 @@ DASHBOARD_STATEMENTS = [
     {"Sid": "ConnectedAccounts", "Effect": "Allow", "Action": "sts:AssumeRole",
      "Resource": ["arn:aws:iam::*:role/*-dashboard-reader", "arn:aws:iam::*:role/*-dashboard-manager"]},
     {"Sid": "Logins", "Effect": "Allow",
-     "Action": ["cognito-idp:AdminCreateUser", "cognito-idp:AdminGetUser", "cognito-idp:AdminDeleteUser", "cognito-idp:ListUsers"],
+     "Action": ["cognito-idp:AdminCreateUser", "cognito-idp:AdminGetUser", "cognito-idp:AdminDeleteUser", "cognito-idp:ListUsers",
+                "cognito-idp:DescribeUserPoolClient", "cognito-idp:AdminSetUserPassword", "cognito-idp:AdminUserGlobalSignOut"],
      "Resource": {"Fn::GetAtt": "UserPool.Arn"}},
     {"Sid": "RegenerateReport", "Effect": "Allow", "Action": "lambda:InvokeFunction",
      "Resource": {"Fn::Sub": "arn:aws:lambda:${AWS::Region}:${AWS::AccountId}:function:${ResourcePrefix}-dashboard-jobs"}},
@@ -1238,7 +1528,11 @@ def test_the_dashboard_roles_grants_are_exactly_these():
     assert actions(s["ControlPlaneKey"]) == {"kms:Encrypt", "kms:Decrypt", "kms:DescribeKey"}
     assert actions(s["ConnectedAccounts"]) == {"sts:AssumeRole"}
     assert s["ConnectedAccounts"]["Resource"] == ["arn:aws:iam::*:role/*-dashboard-reader", "arn:aws:iam::*:role/*-dashboard-manager"]
-    assert actions(s["Logins"]) == {"cognito-idp:AdminCreateUser", "cognito-idp:AdminGetUser", "cognito-idp:AdminDeleteUser", "cognito-idp:ListUsers"}
+    # DescribeUserPoolClient is how the Agent access page reads the Ops Agent client's secret for an admin.
+    # AdminSetUserPassword and AdminUserGlobalSignOut are the Team page's password reset.
+    assert actions(s["Logins"]) == {"cognito-idp:AdminCreateUser", "cognito-idp:AdminGetUser", "cognito-idp:AdminDeleteUser", "cognito-idp:ListUsers",
+                                    "cognito-idp:DescribeUserPoolClient", "cognito-idp:AdminSetUserPassword", "cognito-idp:AdminUserGlobalSignOut"}
+    assert s["Logins"]["Resource"] == {"Fn::GetAtt": "UserPool.Arn"}
     assert s["RegenerateReport"]["Resource"] == {"Fn::Sub": "arn:aws:lambda:${AWS::Region}:${AWS::AccountId}:function:${ResourcePrefix}-dashboard-jobs"}
     assert actions(s["OwnStackStatus"]) == {"cloudformation:DescribeStacks", "cloudformation:DescribeStackEvents"}
     assert s["OwnStackStatus"]["Resource"] == {"Fn::Sub": "arn:aws:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/${AWS::StackName}/*"}
@@ -1377,6 +1671,18 @@ def test_the_parameter_descriptions_tell_a_customer_what_they_will_meet():
     assert "functions, roles and other named resources <prefix>-dashboard-*" in prefix
     assert "cannot change afterwards" in prefix
     assert "Empty sends reports to Slack only" in words("ReportSenderEmail")
+    # Who can connect an agent, what it can read and where that goes, before anyone says yes.
+    assert words("EnableAgentAccess") == (
+        "yes lets people who can sign in to this dashboard connect their own AI agents to read its findings, "
+        "limited to the accounts they can see. It adds a Cognito sign-in page. What an agent reads goes to the "
+        "company that runs that agent."
+    )
+    # The gateway holds the agents' address, and only a new deployment changes it there.
+    assert words("DisableExecuteApiEndpoint").endswith("Changing this changes the address AI agents use, so each one must be connected again.")
+    # Beside the parameter the reader is about to change, not beside the one that makes it matter.
+    assert words("DomainName").endswith(
+        "If DisableExecuteApiEndpoint is yes, set it to no in the update that changes this, and back to yes in the next one."
+    )
 
 
 def test_no_dash_no_evaluation_wording_and_no_literal_signer_prefix_outside_the_mapping():

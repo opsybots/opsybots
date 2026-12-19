@@ -7,11 +7,12 @@ A fleet of scheduled AI agents that keep an AWS account healthy, scanning on a s
 S3 or reviewed in the **OpsyBots dashboard**, which runs in your own AWS account.
 
 Everything is **prefix-driven**, a single prefix (the agents template's `ResourcePrefix`) names every
-resource, so one deployment never collides with another (`opsybots` is the default; pick your own). Inference runs on **Amazon
-Bedrock** rather than the direct Anthropic API, keeping data inside the AWS account boundary; the
-agents are strictly read-only against the scanned account. A free-text `ORG_CONTEXT` describes your
-deployment to the model and shapes its compliance-severity reasoning (e.g. a HIPAA-regulated org sets
-it accordingly); the default is compliance-neutral.
+resource, so one deployment never collides with another (`opsybots` is the default; pick your own).
+Inference runs on **Amazon Bedrock** rather than the direct Anthropic API, keeping data inside the AWS
+account boundary (unless you turn on access for your own AI agents, which send what they read to whoever
+runs them); the agents are strictly read-only against the scanned account. A free-text `ORG_CONTEXT`
+describes your deployment to the model and shapes its compliance-severity reasoning (e.g. a
+HIPAA-regulated org sets it accordingly); the default is compliance-neutral.
 
 > **License:** This repository, including the agents, the CloudFormation templates and the release
 > tooling, is under the [Business Source License 1.1](LICENSE). Production use needs a subscription

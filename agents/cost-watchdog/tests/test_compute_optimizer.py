@@ -4,6 +4,7 @@ import boto3
 from cost_watchdog import reconcile, runner, scanners
 from opsybots_agents import compute_optimizer as co
 from opsybots_agents.schema import Evidence, Finding, Recommendation, Resource
+from opsybots_agents.suppressions import Suppression, SuppressionFile, apply
 
 
 class _FakeCO:
@@ -131,6 +132,59 @@ def test_reconcile_drops_fully_covered_co_finding():
     out = reconcile.reconcile_compute_optimizer([heuristic, co_f])
     assert all("source:compute-optimizer" not in f.tags for f in out)
     assert heuristic in out
+
+
+def _capped_co_finding(n):
+    """n databases at $1/mo each, of which a finding lists only the first RESOURCE_ID_CAP."""
+    ids = [f"arn:aws:rds:us-east-1:1:db:db-{i}" for i in range(n)]
+    f = _co_finding(ids=ids, savings_by_key={f"db-{i}": 1.0 for i in range(n)}, total=float(n))
+    f.resource = Resource.capped(type="aws:compute-optimizer:rds", ids=ids, region="us-east-1")
+    return f
+
+
+def test_a_resource_another_finding_reports_leaves_the_count_too():
+    # Left in the count, it would read as found but not listed, and accepting everything this
+    # finding lists would never accept the finding.
+    out = reconcile.reconcile_compute_optimizer(
+        [_heuristic_finding(["db-0"]), _capped_co_finding(3)]
+    )
+    co_out = next(f for f in out if "source:compute-optimizer" in f.tags)
+    assert co_out.resource.total_count == 2
+
+    accept_both = SuppressionFile(
+        suppressions=[
+            Suppression(
+                finding_id=co_out.finding_id,
+                resource_ids=list(co_out.resource.ids),
+                reason="known",
+                added_by="me",
+                added_at="2026-12-18",
+            )
+        ]
+    )
+    (accepted,) = apply([co_out], accept_both, rescale_impact=True)[0]
+    assert accepted.severity == "info"
+
+
+def test_reconcile_keeps_the_resources_a_capped_finding_does_not_list():
+    out = reconcile.reconcile_compute_optimizer(
+        [_heuristic_finding(["db-0"]), _capped_co_finding(214)]
+    )
+    co_out = next(f for f in out if "source:compute-optimizer" in f.tags)
+    assert (len(co_out.resource.ids), co_out.resource.total_count) == (199, 213)
+    # The cost and the evidence lose that one database, not the 14 the list has no room for.
+    assert co_out.recommendation.estimated_impact_usd_monthly == -213.0
+    assert len(co_out.evidence.raw) == 213
+
+
+def test_reconcile_keeps_a_finding_whose_listed_resources_are_all_reported_elsewhere():
+    listed = [f"db-{i}" for i in range(200)]
+    out = reconcile.reconcile_compute_optimizer(
+        [_heuristic_finding(listed), _capped_co_finding(214)]
+    )
+    co_out = next(f for f in out if "source:compute-optimizer" in f.tags)
+    assert (co_out.resource.ids, co_out.resource.total_count) == ([], 14)
+    assert co_out.recommendation.estimated_impact_usd_monthly == -14.0
 
 
 def test_reconcile_does_not_suppress_across_services():

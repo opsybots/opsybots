@@ -45,22 +45,24 @@ def reconcile_compute_optimizer(candidates: list[Finding]) -> list[Finding]:
     kept: list[Finding] = list(others)
     for f in co_findings:
         savings_by_key = (f.metadata or {}).get("co_savings_by_key", {})
-        surviving_ids = [
-            rid for rid in f.resource.ids if (_service_of(f), resource_key(rid)) not in flagged
-        ]
-        if not surviving_ids:
-            continue  # fully covered by a larger-action heuristic; drop
-        if len(surviving_ids) != len(f.resource.ids):
-            total = sum(savings_by_key.get(resource_key(rid), 0.0) for rid in surviving_ids)
-            f.resource.ids = surviving_ids
+        dropped = {rid for rid in f.resource.ids if (_service_of(f), resource_key(rid)) in flagged}
+        if dropped:
+            f.resource = f.resource.without(dropped)
+            if not f.resource.ids and not f.resource.unlisted_count:
+                continue  # fully covered by a larger-action heuristic; drop
+            # Subtract what was dropped rather than summing what is still listed: a finding over
+            # more resources than it can list keeps the cost and evidence of the unlisted ones.
+            keys = {resource_key(rid) for rid in dropped}
+            total = -(f.recommendation.estimated_impact_usd_monthly or 0.0) - sum(
+                savings_by_key.get(k, 0.0) for k in keys
+            )
             f.recommendation.estimated_impact_usd_monthly = -round(total, 2)
             f.severity = severity_from_active_waste(total)
             if isinstance(f.evidence.raw, list):
                 f.evidence.raw = [
                     r
                     for r in f.evidence.raw
-                    if resource_key(str(r.get("resource", "")))
-                    in set(map(resource_key, surviving_ids))
+                    if resource_key(str(r.get("resource", ""))) not in keys
                 ]
         kept.append(f)
     return kept

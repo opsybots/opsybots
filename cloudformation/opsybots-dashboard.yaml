@@ -13,6 +13,8 @@ Metadata:
         Parameters: [DomainName, CertificateArn, HostedZoneId, DisableExecuteApiEndpoint]
       - Label: { default: "Email, alarms and sign-in protection" }
         Parameters: [ReportSenderEmail, AlarmEmail, EnableWaf]
+      - Label: { default: Access for your own AI agents }
+        Parameters: [EnableAgentAccess]
       - Label: { default: Scan this account }
         Parameters: [ScanThisAccount, ScanRegions, DeployCostWatchdog, DeployIamAuditor, DeploySecurityScanner, DeployDriftWatcher, DeployReliabilityScanner, DeployPerformanceScanner, DeployCommitmentScanner, DeploySunsetScanner, DeployThreatScanner, DeployQuantumScanner, OrgContext]
       - Label: { default: Advanced }
@@ -45,7 +47,8 @@ Parameters:
     AllowedPattern: "^$|^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z][a-z0-9-]{0,61}[a-z0-9]$"
     Description: >-
       Optional. A domain for the dashboard, such as opsybots.example.com. The dashboard is served at
-      https://<domain>/app.
+      https://<domain>/app. If DisableExecuteApiEndpoint is yes, set it to no in the update that
+      changes this, and back to yes in the next one.
   CertificateArn:
     Type: String
     Default: ""
@@ -65,7 +68,9 @@ Parameters:
     Type: String
     Default: "no"
     AllowedValues: ["no", "yes"]
-    Description: yes turns off the default execute-api address. Needs DomainName and HostedZoneId.
+    Description: >-
+      yes turns off the default execute-api address. Needs DomainName and HostedZoneId. Changing this
+      changes the address AI agents use, so each one must be connected again.
   ReportSenderEmail:
     Type: String
     Default: ""
@@ -86,6 +91,14 @@ Parameters:
     Default: "no"
     AllowedValues: ["no", "yes"]
     Description: yes adds an AWS WAF web ACL, billed by AWS, that rate-limits sign-in attempts per IP address.
+  EnableAgentAccess:
+    Type: String
+    Default: "no"
+    AllowedValues: ["no", "yes"]
+    Description: >-
+      yes lets people who can sign in to this dashboard connect their own AI agents to read its
+      findings, limited to the accounts they can see. It adds a Cognito sign-in page. What an agent
+      reads goes to the company that runs that agent.
   # Scan this account: the agents for this stack's own account, created as the nested AgentsStack.
   # Each Deploy<Agent> and OrgContext is the agents template's own definition, unchanged.
   ScanThisAccount:
@@ -243,7 +256,7 @@ Mappings:
   # an upgrade is a stack update with the new version's template.
   Release:
     Opsybots:
-      Version: v1.4.0
+      Version: v1.5.0
   # The release profile version ARN per home region. The repository holds placeholders; the release
   # pipeline renders the pinned versions into the published copy (release engineering spec 4.5).
   RegionToSigningProfile:
@@ -275,6 +288,8 @@ Conditions:
   HasAlarmEmail: !Not [!Equals [!Ref AlarmEmail, ""]]
   UseWaf: !Equals [!Ref EnableWaf, "yes"]
   WafAlarm: !And [!Condition UseWaf, !Condition HasAlarmEmail]
+  AgentAccess: !Equals [!Ref EnableAgentAccess, "yes"]
+  AgentAccessWaf: !And [!Condition UseWaf, !Condition AgentAccess]
   ScansThisAccount: !Equals [!Ref ScanThisAccount, "yes"]
   # Exists only under ScansThisAccount, so adopting an agents stack by import leaves it out.
   AlertsThisAccount: !And [!Condition ScansThisAccount, !Condition HasAlarmEmail]
@@ -362,9 +377,11 @@ Resources:
           TemporaryPasswordValidityDays: 7
       MfaConfiguration: OPTIONAL
       EnabledMfas: [SOFTWARE_TOKEN_MFA]
+      # Only an admin can reset a password, on the Team page. The sign-in page offers no reset by
+      # email: access to a person's mailbox must not be enough to set one.
       AccountRecoverySetting:
         RecoveryMechanisms:
-          - Name: verified_email
+          - Name: admin_only
             Priority: 1
       EmailConfiguration:
         EmailSendingAccount: COGNITO_DEFAULT
@@ -389,6 +406,8 @@ Resources:
       GenerateSecret: true
       ExplicitAuthFlows: [ALLOW_USER_PASSWORD_AUTH, ALLOW_REFRESH_TOKEN_AUTH]
       PreventUserExistenceErrors: ENABLED
+      # Signing out revokes the dashboard's own refresh token, which Cognito refuses without this.
+      EnableTokenRevocation: true
       AllowedOAuthFlowsUserPoolClient: false
       AccessTokenValidity: 1
       IdTokenValidity: 1
@@ -405,6 +424,141 @@ Resources:
     Properties:
       Description: !Sub "${ResourcePrefix} dashboard: the Cognito app client's secret, read by the web function"
       SecretString: !GetAtt UserPoolClient.ClientSecret
+
+  # ---- Sign-in for people's own AI agents, only with EnableAgentAccess ----------------
+  # The prefix is public and must be unique in its region. The API's ID is both, and changes only when
+  # the dashboard's own address does. The stack's ID will not do: its end is the default ExternalId of
+  # this account's scanning role. Cognito refuses a prefix that holds "aws", so a 0 replaces those letters.
+  SignInDomain:
+    Type: AWS::Cognito::UserPoolDomain
+    Condition: AgentAccess
+    Properties:
+      UserPoolId: !Ref UserPool
+      ManagedLoginVersion: 2
+      Domain: !Sub
+        - "opsybots-${ApiId}"
+        - ApiId: !Join ["0", !Split ["aws", !Ref Api]]
+
+  # The identifier is the address agents use: it is the audience the gateway and the web function
+  # look for in a token.
+  McpResourceServer:
+    Type: AWS::Cognito::UserPoolResourceServer
+    Condition: AgentAccess
+    Properties:
+      UserPoolId: !Ref UserPool
+      Identifier: !If
+        - DisableEndpoint
+        - !Sub "https://${DomainName}/app/mcp"
+        - !Sub "https://${Api}.execute-api.${AWS::Region}.amazonaws.com/app/mcp"
+      Name: findings
+      Scopes:
+        - ScopeName: findings.read
+          ScopeDescription: Read findings
+
+  # The Ops Agent client has a secret, so a sign-in finishes only in an Ops Agent an admin set up. The
+  # apps' client has none: an app on a person's own machine cannot keep one. ExplicitAuthFlows names a
+  # flow that needs AWS credentials: left out, it would allow ALLOW_REFRESH_TOKEN_AUTH, which Cognito
+  # refuses beside rotation.
+  AgentAppsClient:
+    Type: AWS::Cognito::UserPoolClient
+    Condition: AgentAccess
+    DependsOn: McpResourceServer
+    Properties:
+      UserPoolId: !Ref UserPool
+      ClientName: !Sub "${ResourcePrefix}-dashboard-agent-apps"
+      GenerateSecret: false
+      AllowedOAuthFlowsUserPoolClient: true
+      AllowedOAuthFlows: [code]
+      AllowedOAuthScopes:
+        - !If
+          - DisableEndpoint
+          - !Sub "https://${DomainName}/app/mcp/findings.read"
+          - !Sub "https://${Api}.execute-api.${AWS::Region}.amazonaws.com/app/mcp/findings.read"
+      CallbackURLs:
+        - http://localhost/callback
+        - http://127.0.0.1/callback
+        - cursor://anysphere.cursor-mcp/oauth/callback
+      SupportedIdentityProviders: [COGNITO]
+      ExplicitAuthFlows: [ALLOW_ADMIN_USER_PASSWORD_AUTH]
+      PreventUserExistenceErrors: ENABLED
+      EnableTokenRevocation: true
+      AccessTokenValidity: 1
+      RefreshTokenValidity: 30
+      TokenValidityUnits:
+        AccessToken: hours
+        RefreshToken: days
+      RefreshTokenRotation:
+        Feature: ENABLED
+        RetryGracePeriodSeconds: 60
+
+  # AWS Ops Agent: one shared sign-in with nobody at the keyboard, so it lasts a year. Its return
+  # address names the region Ops Agent runs in, which need not be this stack's.
+  OpsAgentClient:
+    Type: AWS::Cognito::UserPoolClient
+    Condition: AgentAccess
+    DependsOn: McpResourceServer
+    Properties:
+      UserPoolId: !Ref UserPool
+      ClientName: !Sub "${ResourcePrefix}-dashboard-ops-agent"
+      GenerateSecret: true
+      AllowedOAuthFlowsUserPoolClient: true
+      AllowedOAuthFlows: [code]
+      AllowedOAuthScopes:
+        - !If
+          - DisableEndpoint
+          - !Sub "https://${DomainName}/app/mcp/findings.read"
+          - !Sub "https://${Api}.execute-api.${AWS::Region}.amazonaws.com/app/mcp/findings.read"
+      CallbackURLs:
+        - https://api.prod.cp.aidevops.us-east-1.api.aws/v1/register/mcpserver/callback
+        - https://api.prod.cp.aidevops.us-west-2.api.aws/v1/register/mcpserver/callback
+        - https://api.prod.cp.aidevops.eu-west-1.api.aws/v1/register/mcpserver/callback
+        - https://api.prod.cp.aidevops.eu-central-1.api.aws/v1/register/mcpserver/callback
+        - https://api.prod.cp.aidevops.ap-southeast-2.api.aws/v1/register/mcpserver/callback
+        - https://api.prod.cp.aidevops.ap-northeast-1.api.aws/v1/register/mcpserver/callback
+      SupportedIdentityProviders: [COGNITO]
+      ExplicitAuthFlows: [ALLOW_ADMIN_USER_PASSWORD_AUTH]
+      PreventUserExistenceErrors: ENABLED
+      EnableTokenRevocation: true
+      AccessTokenValidity: 1
+      RefreshTokenValidity: 365
+      TokenValidityUnits:
+        AccessToken: hours
+        RefreshToken: days
+      RefreshTokenRotation:
+        Feature: ENABLED
+        RetryGracePeriodSeconds: 60
+
+  # The apps that may ask a person to sign in, each by the address of the document it publishes about
+  # itself. Cognito refuses every other app, and five is its limit for one policy.
+  AgentAppsPolicy:
+    Type: AWS::Cognito::CIMDPolicy
+    Condition: AgentAccess
+    Properties:
+      UserPoolId: !Ref UserPool
+      ClientId: !Ref AgentAppsClient
+      PolicyName: agent-apps
+      URLPatterns:
+        - https://claude.ai/oauth/claude-code-client-metadata
+        - https://claude.ai/oauth/mcp-oauth-client-metadata
+        - https://vscode.dev/oauth/client-metadata.json
+        - https://chatgpt.com/oauth/codex/client.json
+        - https://chatgpt.com/oauth/codex/*/client.json
+
+  # One for each client: without it Cognito serves "Login pages unavailable".
+  AgentAppsBranding:
+    Type: AWS::Cognito::ManagedLoginBranding
+    Condition: AgentAccess
+    Properties:
+      UserPoolId: !Ref UserPool
+      ClientId: !Ref AgentAppsClient
+      UseCognitoProvidedValues: true
+  OpsAgentBranding:
+    Type: AWS::Cognito::ManagedLoginBranding
+    Condition: AgentAccess
+    Properties:
+      UserPoolId: !Ref UserPool
+      ClientId: !Ref OpsAgentClient
+      UseCognitoProvidedValues: true
 
   # ---- Static assets (spec 4.7) ---------------------------------------------
   AssetsBucket:
@@ -483,7 +637,9 @@ Resources:
                   - "arn:aws:iam::*:role/*-dashboard-manager"
               - Sid: Logins
                 Effect: Allow
-                Action: ["cognito-idp:AdminCreateUser", "cognito-idp:AdminGetUser", "cognito-idp:AdminDeleteUser", "cognito-idp:ListUsers"]
+                # DescribeUserPoolClient is how the Agent access page reads the Ops Agent client's secret.
+                # AdminSetUserPassword and AdminUserGlobalSignOut are Reset password on the Team page.
+                Action: ["cognito-idp:AdminCreateUser", "cognito-idp:AdminGetUser", "cognito-idp:AdminDeleteUser", "cognito-idp:ListUsers", "cognito-idp:DescribeUserPoolClient", "cognito-idp:AdminSetUserPassword", "cognito-idp:AdminUserGlobalSignOut"]
                 Resource: !GetAtt UserPool.Arn
               # Regenerate on /reports: built from the name, because naming the function's ARN
               # would make the function and this role depend on each other.
@@ -774,6 +930,20 @@ Resources:
           # function only: the jobs function never builds an update link.
           OPSYBOTS_STACK_ID: !Ref "AWS::StackId"
           OPSYBOTS_ARTIFACT_BUCKET: !If [UseDefaultArtifactBucket, !Ref "AWS::NoValue", !Ref ArtifactBucket]
+          # Agent access. With any one of these unset the function treats it as off.
+          OPSYBOTS_MCP_URL: !If
+            - AgentAccess
+            - !If
+              - DisableEndpoint
+              - !Sub "https://${DomainName}/app/mcp"
+              - !Sub "https://${Api}.execute-api.${AWS::Region}.amazonaws.com/app/mcp"
+            - !Ref "AWS::NoValue"
+          OPSYBOTS_MCP_SIGN_IN_URL: !If
+            - AgentAccess
+            - !Sub "https://${SignInDomain}.auth.${AWS::Region}.amazoncognito.com"
+            - !Ref "AWS::NoValue"
+          OPSYBOTS_MCP_APPS_CLIENT_ID: !If [AgentAccess, !Ref AgentAppsClient, !Ref "AWS::NoValue"]
+          OPSYBOTS_MCP_OPS_AGENT_CLIENT_ID: !If [AgentAccess, !Ref OpsAgentClient, !Ref "AWS::NoValue"]
           JOBS_FUNCTION_NAME: !Sub "${ResourcePrefix}-dashboard-jobs"
           NEXT_SERVER_ACTIONS_ENCRYPTION_KEY: !GetAtt ServerActionsKey.Key
           OPEN_NEXT_FORCE_NON_EMPTY_RESPONSE: "true"
@@ -880,6 +1050,56 @@ Resources:
       ResourceId: !Ref ProxyResource
       HttpMethod: ANY
       AuthorizationType: NONE
+      Integration:
+        Type: AWS_PROXY
+        IntegrationHttpMethod: POST
+        Uri: !Sub "arn:aws:apigateway:${AWS::Region}:lambda:path/2021-11-15/functions/${WebFunction.Arn}/response-streaming-invocations"
+        ResponseTransferMode: STREAM
+        TimeoutInMillis: 60000
+
+  # ---- The address AI agents use: /app/mcp --------------------------------------------
+  # Always in the stack, because API Gateway serves a change only through a new deployment: made to
+  # follow EnableAgentAccess, it would do nothing until the next release. With agent access off,
+  # Cognito issues no token this accepts, so every call is refused.
+  McpResource:
+    Type: AWS::ApiGateway::Resource
+    Properties:
+      RestApiId: !Ref Api
+      ParentId: !GetAtt Api.RootResourceId
+      PathPart: mcp
+
+  # Here so that a caller with no token gets the 401 below, which starts an agent's sign-in. The web
+  # function verifies every token again: it is the security boundary, not this.
+  McpAuthorizer:
+    Type: AWS::ApiGateway::Authorizer
+    Properties:
+      RestApiId: !Ref Api
+      Name: cognito
+      Type: JWT
+      IdentitySource: method.request.header.Authorization
+      JwtConfiguration:
+        DefaultAlgorithms: [RS256]
+        Issuers:
+          - Issuer: !Sub "https://cognito-idp.${AWS::Region}.amazonaws.com/${UserPool}"
+            Audiences:
+              - !If
+                - DisableEndpoint
+                - !Sub "https://${DomainName}/app/mcp"
+                - !Sub "https://${Api}.execute-api.${AWS::Region}.amazonaws.com/app/mcp"
+
+  McpAny:
+    Type: AWS::ApiGateway::Method
+    Properties:
+      RestApiId: !Ref Api
+      ResourceId: !Ref McpResource
+      HttpMethod: ANY
+      AuthorizationType: JWT
+      AuthorizerId: !GetAtt McpAuthorizer.AuthorizerId
+      AuthorizationScopes:
+        - !If
+          - DisableEndpoint
+          - !Sub "https://${DomainName}/app/mcp/findings.read"
+          - !Sub "https://${Api}.execute-api.${AWS::Region}.amazonaws.com/app/mcp/findings.read"
       Integration:
         Type: AWS_PROXY
         IntegrationHttpMethod: POST
@@ -1080,36 +1300,60 @@ Resources:
         gatewayresponse.header.X-Frame-Options: "'DENY'"
         gatewayresponse.header.Referrer-Policy: "'strict-origin-when-cross-origin'"
 
+  # Tells an agent where to find out how to sign in. It has to be the gateway's own answer: API
+  # Gateway renames this header on a response the web function sends.
+  GatewayResponseUnauthorized:
+    Type: AWS::ApiGateway::GatewayResponse
+    Properties:
+      RestApiId: !Ref Api
+      ResponseType: UNAUTHORIZED
+      StatusCode: "401"
+      ResponseParameters:
+        gatewayresponse.header.WWW-Authenticate: !If
+          - DisableEndpoint
+          - !Sub "'Bearer resource_metadata=\"https://${DomainName}/app/.well-known/oauth-protected-resource\", scope=\"https://${DomainName}/app/mcp/findings.read\"'"
+          - !Sub "'Bearer resource_metadata=\"https://${Api}.execute-api.${AWS::Region}.amazonaws.com/app/.well-known/oauth-protected-resource\", scope=\"https://${Api}.execute-api.${AWS::Region}.amazonaws.com/app/mcp/findings.read\"'"
+        gatewayresponse.header.Strict-Transport-Security: "'max-age=63072000'"
+        gatewayresponse.header.X-Content-Type-Options: "'nosniff'"
+        gatewayresponse.header.X-Frame-Options: "'DENY'"
+        gatewayresponse.header.Referrer-Policy: "'strict-origin-when-cross-origin'"
+
   # One deployment per release AND per DisableExecuteApiEndpoint setting: API Gateway applies that
   # setting, like every API change, only through a new deployment. make
   # sync-agents writes both ids and the stage's line from agents.manifest.json.
-  ApiDeploymentV1x4x0:
+  ApiDeploymentV1x5x0:
     Type: AWS::ApiGateway::Deployment
     Condition: KeepEndpoint
-    DependsOn: [RootAny, ProxyAny, StaticGet, BrandGet, GatewayResponse4xx, GatewayResponse5xx, WebInvokePermission]
+    DependsOn: [RootAny, ProxyAny, StaticGet, BrandGet, McpAny, McpAuthorizer, GatewayResponse4xx, GatewayResponse5xx, GatewayResponseUnauthorized, WebInvokePermission]
     Properties:
       RestApiId: !Ref Api
       Description: !Sub
         - "Opsybots ${Version}"
         - Version: !FindInMap [Release, Opsybots, Version]
 
-  ApiDeploymentV1x4x0Closed:
+  ApiDeploymentV1x5x0Closed:
     Type: AWS::ApiGateway::Deployment
     Condition: DisableEndpoint
-    DependsOn: [RootAny, ProxyAny, StaticGet, BrandGet, GatewayResponse4xx, GatewayResponse5xx, WebInvokePermission]
+    DependsOn: [RootAny, ProxyAny, StaticGet, BrandGet, McpAny, McpAuthorizer, GatewayResponse4xx, GatewayResponse5xx, GatewayResponseUnauthorized, WebInvokePermission]
     Properties:
       RestApiId: !Ref Api
       Description: !Sub
         - "Opsybots ${Version}, the execute-api address off"
         - Version: !FindInMap [Release, Opsybots, Version]
 
-  # No cache, no method settings, no access or execution logging (spec 4.8's must-nots).
+  # No cache, and no access, execution or data logging. The one method setting slows a looping agent
+  # before it slows the dashboard.
   ApiStage:
     Type: AWS::ApiGateway::Stage
     Properties:
       RestApiId: !Ref Api
       StageName: app
-      DeploymentId: !If [DisableEndpoint, !Ref ApiDeploymentV1x4x0Closed, !Ref ApiDeploymentV1x4x0]
+      DeploymentId: !If [DisableEndpoint, !Ref ApiDeploymentV1x5x0Closed, !Ref ApiDeploymentV1x5x0]
+      MethodSettings:
+        - ResourcePath: /~1mcp
+          HttpMethod: POST
+          ThrottlingRateLimit: 10
+          ThrottlingBurstLimit: 20
 
   # ---- The custom domain (spec 4.8 item 2) --------------------------------------
   Certificate:
@@ -1270,7 +1514,7 @@ Resources:
       RestApiId: !Ref RedirectApi
       Description: The redirect to /app
 
-  # No cache, no method settings, no access or execution logging, as for the dashboard's stage.
+  # No cache, no method settings, no access or execution logging.
   RedirectStage:
     Type: AWS::ApiGateway::Stage
     Condition: HasDomain
@@ -1306,7 +1550,7 @@ Resources:
     Properties:
       Name: !Sub "${ResourcePrefix}-dashboard"
       Scope: REGIONAL
-      Description: Edge rate limit for direct floods of the login path. Defense in depth. The app enforces the per-IP sign-in limit.
+      Description: Edge rate limit for direct floods of the sign-in pages. Defense in depth. The app and Cognito each enforce their own sign-in limits.
       DefaultAction:
         Allow: {}
       CustomResponseBodies:
@@ -1332,16 +1576,49 @@ Resources:
               Limit: 100
               EvaluationWindowSec: 300
               AggregateKeyType: IP
+              # The dashboard's sign-in page, then Cognito's sign-in and password reset pages. On the user
+              # pool this web ACL also sees the dashboard's own calls to Cognito, which all come from a
+              # few addresses: a rule that counted them would lock everyone out. So every match is a path.
+              # The reset pages are off in this pool, and limited here in case someone turns them on.
               ScopeDownStatement:
-                ByteMatchStatement:
-                  SearchString: /app/login
-                  PositionalConstraint: STARTS_WITH
-                  FieldToMatch:
-                    UriPath: {}
-                  TextTransformations:
-                    - { Priority: 0, Type: URL_DECODE }
-                    - { Priority: 1, Type: NORMALIZE_PATH }
-                    - { Priority: 2, Type: LOWERCASE }
+                OrStatement:
+                  Statements:
+                    - ByteMatchStatement:
+                        SearchString: /app/login
+                        PositionalConstraint: STARTS_WITH
+                        FieldToMatch:
+                          UriPath: {}
+                        TextTransformations:
+                          - { Priority: 0, Type: URL_DECODE }
+                          - { Priority: 1, Type: NORMALIZE_PATH }
+                          - { Priority: 2, Type: LOWERCASE }
+                    - ByteMatchStatement:
+                        SearchString: /login
+                        PositionalConstraint: STARTS_WITH
+                        FieldToMatch:
+                          UriPath: {}
+                        TextTransformations:
+                          - { Priority: 0, Type: URL_DECODE }
+                          - { Priority: 1, Type: NORMALIZE_PATH }
+                          - { Priority: 2, Type: LOWERCASE }
+                    - ByteMatchStatement:
+                        SearchString: /forgotpassword
+                        PositionalConstraint: STARTS_WITH
+                        FieldToMatch:
+                          UriPath: {}
+                        TextTransformations:
+                          - { Priority: 0, Type: URL_DECODE }
+                          - { Priority: 1, Type: NORMALIZE_PATH }
+                          - { Priority: 2, Type: LOWERCASE }
+                    - ByteMatchStatement:
+                        SearchString: /confirmforgotpassword
+                        PositionalConstraint: STARTS_WITH
+                        FieldToMatch:
+                          UriPath: {}
+                        TextTransformations:
+                          - { Priority: 0, Type: URL_DECODE }
+                          - { Priority: 1, Type: NORMALIZE_PATH }
+                          - { Priority: 2, Type: LOWERCASE }
           VisibilityConfig:
             CloudWatchMetricsEnabled: true
             MetricName: rate-limit-sign-in
@@ -1357,6 +1634,15 @@ Resources:
     DependsOn: ApiStage
     Properties:
       ResourceArn: !Sub "arn:aws:apigateway:${AWS::Region}::/restapis/${Api}/stages/app"
+      WebACLArn: !GetAtt WebAcl.Arn
+
+  # Cognito's sign-in page is a second place to guess passwords, outside the dashboard's own limit.
+  SignInWafAssociation:
+    Type: AWS::WAFv2::WebACLAssociation
+    Condition: AgentAccessWaf
+    DependsOn: WebAclAssociation
+    Properties:
+      ResourceArn: !GetAtt UserPool.Arn
       WebACLArn: !GetAtt WebAcl.Arn
 
   # ---- Alarms (spec 4.11), only with AlarmEmail -----------------------------------
@@ -1513,6 +1799,7 @@ Resources:
         - !Ref ReportSenderEmail
         - !Ref AlarmEmail
         - !Ref EnableWaf
+        - !Ref EnableAgentAccess
         - !Ref ArtifactBucket
         - !Ref PermissionsBoundaryArn
         - !Ref AdditionalSigningProfileArns
@@ -1529,6 +1816,11 @@ Resources:
       # A property of its own rather than an item in Alarms: it exists only under ScansThisAccount, and
       # an import drops a whole optional property, the form adopting an agents stack has been proven on.
       FindingsKeyAlert: !If [AlertsThisAccount, !Ref FindingsKeyAlertEmail, !Ref "AWS::NoValue"]
+      AgentAccess: !If
+        - AgentAccess
+        - [!Ref SignInDomain, !Ref AgentAppsPolicy, !Ref AgentAppsBranding, !Ref OpsAgentBranding]
+        - !Ref "AWS::NoValue"
+      SignInWaf: !If [AgentAccessWaf, !Ref SignInWafAssociation, !Ref "AWS::NoValue"]
       # This account's agents. StackId also orders Install after AgentsStack, so the account is
       # registered only once its agents exist. The install function reads the first five keys; the
       # last three are here so that changing them reruns the smoke check. Everything Scan this account

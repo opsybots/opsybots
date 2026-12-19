@@ -137,3 +137,73 @@ def test_a_partial_suppression_does_not_write_original_severity():
     final, _, _, _ = apply([f], doc)
     assert final[0].severity == "high"
     assert "original_severity" not in (final[0].metadata or {}).get("suppression", {})
+
+
+# ---------------------------------------------------------------------------
+# What a partial acceptance and a "drop" leave behind.
+#
+# The same downstream consumer reads two more names, for a finding whose acceptance changed or ended
+# after the scan. Both failures are silent: nothing raises, and the answer only says less.
+#
+# `removed_resource_ids` is the only record of the resources `apply` took off a finding. Rename it
+# and the consumer sees only the ones that were left, so once the acceptance covers those instead, a
+# finding with open resources reads as wholly accepted and is hidden.
+#
+# The notice's `applied` list is the only record of a finding that a "drop" left out. Rename it, or
+# the `finding_id` or `mode` inside it, and an answer stops saying that a finding was left out, so a
+# missing critical reads as none.
+#
+# agents/cost-watchdog/tests/test_suppressions.py asserts `partially_suppressed` and the notice's ID.
+# They are asserted here as well, for the reason given above: these live beside the code.
+# ---------------------------------------------------------------------------
+
+
+def test_partial_metadata_key_names_are_exactly_what_the_dashboard_reads():
+    doc = SuppressionFile(
+        suppressions=[
+            Suppression(
+                finding_id="f-1",
+                # "z" is accepted but was not found, so it was not taken off.
+                resource_ids=["a", "b", "z"],
+                reason="two of them",
+                added_by="me",
+                added_at="2026-05-02",
+            )
+        ]
+    )
+    f = _finding()
+    f.resource.ids = ["a", "b", "c"]
+    final, _, _, _ = apply([f], doc)
+    assert final[0].resource.ids == ["c"]
+    meta = final[0].metadata or {}
+    assert "partially_suppressed" in meta
+    assert meta["partially_suppressed"] is True
+    assert "suppression" in meta
+    assert "removed_resource_ids" in meta["suppression"], (
+        "without this key a finding with open resources can read as wholly accepted"
+    )
+    assert meta["suppression"]["removed_resource_ids"] == ["a", "b"]
+
+
+def test_notice_records_a_dropped_finding_under_the_names_the_dashboard_reads():
+    doc = SuppressionFile(
+        suppressions=[
+            Suppression(
+                finding_id="f-1", mode="drop", reason="noise", added_by="me", added_at="2026-05-02"
+            )
+        ]
+    )
+    final, applied, expired, partials = apply([_finding("f-1"), _finding("f-2")], doc)
+    assert [f.finding_id for f in final] == ["f-2"], "a drop leaves the finding out entirely"
+
+    notice = suppressions.build_notice_finding("some-agent", "b", applied, expired, partials)
+    assert notice is not None
+    assert notice.finding_id == "some-agent-suppressions-active"
+    assert "applied" in notice.evidence.raw, (
+        "without this key nothing says that a finding was left out of the results"
+    )
+    (entry,) = notice.evidence.raw["applied"]
+    assert "finding_id" in entry
+    assert "mode" in entry
+    assert entry["finding_id"] == "f-1"
+    assert entry["mode"] == "drop"

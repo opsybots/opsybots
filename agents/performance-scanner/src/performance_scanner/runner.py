@@ -126,14 +126,14 @@ def _dedupe_compute_optimizer(candidates: list[Finding]) -> list[Finding]:
     flagged = {resource_key(rid) for f in others for rid in f.resource.ids}
     kept: list[Finding] = list(others)
     for f in co_findings:
-        surviving = [rid for rid in f.resource.ids if resource_key(rid) not in flagged]
-        if not surviving:
+        dropped = {rid for rid in f.resource.ids if resource_key(rid) in flagged}
+        f.resource = f.resource.without(dropped)
+        if not f.resource.ids and not f.resource.unlisted_count:
             continue
-        f.resource.ids = surviving
         if isinstance(f.evidence.raw, list):
-            keys = set(map(resource_key, surviving))
+            keys = set(map(resource_key, dropped))
             f.evidence.raw = [
-                r for r in f.evidence.raw if resource_key(str(r.get("resource", ""))) in keys
+                r for r in f.evidence.raw if resource_key(str(r.get("resource", ""))) not in keys
             ]
         kept.append(f)
     return kept
