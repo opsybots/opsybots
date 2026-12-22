@@ -61,3 +61,94 @@ class TestTheRubricStaysUnambiguous:
         ]
 
         assert claiming == ["medium"]
+
+    def test_the_low_line_places_buckets_that_accept_sse_c(self):
+        """One line only, and the base: a sensitive bucket name is raised afterwards, in code."""
+        claiming = [
+            level
+            for level in ("critical", "high", "medium", "low", "info")
+            if "SSE-C" in _rubric_line(level)
+        ]
+
+        assert claiming == ["low"]
+
+    def test_the_high_line_places_a_region_with_no_guardduty(self):
+        """High, not medium: no detector must rank above one with optional sources off."""
+        claiming = [
+            level
+            for level in ("critical", "high", "medium", "low", "info")
+            if "GuardDuty not enabled" in _rubric_line(level)
+        ]
+
+        assert claiming == ["high"]
+
+    def test_the_medium_line_places_a_region_with_no_config(self):
+        """The same tier as a recorder that is not recording, which leaves the same gap."""
+        assert "Config not enabled" in _rubric_line("medium")
+        # However it is worded, no other level may speak about Config.
+        claiming = [
+            level
+            for level in ("critical", "high", "medium", "low", "info")
+            if "Config" in _rubric_line(level)
+        ]
+
+        assert claiming == ["medium"]
+
+
+def _claiming(phrase: str) -> list[str]:
+    return [
+        level
+        for level in ("critical", "high", "medium", "low", "info")
+        if phrase in _rubric_line(level)
+    ]
+
+
+class TestAnAccountWithNoMultiRegionRecordIsCritical:
+    """`sec-cloudtrail-no-multiregion` had no line of its own. Once its description named the
+    single-region trail an account does have, 5 of 6 real reviews read it as the medium line's
+    trail that is missing controls, two levels under its draft."""
+
+    def test_the_critical_line_places_it_whatever_other_trails_exist(self):
+        assert _claiming("no multi-region CloudTrail trail recording any management events") == [
+            "critical"
+        ]
+        assert "single-region or data-events trail" in _rubric_line("critical")
+
+    def test_a_trail_that_is_missing_a_control_stays_medium(self):
+        assert _claiming("CloudTrail trail missing log file validation") == ["medium"]
+
+    def test_a_trail_that_records_only_writes_stays_medium(self):
+        """Without "any" above and this line, 10 of 12 real reviews graded a write-only trail
+        critical, where all 12 with the earlier prompt had graded it medium."""
+        assert _claiming("recording only read or only write management events") == ["medium"]
+
+
+class TestEveryDraftIsARubricBase:
+    """A scanner drafts the base its rubric line names, and a sensitive name is added in code on
+    both paths, so a line may not grade by the name itself (test_encryption.py and
+    test_data_exposure.py pin the grades both paths then show)."""
+
+    def test_s3_versioning_has_one_line_whatever_the_bucket_name(self):
+        assert _claiming("S3 missing versioning") == ["low"]
+        assert "sensitive-data signal" not in _rubric_line("low")
+
+    def test_rds_deletion_protection_has_one_line_whatever_the_tags(self):
+        assert _claiming("DeletionProtection") == ["medium"]
+        assert "regulated data" not in _rubric_line("high")
+
+    def test_rds_backups_off_and_short_retention_have_a_line_each(self):
+        """The old line, "RDS without backups", left a retention of 1 to 6 days to inference."""
+        assert _claiming("automated backups off (retention 0)") == ["high"]
+        assert _claiming("backup retention of 1 to 6 days") == ["medium"]
+        assert _claiming("RDS without backups") == []
+
+    def test_public_snapshots_and_public_data_bearing_policies_are_critical(self):
+        assert _claiming("EBS or RDS snapshots publicly restorable") == ["critical"]
+        assert _claiming("secret, queue, topic or file system public") == ["critical"]
+
+    def test_public_images_and_code_are_high(self):
+        assert _claiming("public AMIs") == ["high"]
+        assert _claiming("Lambda function, Lambda layer or ECR repository public") == ["high"]
+
+    def test_a_policy_shared_with_another_account_is_medium(self):
+        assert _claiming("shared with another account but not public") == ["medium"]

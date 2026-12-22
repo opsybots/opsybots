@@ -256,7 +256,7 @@ Mappings:
   # an upgrade is a stack update with the new version's template.
   Release:
     Opsybots:
-      Version: v1.5.0
+      Version: v1.6.0
   # The release profile version ARN per home region. The repository holds placeholders; the release
   # pipeline renders the pinned versions into the published copy (release engineering spec 4.5).
   RegionToSigningProfile:
@@ -1321,7 +1321,7 @@ Resources:
   # One deployment per release AND per DisableExecuteApiEndpoint setting: API Gateway applies that
   # setting, like every API change, only through a new deployment. make
   # sync-agents writes both ids and the stage's line from agents.manifest.json.
-  ApiDeploymentV1x5x0:
+  ApiDeploymentV1x6x0:
     Type: AWS::ApiGateway::Deployment
     Condition: KeepEndpoint
     DependsOn: [RootAny, ProxyAny, StaticGet, BrandGet, McpAny, McpAuthorizer, GatewayResponse4xx, GatewayResponse5xx, GatewayResponseUnauthorized, WebInvokePermission]
@@ -1331,7 +1331,7 @@ Resources:
         - "Opsybots ${Version}"
         - Version: !FindInMap [Release, Opsybots, Version]
 
-  ApiDeploymentV1x5x0Closed:
+  ApiDeploymentV1x6x0Closed:
     Type: AWS::ApiGateway::Deployment
     Condition: DisableEndpoint
     DependsOn: [RootAny, ProxyAny, StaticGet, BrandGet, McpAny, McpAuthorizer, GatewayResponse4xx, GatewayResponse5xx, GatewayResponseUnauthorized, WebInvokePermission]
@@ -1348,7 +1348,7 @@ Resources:
     Properties:
       RestApiId: !Ref Api
       StageName: app
-      DeploymentId: !If [DisableEndpoint, !Ref ApiDeploymentV1x5x0Closed, !Ref ApiDeploymentV1x5x0]
+      DeploymentId: !If [DisableEndpoint, !Ref ApiDeploymentV1x6x0Closed, !Ref ApiDeploymentV1x6x0]
       MethodSettings:
         - ResourcePath: /~1mcp
           HttpMethod: POST

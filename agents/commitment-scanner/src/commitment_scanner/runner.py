@@ -94,7 +94,7 @@ def run_account(
             inference_region = llm_metrics["inference_region"]
             llm_status = "reviewed"
         except Exception as e:
-            findings = candidates
+            findings = output_contract.bump_candidates(AGENT_ID, candidates)
             narrative = f"[LLM_FALLBACK: {type(e).__name__}]"
             tokens_in = tokens_out = 0
             model_cost = 0.0
@@ -136,7 +136,7 @@ def run_account(
                     )
             errors.append(ScannerResult(name="llm_review", findings=[], error=detail))
     else:
-        findings = candidates
+        findings = output_contract.bump_candidates(AGENT_ID, candidates)
         narrative = None
         tokens_in = tokens_out = 0
         model_cost = 0.0

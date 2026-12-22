@@ -4,18 +4,24 @@
 Unlike Cost Watchdog, IAM findings don't translate to a $/mo number, so the rubric is risk-based.
 
 Tiers:
-- critical: stale credentials with admin power, or root-account exposure (root keys, MFA disabled,
-  unrestricted external trust on a privileged role)
-- high:     standing risks on active human or privileged service principals — keys >365d, cross-account
-  trust without ExternalId, wildcard `*:*` on attached policies, MFA-less console users
-- medium:   stale users >90d (no admin), keys 180-365d, inline `*` policies on non-privileged roles,
-  unattached customer policies (cleanup), role unused >180d (non-admin)
+- critical: console users with admin power not signed in for over 90 days, or root-account
+  exposure (root keys, MFA disabled, unrestricted external trust on a privileged role)
+- high:     standing risks on active human or privileged service principals: access keys >365d on
+  admin principals, cross-account trust without ExternalId, wildcard `*:*` on attached policies,
+  MFA-less console users
+- medium:   console users without admin not signed in for over 90 days, access keys >180d on
+  non-admin principals (any age) and 180-365d on admin ones, inline `*` policies on non-privileged
+  roles, unattached customer policies (cleanup), roles unused >180d (admin-equivalent or not), a
+  weak or missing password policy, an old root signing certificate
 - low:      orphan virtual MFA devices, unused customer-managed policies <30d old, individual unused
   service-linked roles
 - info:     inventory snapshots (group maps, IdP inventory, SCP coverage)
 
-Compliance bump: any finding touching root, cross-account trust, or wildcard admin gets +1 severity
-(capped at critical) and `metadata.compliance_signal=true`. Applied AFTER the base rubric.
+Compliance bump: any finding touching root, cross-account trust, wildcard admin, the account
+password policy, or a stale credential with admin power gets +1 severity (capped at critical) and
+`metadata.compliance_signal=true`. Applied AFTER the base rubric, in output_contract, on a reviewed
+run and a fallback run alike, so these functions return the rubric line's BASE and nothing more:
+a draft above or below its line would show one grade with a review and another without.
 """
 
 from __future__ import annotations
@@ -31,40 +37,33 @@ def bump_severity_for_compliance_signal(base: Severity) -> Severity:
 
 
 def severity_for_key_age(days: int, *, on_admin_principal: bool = False) -> Severity:
-    """Access-key-age rubric. Admin principals get a one-level bump because of blast radius."""
-    if days >= 730:
-        base: Severity = "critical" if on_admin_principal else "high"
-    elif days >= 365:
-        base = "high" if on_admin_principal else "medium"
-    elif days >= 180:
-        base = "medium" if on_admin_principal else "low"
-    else:
-        base = "info"
-    return base
+    """Access-key-age BASE. Only an admin key past a year has a line above medium; the admin
+    compliance signal adds its band in code."""
+    if days < 180:
+        return "info"
+    if on_admin_principal and days >= 365:
+        return "high"
+    return "medium"
 
 
 def severity_for_stale_user(
     days_since_last_use: int | None, *, has_admin: bool = False
 ) -> Severity:
-    """Stale-user rubric. `None` means a console-enabled user has never logged in."""
+    """Stale-console-user BASE. `None` means a console-enabled user has never logged in.
+
+    An admin is critical from the 90th day, not by age: a dormant password that can do anything
+    is the compromise the rubric's critical line names, on day 91 as on day 900.
+    """
     d = days_since_last_use if days_since_last_use is not None else 10_000
-    if d >= 365:
-        return "high" if has_admin else "medium"
+    if d < 90:
+        return "info"
+    return "critical" if has_admin else "medium"
+
+
+def severity_for_stale_role(days_since_last_use: int | None) -> Severity:
+    """Unused-role BASE, admin-equivalent or not. Admin-ness is the compliance signal, added in
+    code; a base that counted it too is what the role finding's severity ceiling had to hold."""
+    d = days_since_last_use if days_since_last_use is not None else 10_000
     if d >= 180:
-        return "medium" if has_admin else "low"
-    if d >= 90:
-        return "low"
-    return "info"
-
-
-def severity_for_stale_role(
-    days_since_last_use: int | None, *, has_admin: bool = False
-) -> Severity:
-    d = days_since_last_use if days_since_last_use is not None else 10_000
-    if has_admin and d >= 90:
-        return "high"
-    if d >= 365:
         return "medium"
-    if d >= 180:
-        return "low"
     return "info"

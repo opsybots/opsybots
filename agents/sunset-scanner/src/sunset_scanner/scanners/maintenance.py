@@ -10,7 +10,7 @@ from opsybots_agents.refusals import skip_if_refused
 from opsybots_agents.schema import Finding, Severity
 
 from ..severity import base_severity
-from ._common import _candidate, signals_for
+from ._common import EC2_STOP_WARNING, _candidate, signals_for
 
 
 def _as_date(value) -> date | None:
@@ -195,6 +195,7 @@ def scan_ec2_scheduled_events(region: str, ec2, now: date | None = None) -> list
                     "allows, stop and start an instance with an EBS root volume to move it to a new "
                     "host, or replace the instance."
                 ),
+                rec_warning=EC2_STOP_WARNING,
                 tags=["ec2", "maintenance", "forced"],
                 metadata={
                     **signals_for(ids),

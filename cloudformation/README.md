@@ -135,3 +135,28 @@ with everything else. A stack created before those two groups existed also has
 `/aws/lambda/<prefix>-empty-findings-bucket` and `/aws/lambda/<prefix>-first-run-kickoff`, which
 Lambda created itself with no retention. Updating the stack does not remove them, and nothing writes
 to them afterwards; delete them yourself.
+
+### If a log group comes back after the delete
+
+Deleting a stack on v1.5.0 or earlier can leave a log group behind. Lambda delivers a function's last
+logs a little late, and up to that version the functions could create log groups, so a group
+CloudFormation had just deleted came back, with no retention and no stack owning it. A new stack with
+the same `ResourcePrefix` is then refused before it creates anything, with `NAME_CONFLICT_VALIDATION`
+and "Resource of type 'AWS::Logs::LogGroup' ... already exists". After v1.5.0 no function in the stack
+can create a log group, so update the stack before you delete it and none comes back.
+
+The two that come back are the helper functions', because deleting the stack is what runs them. Once
+the stack is gone (`DELETE_COMPLETE`), delete whichever of them is there, then create the stack again:
+
+    aws logs delete-log-group --region <launch-region> \
+      --log-group-name /aws/lambda/<prefix>-first-run-kickoff/stack
+    aws logs delete-log-group --region <launch-region> \
+      --log-group-name /aws/lambda/<prefix>-empty-findings-bucket/stack
+
+`ResourceNotFoundException` means that one did not come back. If you already tried to create the stack
+again, the refused attempt is still listed, in `ROLLBACK_COMPLETE` and holding nothing: delete that
+stack too, or its name is taken.
+
+An agent that was running while the stack was deleted could bring back its own group the same way; the
+refusal names it, and `/aws/lambda/<prefix>-<agent>` is deleted with the same command. Check that no
+other stack uses the prefix first: the same names belong to a stack that is still there.

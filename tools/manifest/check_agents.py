@@ -19,9 +19,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from gen_dashboard import render  # noqa: E402
 from gen_footprint import load_cfn, render as render_footprint  # noqa: E402
 from gen_practices import render_practices  # noqa: E402
-from gen_fixes import render_fixes  # noqa: E402
 from gen_template_version import render_template_version  # noqa: E402
-from fixes import load_fixes  # noqa: E402
 from manifest import Manifest, load_manifest  # noqa: E402
 from practices import load_practices, load_uncatalogued  # noqa: E402
 from env_contract import ENV_ABSENT_OK, reads_by_agent  # noqa: E402
@@ -290,7 +288,37 @@ def _apply_review_module_binding_reason(node: ast.stmt) -> str | None:
     return None
 
 
-def _output_contract_bindings(tree: ast.Module) -> tuple[set[str], set[str]]:
+def _is_contract_call(
+    node: ast.AST, function: str, module_aliases: set[str], bare_names: set[str]
+) -> bool:
+    """Whether `node` calls `function` of opsybots_agents.output_contract, by the module or by a
+    name bound to it (the two sets come from _output_contract_bindings)."""
+    if not isinstance(node, ast.Call):
+        return False
+    func = node.func
+    if isinstance(func, ast.Attribute):
+        base = func.value
+        return func.attr == function and isinstance(base, ast.Name) and base.id in module_aliases
+    return isinstance(func, ast.Name) and func.id in bare_names
+
+
+def _assigns_candidates_to_findings(node: ast.AST) -> bool:
+    if isinstance(node, ast.Assign):
+        targets = node.targets
+    elif isinstance(node, ast.AnnAssign):
+        targets = [node.target]
+    else:
+        return False
+    return (
+        isinstance(node.value, ast.Name)
+        and node.value.id == "candidates"
+        and any(isinstance(t, ast.Name) and t.id == "findings" for t in targets)
+    )
+
+
+def _output_contract_bindings(
+    tree: ast.Module, function: str = "apply_review"
+) -> tuple[set[str], set[str]]:
     """Scan runner.py's imports for the two shapes that legitimately reach the shared contract.
 
     Returns (module_aliases, bare_names):
@@ -300,7 +328,7 @@ def _output_contract_bindings(tree: ast.Module) -> tuple[set[str], set[str]]:
         binds the top-level `opsybots_agents` package, not `output_contract`, so it is not
         recognized here - no runner uses that shape).
       - bare_names: names bound directly to the function, via
-        `from opsybots_agents.output_contract import apply_review [as X]`.
+        `from opsybots_agents.output_contract import <function> [as X]`.
     """
     module_aliases: set[str] = set()
     bare_names: set[str] = set()
@@ -312,7 +340,7 @@ def _output_contract_bindings(tree: ast.Module) -> tuple[set[str], set[str]]:
                         module_aliases.add(alias.asname or alias.name)
             elif node.module == "opsybots_agents.output_contract":
                 for alias in node.names:
-                    if alias.name == "apply_review":
+                    if alias.name == function:
                         bare_names.add(alias.asname or alias.name)
         elif isinstance(node, ast.Import):
             for alias in node.names:
@@ -1031,21 +1059,6 @@ def run_checks(repo_root: Path, *, online: bool = False, head_status=_http_head_
                     "tools/dashboard/lib/practices.generated.ts is stale - run `make sync-agents`"
                 )
 
-    # Check 2d: remediation-catalog codegen currency. Same skip rule as Checks 2, 2b and 2c.
-    # Without it a catalog edit silently leaves every finding showing the previous fix text.
-    fx_path = repo_root / "tools" / "dashboard" / "lib" / "fixes.generated.ts"
-    if fx_path.exists():
-        try:
-            fixes_catalog = load_fixes(repo_root / "tools" / "manifest" / "fixes.json")
-        except (ValueError, OSError) as e:
-            problem = "missing" if isinstance(e, FileNotFoundError) else "invalid"
-            errors.append(f"tools/manifest/fixes.json is {problem}: {e}")
-        else:
-            if fx_path.read_text() != render_fixes(fixes_catalog):
-                errors.append(
-                    "tools/dashboard/lib/fixes.generated.ts is stale - run `make sync-agents`"
-                )
-
     # Check 3: structural completeness (bidirectional) + CFN block presence + unpublished-default rule
     cfn_path = repo_root / "cloudformation" / "opsybots-onboarding.yaml"
     cfn = cfn_path.read_text() if cfn_path.exists() else ""
@@ -1410,7 +1423,11 @@ def run_checks(repo_root: Path, *, online: bool = False, head_status=_http_head_
     #       or another agent's id. MAX_DELTA is keyed by agent_id, so the wrong id silently
     #       widens or narrows that agent's severity clamp band; no test catches this because
     #       the run still completes and produces plausible-looking output.
-    # All three parse with `ast` rather than matching text: a grep for a setting's name has
+    #   8d: every agent's runner calls bump_candidates and never assigns `findings = candidates`.
+    #       A scanner's warning is left out of every dump and only apply_review and
+    #       bump_candidates append it, so a fallback or no-model path that stores the raw
+    #       candidates loses the warning without a trace.
+    # All four parse with `ast` rather than matching text: a grep for a setting's name has
     # already been fooled once in this repo by a COMMENT that merely mentions it (see Check 6).
     llm_agents = [a for a in m.agents if a.uses_bedrock]
 
@@ -1493,6 +1510,26 @@ def run_checks(repo_root: Path, *, online: bool = False, head_status=_http_head_
                     f"is not its own AGENT_ID constant ({got}); this silently mis-binds the "
                     "severity clamp band to another agent's MAX_DELTA"
                 )
+
+    for a in llm_agents:
+        runner_py = repo_root / "agents" / a.id / "src" / a.package / "runner.py"
+        if not runner_py.exists():
+            continue  # 8c reports it
+        runner_tree = ast.parse(runner_py.read_text())
+        module_aliases, bare_names = _output_contract_bindings(runner_tree, "bump_candidates")
+        if not any(
+            _is_contract_call(node, "bump_candidates", module_aliases, bare_names)
+            for node in ast.walk(runner_tree)
+        ):
+            errors.append(
+                f"check 8d: {a.id} runner.py never calls bump_candidates from "
+                "opsybots_agents.output_contract; a run without a review would lose every warning"
+            )
+        if any(_assigns_candidates_to_findings(node) for node in ast.walk(runner_tree)):
+            errors.append(
+                f"check 8d: {a.id} runner.py has `findings = candidates`; use "
+                "output_contract.bump_candidates(AGENT_ID, candidates), which adds each warning"
+            )
 
     # Check 9: an AWS call that botocore knows how to paginate must be made through a paginator.
     # Eight agents were calling 25 list/describe operations single-shot and silently keeping only

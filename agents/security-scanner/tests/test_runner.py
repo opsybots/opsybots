@@ -69,8 +69,20 @@ def _finding(finding_id: str = "sec-fake-guardduty", severity: str = "high") -> 
 def test_run_records_a_check_per_planned_scan(monkeypatch, fake_session):
     run, _ = runner.run_region("000000000000", "us-east-1", use_llm=False, session=fake_session)
     assert run.checks is not None
-    plan = runner._build_plan("us-east-1", fake_session)
+    plan = runner._build_plan("us-east-1", fake_session, "000000000000")
     assert {c.name for c in run.checks} == {p.name for p in plan}
+
+
+def test_the_cloudtrail_scan_is_told_which_account_it_scans(monkeypatch, fake_session):
+    """It tells the account's own trails from an organization trail by the account in the ARN."""
+    seen = []
+    monkeypatch.setattr(
+        runner.scanners,
+        "scan_cloudtrail_posture",
+        lambda region, ct, account_id: seen.append((region, account_id)) or [],
+    )
+    runner.run_region("000000000000", "us-east-1", use_llm=False, session=fake_session)
+    assert seen == [("us-east-1", "000000000000")]
 
 
 def test_a_scanner_that_throws_is_recorded_as_an_error_check(monkeypatch, fake_session):

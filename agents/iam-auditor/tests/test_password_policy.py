@@ -71,3 +71,26 @@ def test_reuse_prevention_absent_flags_even_with_good_length_and_classes():
     assert len(findings) == 1
     issues = findings[0].evidence.raw["issues"]
     assert any("reuse prevention" in i for i in issues)
+
+
+def test_a_missing_policy_is_graded_like_a_weak_one_with_the_model_unavailable():
+    """With no policy the AWS default applies, and a custom policy can be weaker than that.
+
+    Without a review the compliance signal raises the DRAFT, so a draft one level above the weak
+    policy's showed critical on a fallback run and high on a reviewed one (#933).
+    """
+    from iam_auditor.scanners import scan_password_policy, IamContext
+    from opsybots_agents.output_contract import bump_candidates
+
+    missing = IamContext(account_id="111111111111")
+    missing.password_policy = None
+    weak = IamContext(account_id="111111111111")
+    weak.password_policy = _pol(MinimumPasswordLength=8)
+
+    candidates = [*scan_password_policy(missing), *scan_password_policy(weak)]
+
+    assert [f.finding_id for f in candidates] == [
+        "iam-password-policy-missing",
+        "iam-password-policy-weak",
+    ]
+    assert [f.severity for f in bump_candidates("iam-auditor", candidates)] == ["high", "high"]

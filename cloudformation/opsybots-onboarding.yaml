@@ -98,7 +98,7 @@ Parameters:
     Description: Names every resource; findings bucket is <prefix>-agent-findings.
   ArtifactVersion:
     Type: String
-    Default: v1.4.0
+    Default: v1.6.0
     Description: Pinned agent artifact version under s3://opsybots-artifacts-<region>/agents/.
   OrgContext:
     Type: String
@@ -331,13 +331,20 @@ Resources:
           - Effect: Allow
             Principal: { Service: lambda.amazonaws.com }
             Action: "sts:AssumeRole"
-      ManagedPolicyArns:
-        - arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole
       Policies:
         - PolicyName: empty-bucket
           PolicyDocument:
             Version: "2012-10-17"
             Statement:
+              # Its own log group and no other, and never logs:CreateLogGroup, for every function in this
+              # template. Lambda delivers logs late, so with that permission (AWS's
+              # AWSLambdaBasicExecutionRole grants it) a function that ran while the stack was being
+              # deleted brings its log group back after CloudFormation deleted it, and the next stack
+              # with this ResourcePrefix is refused because the name is taken.
+              - Sid: WriteOwnLogs
+                Effect: Allow
+                Action: ["logs:CreateLogStream", "logs:PutLogEvents"]
+                Resource: !Sub "arn:aws:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/${ResourcePrefix}-empty-findings-bucket/stack:*"
               - Effect: Allow
                 Action: ["s3:ListBucket", "s3:ListBucketVersions"]
                 Resource: !GetAtt FindingsBucket.Arn
@@ -524,13 +531,15 @@ Resources:
           - Effect: Allow
             Principal: { Service: lambda.amazonaws.com }
             Action: "sts:AssumeRole"
-      ManagedPolicyArns:
-        - arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole
       Policies:
         - PolicyName: scan
           PolicyDocument:
             Version: "2012-10-17"
             Statement:
+              - Sid: WriteOwnLogs
+                Effect: Allow
+                Action: ["logs:CreateLogStream", "logs:PutLogEvents"]
+                Resource: !Sub "arn:aws:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/${ResourcePrefix}-cost-watchdog:*"
               - Sid: ReadInfra
                 Effect: Allow
                 Resource: "*"
@@ -720,13 +729,15 @@ Resources:
           - Effect: Allow
             Principal: { Service: lambda.amazonaws.com }
             Action: "sts:AssumeRole"
-      ManagedPolicyArns:
-        - arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole
       Policies:
         - PolicyName: scan
           PolicyDocument:
             Version: "2012-10-17"
             Statement:
+              - Sid: WriteOwnLogs
+                Effect: Allow
+                Action: ["logs:CreateLogStream", "logs:PutLogEvents"]
+                Resource: !Sub "arn:aws:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/${ResourcePrefix}-iam-auditor:*"
               - Sid: ReadIam
                 Effect: Allow
                 Resource: "*"
@@ -861,13 +872,15 @@ Resources:
           - Effect: Allow
             Principal: { Service: lambda.amazonaws.com }
             Action: "sts:AssumeRole"
-      ManagedPolicyArns:
-        - arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole
       Policies:
         - PolicyName: scan
           PolicyDocument:
             Version: "2012-10-17"
             Statement:
+              - Sid: WriteOwnLogs
+                Effect: Allow
+                Action: ["logs:CreateLogStream", "logs:PutLogEvents"]
+                Resource: !Sub "arn:aws:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/${ResourcePrefix}-security-scanner:*"
               - Sid: ReadDetection
                 Effect: Allow
                 Resource: "*"
@@ -1060,13 +1073,15 @@ Resources:
           - Effect: Allow
             Principal: { Service: lambda.amazonaws.com }
             Action: "sts:AssumeRole"
-      ManagedPolicyArns:
-        - arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole
       Policies:
         - PolicyName: scan
           PolicyDocument:
             Version: "2012-10-17"
             Statement:
+              - Sid: WriteOwnLogs
+                Effect: Allow
+                Action: ["logs:CreateLogStream", "logs:PutLogEvents"]
+                Resource: !Sub "arn:aws:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/${ResourcePrefix}-drift-watcher:*"
               - Sid: ReadInventory
                 Effect: Allow
                 Action: "tag:GetResources"
@@ -1173,13 +1188,15 @@ Resources:
           - Effect: Allow
             Principal: { Service: lambda.amazonaws.com }
             Action: "sts:AssumeRole"
-      ManagedPolicyArns:
-        - arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole
       Policies:
         - PolicyName: scan
           PolicyDocument:
             Version: "2012-10-17"
             Statement:
+              - Sid: WriteOwnLogs
+                Effect: Allow
+                Action: ["logs:CreateLogStream", "logs:PutLogEvents"]
+                Resource: !Sub "arn:aws:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/${ResourcePrefix}-reliability-scanner:*"
               - Sid: ReadResilience
                 Effect: Allow
                 Resource: "*"
@@ -1324,13 +1341,15 @@ Resources:
           - Effect: Allow
             Principal: { Service: lambda.amazonaws.com }
             Action: "sts:AssumeRole"
-      ManagedPolicyArns:
-        - arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole
       Policies:
         - PolicyName: scan
           PolicyDocument:
             Version: "2012-10-17"
             Statement:
+              - Sid: WriteOwnLogs
+                Effect: Allow
+                Action: ["logs:CreateLogStream", "logs:PutLogEvents"]
+                Resource: !Sub "arn:aws:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/${ResourcePrefix}-threat-scanner:*"
               - Sid: ReadDetectors
                 Effect: Allow
                 Resource: "*"
@@ -1458,13 +1477,15 @@ Resources:
           - Effect: Allow
             Principal: { Service: lambda.amazonaws.com }
             Action: "sts:AssumeRole"
-      ManagedPolicyArns:
-        - arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole
       Policies:
         - PolicyName: scan
           PolicyDocument:
             Version: "2012-10-17"
             Statement:
+              - Sid: WriteOwnLogs
+                Effect: Allow
+                Action: ["logs:CreateLogStream", "logs:PutLogEvents"]
+                Resource: !Sub "arn:aws:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/${ResourcePrefix}-performance-scanner:*"
               # Read-only performance surface: Describe*/List*/Get* + CloudWatch metric reads only.
               # Scoped to exactly the actions the 10 scanners call today. The v2 ALB-caching check
               # will add elasticloadbalancing:DescribeLoadBalancers when it ships.
@@ -1523,8 +1544,11 @@ Resources:
                   - "compute-optimizer:GetECSServiceRecommendations"
                   - "compute-optimizer:GetRDSDatabaseRecommendations"
               # API Gateway authorizes every management read as apigateway:GET, so the resource
-              # path is the only scope it has. apigw_stage_no_caching calls GetRestApis and
-              # GetStages and nothing else: these are their two resource types (RestApis, Stages).
+              # path is the only scope it has. apigw_stage_no_caching calls GetRestApis, GetStages
+              # and GetResources and nothing else: these are their three resource types (RestApis,
+              # Stages, Resources). GetResources answers with each method's whole integration,
+              # static header values and mapping templates included; the scanner reads its type,
+              # transfer mode and URI, to leave out a stage no cache could help, and stores none.
               # The Region is a wildcard because one function scans every Region in REGIONS.
               # A trailing "*" or a bare /restapis/* would reopen exports and SDKs.
               - Sid: ReadApiGatewayStages
@@ -1532,6 +1556,7 @@ Resources:
                 Action: "apigateway:GET"
                 Resource:
                   - "arn:aws:apigateway:*::/restapis"
+                  - "arn:aws:apigateway:*::/restapis/*/resources"
                   - "arn:aws:apigateway:*::/restapis/*/stages"
               - Sid: STSGetCaller
                 Effect: Allow
@@ -1649,13 +1674,15 @@ Resources:
           - Effect: Allow
             Principal: { Service: lambda.amazonaws.com }
             Action: "sts:AssumeRole"
-      ManagedPolicyArns:
-        - arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole
       Policies:
         - PolicyName: scan
           PolicyDocument:
             Version: "2012-10-17"
             Statement:
+              - Sid: WriteOwnLogs
+                Effect: Allow
+                Action: ["logs:CreateLogStream", "logs:PutLogEvents"]
+                Resource: !Sub "arn:aws:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/${ResourcePrefix}-commitment-scanner:*"
               - Sid: ReadCommitments
                 Effect: Allow
                 Resource: "*"
@@ -1778,13 +1805,15 @@ Resources:
           - Effect: Allow
             Principal: { Service: lambda.amazonaws.com }
             Action: "sts:AssumeRole"
-      ManagedPolicyArns:
-        - arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole
       Policies:
         - PolicyName: scan
           PolicyDocument:
             Version: "2012-10-17"
             Statement:
+              - Sid: WriteOwnLogs
+                Effect: Allow
+                Action: ["logs:CreateLogStream", "logs:PutLogEvents"]
+                Resource: !Sub "arn:aws:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/${ResourcePrefix}-sunset-scanner:*"
               - Sid: ReadCurrency
                 Effect: Allow
                 Resource: "*"
@@ -1925,13 +1954,15 @@ Resources:
           - Effect: Allow
             Principal: { Service: lambda.amazonaws.com }
             Action: "sts:AssumeRole"
-      ManagedPolicyArns:
-        - arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole
       Policies:
         - PolicyName: scan
           PolicyDocument:
             Version: "2012-10-17"
             Statement:
+              - Sid: WriteOwnLogs
+                Effect: Allow
+                Action: ["logs:CreateLogStream", "logs:PutLogEvents"]
+                Resource: !Sub "arn:aws:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/${ResourcePrefix}-quantum-scanner:*"
               - Sid: ReadCryptoPosture
                 Effect: Allow
                 Resource: "*"
@@ -2095,8 +2126,6 @@ Resources:
           - Effect: Allow
             Principal: { Service: lambda.amazonaws.com }
             Action: "sts:AssumeRole"
-      ManagedPolicyArns:
-        - arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole
       Policies:
         # The handler invokes whatever TargetFunctionArn its custom-resource payload names, so
         # this grant is the only bound on what it can reach. Explicit per agent for the reason
@@ -2105,6 +2134,10 @@ Resources:
           PolicyDocument:
             Version: "2012-10-17"
             Statement:
+              - Sid: WriteOwnLogs
+                Effect: Allow
+                Action: ["logs:CreateLogStream", "logs:PutLogEvents"]
+                Resource: !Sub "arn:aws:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/${ResourcePrefix}-first-run-kickoff/stack:*"
               - Effect: Allow
                 Action: "lambda:InvokeFunction"
                 Resource:

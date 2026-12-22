@@ -81,6 +81,7 @@ def scan_compute_optimizer_underprovisioned(region: str, compute_optimizer) -> l
                     "Move each resource up to the Compute Optimizer recommended size to restore "
                     "headroom; confirm the load is legitimate and not a runaway before scaling up."
                 ),
+                rec_warning=compute_optimizer_module.RESIZE_WARNINGS.get(rtype),
                 tags=[
                     "right-sizing",
                     "source:compute-optimizer",

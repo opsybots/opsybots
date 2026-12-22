@@ -54,9 +54,8 @@ def scan_rds_backups(region: str, rds) -> list[Finding]:
             short.append(entry)
     for cl in clusters:
         # Neptune and DocumentDB clusters come back from DescribeDBClusters too. Their backup
-        # posture is real, but this finding's remediation is written in Amazon RDS console and
-        # `aws rds` CLI terms, and neither exists for those engines: they have their own
-        # consoles and their own `aws neptune` / `aws docdb` namespaces.
+        # posture is real, but this finding's recommendation names `aws rds` commands, and
+        # those engines have their own (`aws neptune` / `aws docdb`).
         if str(cl.get("Engine", "")) in ("neptune", "docdb"):
             continue
         ret = cl.get("BackupRetentionPeriod", 0) or 0
@@ -89,10 +88,10 @@ def scan_rds_backups(region: str, rds) -> list[Finding]:
                 evidence_raw=disabled,
                 rec_summary=(
                     "Set a BackupRetentionPeriod of at least 7 days (modify-db-instance / "
-                    "modify-db-cluster) in a maintenance window, since turning automated backups on "
-                    "from 0 briefly takes the instance offline; enable Multi-AZ and deletion "
+                    "modify-db-cluster) in a maintenance window; enable Multi-AZ and deletion "
                     "protection on production stores too."
                 ),
+                rec_warning="Turning automated backups on briefly takes the instance offline.",
                 tags=["rds", "backups", "recoverability"],
                 metadata=RDS_BACKUPS_DISABLED.with_ceiling(signals_for(ids)),
             )

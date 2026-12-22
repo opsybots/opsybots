@@ -40,8 +40,7 @@ def test_rds_multi_az_and_aurora_skipped():
 def test_rds_neptune_and_docdb_instances_are_skipped():
     """DescribeDBInstances also returns Neptune and DocumentDB instances, and for both engines
     the availability posture is the cluster's. Flagging them produced a finding whose
-    remediation names an RDS console page and an `aws rds` command that do not exist for
-    either service."""
+    recommendation names `aws rds` commands, when those engines have their own."""
     from reliability_scanner.scanners import scan_rds_multi_az
 
     rds = _FakeRDS(

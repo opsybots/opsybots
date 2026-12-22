@@ -8,6 +8,7 @@ import inspect
 
 from opsybots_agents import output_contract, resource_audit
 from opsybots_agents.output_contract import (
+    bump_candidates,
     CONTRACT_RULES,
     RETIRED_RULES,
     DEFAULT_MAX_DELTA,
@@ -435,6 +436,7 @@ def candidate(
     severity: str = "medium",
     tags: list[str] | None = None,
     metadata: dict | None = None,
+    warning: str | None = None,
 ) -> Finding:
     return Finding(
         finding_id=finding_id,
@@ -444,7 +446,7 @@ def candidate(
         resource=Resource(type="aws:ec2:volume", ids=["vol-1"]),
         evidence=Evidence(),
         recommendation=Recommendation(
-            summary="draft", confidence="high", action_type="manual_review"
+            summary="draft", warning=warning, confidence="high", action_type="manual_review"
         ),
         tags=["draft-tag"] if tags is None else tags,
         metadata=metadata,
@@ -1274,3 +1276,94 @@ def test_the_bump_table_is_well_formed():
     for agent_id, (signals, cap) in output_contract.SIGNAL_BUMPS.items():
         assert signals, f"{agent_id} has an empty signal set"
         assert cap in RANK, f"{agent_id} has an unknown cap {cap!r}"
+
+
+# --- the warning, added after the review ------------------------------------------------------
+
+_WARNING = "Deleting it loses its data."
+
+
+def _warned(finding_id: str = "f1", **kwargs) -> Finding:
+    return candidate(finding_id, warning=_WARNING, **kwargs)
+
+
+def _stored(findings: list[Finding]) -> list[tuple[str, str | None]]:
+    return [(f.recommendation.summary, f.recommendation.warning) for f in findings]
+
+
+@pytest.mark.parametrize(
+    "wording, stored",
+    [
+        ("Do the thing.", f"Do the thing. {_WARNING}"),
+        ("Do the thing", f"Do the thing. {_WARNING}"),
+        ("Do the thing!", f"Do the thing! {_WARNING}"),
+        ("Is it needed?", f"Is it needed? {_WARNING}"),
+    ],
+)
+def test_the_warning_follows_the_model_wording(wording, stored):
+    r = FakeReview(finding_reviews=[FakeItem("f1", recommendation_summary=wording)])
+    out = apply_review("cost-watchdog", [_warned()], r)
+    assert _stored(out.findings) == [(stored, None)]
+    assert out.violations == {}
+
+
+def test_a_rejected_wording_stores_the_draft_and_the_warning():
+    r = FakeReview(
+        finding_reviews=[FakeItem("f1", recommendation_summary="Saves $9,001/mo, act now.")]
+    )
+    out = apply_review("cost-watchdog", [_warned()], r)
+    assert _stored(out.findings) == [(f"draft. {_WARNING}", None)]
+
+
+@pytest.mark.parametrize("tags", [["draft-tag"], ["coverage"]], ids=["unpinned", "pinned"])
+def test_a_candidate_with_no_verdict_stores_the_draft_and_the_warning(tags):
+    out = apply_review("threat-scanner", [_warned(tags=tags)], FakeReview())
+    assert _stored(out.findings) == [(f"draft. {_WARNING}", None)]
+
+
+def test_a_pinned_candidate_with_a_verdict_gets_the_warning():
+    r = FakeReview(finding_reviews=[FakeItem("f1")])
+    out = apply_review("threat-scanner", [_warned(tags=["coverage"])], r)
+    assert _stored(out.findings) == [(f"Do the thing. {_WARNING}", None)]
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {},
+        {"tags": ["coverage"], "metadata": {"prod_signal": True}},
+        {"metadata": {"prod_signal": True}},
+        {"severity": "critical", "metadata": {"prod_signal": True}},
+    ],
+    ids=["no-signal", "pinned", "bumped", "already-at-the-top"],
+)
+def test_bump_candidates_adds_the_warning_once(kwargs):
+    once = bump_candidates("threat-scanner", [_warned(**kwargs)])
+    assert _stored(once) == [(f"draft. {_WARNING}", None)]
+    assert _stored(bump_candidates("threat-scanner", once)) == _stored(once)
+
+
+def test_adding_the_warning_does_not_change_the_candidates_passed_in():
+    candidates = [_warned("f1", metadata={"prod_signal": True}), _warned("f2")]
+    apply_review("threat-scanner", candidates, FakeReview(finding_reviews=[FakeItem("f1")]))
+    bump_candidates("threat-scanner", candidates)
+    assert _stored(candidates) == [("draft", _WARNING)] * 2
+
+
+def test_a_dump_never_contains_the_warning():
+    before = _warned()
+    (after,) = bump_candidates("cost-watchdog", [before])
+    for finding in (before, after):
+        assert "warning" not in finding.model_dump()["recommendation"]
+        assert '"warning"' not in finding.model_dump_json()
+    assert _WARNING not in before.model_dump_json()
+
+
+@pytest.mark.parametrize("wording", ["", "  \n "], ids=["empty", "white-space"])
+@pytest.mark.parametrize(
+    "warning, stored", [(None, "draft"), (_WARNING, f"draft. {_WARNING}")], ids=["plain", "warned"]
+)
+def test_an_empty_wording_keeps_the_draft(wording, warning, stored):
+    r = FakeReview(finding_reviews=[FakeItem("f1", recommendation_summary=wording)])
+    out = apply_review("cost-watchdog", [candidate("f1", warning=warning)], r)
+    assert _stored(out.findings) == [(stored, None)]

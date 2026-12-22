@@ -15,6 +15,12 @@ from ._common import candidate, is_data_unavailable, parse_money
 # Report an opportunity only when the conservative (1yr no-upfront) monthly saving clears this.
 COVERAGE_FLOOR_USD = 10.0
 
+# The warning on every offer that includes a Savings Plan and no Reserved Instance.
+_SAVINGS_PLAN_WARNING = (
+    "A Savings Plan cannot be canceled. Only one of $100 an hour or less can be returned, within "
+    "7 days of purchase and in the same calendar month."
+)
+
 # (program_key, human label, SavingsPlansType)
 _SP_PROGRAMS = [
     ("compute-sp", "Compute Savings Plan", "COMPUTE_SP"),
@@ -70,6 +76,7 @@ def scan_savings_plans_coverage(ce) -> list[Finding]:
                     f"Purchase a {label} (1yr no-upfront about ${hourly:.2f}/hr) to cover "
                     f"steady-state usage; weigh the 3-year option for a deeper discount."
                 ),
+                rec_warning=_SAVINGS_PLAN_WARNING,
                 tags=["savings-plan", "under-coverage"],
                 metadata={
                     "one_year_monthly_savings_usd": round(floor_monthly, 2),
@@ -194,16 +201,23 @@ def scan_database_coverage(ce) -> list[Finding]:
             "flexible across engines and database services); the two cannot cover the same "
             "workload."
         )
+        warning = (
+            "Neither a Reserved Instance nor a Savings Plan can be canceled. Only a Savings Plan "
+            "of $100 an hour or less can be returned, within 7 days of purchase and in the same "
+            "calendar month."
+        )
     elif has_ri:
         rec = (
             "Purchase RDS Reserved Instances (1yr no-upfront) for steady-state databases; "
             "weigh the 3-year option for a deeper discount."
         )
+        warning = "A Reserved Instance cannot be canceled."
     else:
         rec = (
             f"Purchase a Database Savings Plan (1yr no-upfront about ${sp_hourly:.2f}/hr) to "
             f"cover steady-state database usage."
         )
+        warning = _SAVINGS_PLAN_WARNING
 
     ids = (["Amazon Relational Database Service"] if has_ri else []) + (
         ["DATABASE_SP"] if has_sp else []
@@ -238,6 +252,7 @@ def scan_database_coverage(ce) -> list[Finding]:
                 "database_savings_plan": {"one_year_no_upfront": sp_summary},
             },
             rec_summary=rec,
+            rec_warning=warning,
             tags=tags,
             metadata={
                 "counted_option": counted_option,

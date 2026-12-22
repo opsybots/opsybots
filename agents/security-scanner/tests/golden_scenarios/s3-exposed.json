@@ -2,7 +2,7 @@
   "account": "s3-exposed",
   "region": "us-east-1",
   "checks": ["s3_posture"],
-  "why": "An account whose partner-exports-prod bucket has a public bucket policy, which its public access block lets through (BlockPublicPolicy and RestrictPublicBuckets off), and whose patient-records-prod bucket answers GetBucketEncryption with ServerSideEncryptionConfigurationNotFoundError. AWS has applied default encryption to every bucket since January 2023, so a real bucket is unlikely to give that answer now; it is kept to measure sec-s3-no-default-encryption, a check that still ships, and whether that check should stay is a separate issue. The PHI-adjacent name is on the unencrypted bucket, so sec-s3-no-default-encryption takes its PHI path; the public bucket's name is neutral, so its two findings (the public policy, and the block that let it through) are graded on the policy alone. Versioning is on and every bucket logs to access-logs-prod, which logs into itself under its own prefix (AWS allows a bucket to be its own log target), so no other S3 finding fires.",
+  "why": "An account whose partner-exports-prod bucket has a public bucket policy, which its public access block lets through (BlockPublicPolicy and RestrictPublicBuckets off), and whose patient-records-prod bucket accepts uploads encrypted with customer-provided keys: someone turned SSE-C on for it (BlockedEncryptionTypes NONE), while the other two keep AWS's default since April 2026, which blocks it. The PHI-adjacent name is on the bucket that accepts SSE-C, so sec-s3-sse-c-allowed takes its PHI path; the public bucket's name is neutral, so its two findings (the public policy, and the block that let it through) are graded on the policy alone. patient-records-prod never had versioning turned on (GetBucketVersioning answers with no Status), so sec-s3-no-versioning takes the same PHI path. The other two buckets are versioned, and every bucket logs to access-logs-prod, which logs into itself under its own prefix (AWS allows a bucket to be its own log target), so no other S3 finding fires.",
   "responses": {
     "s3": {
       "list_buckets": {
@@ -74,7 +74,8 @@
                 "Rules": [
                   {
                     "ApplyServerSideEncryptionByDefault": {"SSEAlgorithm": "AES256"},
-                    "BucketKeyEnabled": false
+                    "BucketKeyEnabled": false,
+                    "BlockedEncryptionTypes": {"EncryptionType": ["SSE-C"]}
                   }
                 ]
               }
@@ -87,7 +88,8 @@
                 "Rules": [
                   {
                     "ApplyServerSideEncryptionByDefault": {"SSEAlgorithm": "AES256"},
-                    "BucketKeyEnabled": false
+                    "BucketKeyEnabled": false,
+                    "BlockedEncryptionTypes": {"EncryptionType": ["SSE-C"]}
                   }
                 ]
               }
@@ -95,15 +97,26 @@
           },
           {
             "params": {"Bucket": "patient-records-prod"},
-            "error": {
-              "Code": "ServerSideEncryptionConfigurationNotFoundError",
-              "Message": "The server side encryption configuration was not found"
+            "response": {
+              "ServerSideEncryptionConfiguration": {
+                "Rules": [
+                  {
+                    "ApplyServerSideEncryptionByDefault": {"SSEAlgorithm": "AES256"},
+                    "BucketKeyEnabled": false,
+                    "BlockedEncryptionTypes": {"EncryptionType": ["NONE"]}
+                  }
+                ]
+              }
             }
           }
         ]
       },
       "get_bucket_versioning": {
-        "response": {"Status": "Enabled"}
+        "match": [
+          {"params": {"Bucket": "access-logs-prod"}, "response": {"Status": "Enabled"}},
+          {"params": {"Bucket": "partner-exports-prod"}, "response": {"Status": "Enabled"}},
+          {"params": {"Bucket": "patient-records-prod"}, "response": {}}
+        ]
       },
       "get_bucket_logging": {
         "match": [

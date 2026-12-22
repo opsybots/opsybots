@@ -5,6 +5,7 @@ import json
 
 from botocore.exceptions import ClientError
 
+from opsybots_agents.compute_optimizer import RESIZE_WARNINGS
 from opsybots_agents.refusals import skip_if_refused
 from opsybots_agents.schema import Finding
 
@@ -89,6 +90,7 @@ def scan_rds_cpu_saturation(
                 "Scale up one instance class or add an Aurora read replica to shed read load; "
                 "confirm the workload is not runaway before resizing."
             ),
+            rec_warning=RESIZE_WARNINGS["rds"],
             tags=["rds", "cpu", "saturation"],
             metadata=RDS_CPU_SATURATION.with_ceiling(prod_signal_for(ids)),
         )
@@ -391,8 +393,12 @@ def scan_ec2_burst_credit_exhaustion(
             evidence_raw=starved,
             rec_summary=(
                 "Enable unlimited credits, which needs no restart, or for sustained-CPU workloads "
-                "move to a larger or non-burstable instance type, which requires stopping the "
-                "instance."
+                "move to a larger or non-burstable instance type."
+            ),
+            rec_warning=(
+                "Changing the instance type requires stopping the instance, which releases its "
+                "public IP address unless that is an Elastic IP. If the instance belongs to an Auto "
+                "Scaling group, the group may terminate it when it stops and launch a replacement."
             ),
             tags=["ec2", "burstable", "saturation"],
             metadata=EC2_BURST_CREDIT.with_ceiling(prod_signal_for(names, tags_by_name)),

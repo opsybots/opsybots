@@ -51,6 +51,7 @@ def _candidate(
     evidence_query: str,
     evidence_raw: Any,
     rec_summary: str,
+    rec_warning: str | None = None,
     confidence: str = "high",
     action_type: str = "manual_review",
     tags: list[str] | None = None,
@@ -65,6 +66,7 @@ def _candidate(
         evidence=Evidence(query=evidence_query, raw=evidence_raw),
         recommendation=Recommendation(
             summary=rec_summary,
+            warning=rec_warning,
             estimated_impact_usd_monthly=None,
             confidence=confidence,
             action_type=action_type,

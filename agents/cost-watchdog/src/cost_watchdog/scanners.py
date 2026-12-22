@@ -31,6 +31,7 @@ def _candidate(
     evidence_query: str,
     evidence_raw,
     rec_summary: str,
+    rec_warning: str | None = None,
     impact_usd_monthly: float,
     confidence: str = "high",
     action_type: str = "manual_review",
@@ -46,6 +47,7 @@ def _candidate(
         evidence=Evidence(query=evidence_query, raw=evidence_raw),
         recommendation=Recommendation(
             summary=rec_summary,
+            warning=rec_warning,
             estimated_impact_usd_monthly=impact_usd_monthly,
             confidence=confidence,
             action_type=action_type,
@@ -180,6 +182,12 @@ def scan_orphan_snapshots(region: str, ec2, age_days: int = 365) -> list[Finding
 
 # --------------------- EIP ---------------------
 
+# Both the EIP finding and the NAT gateway finding ask for an address to be released.
+_RELEASED_ADDRESS_WARNING = (
+    "A released Elastic IP address may not come back, so check that no DNS record or allowlist "
+    "still uses it."
+)
+
 
 def scan_unassociated_eips(region: str, ec2) -> list[Finding]:
     addrs = ec2.describe_addresses()["Addresses"]
@@ -214,6 +222,7 @@ def scan_unassociated_eips(region: str, ec2) -> list[Finding]:
                 for a in idle
             ],
             rec_summary="Release any EIPs no longer needed. If retained for future use, document the reason via tag.",
+            rec_warning=_RELEASED_ADDRESS_WARNING,
             impact_usd_monthly=-round(monthly, 2),
             tags=["waste", "eip", "quick-win"],
         )
@@ -402,6 +411,7 @@ def scan_idle_nat_gateways(region: str, ec2, cloudwatch, lookback_days: int = 7)
                 "and release its Elastic IP if nothing else needs it, since deleting the gateway "
                 "does not release the address."
             ),
+            rec_warning=_RELEASED_ADDRESS_WARNING,
             impact_usd_monthly=-round(monthly, 2),
             confidence="medium",
             tags=["waste", "nat-gateway"],
@@ -410,6 +420,12 @@ def scan_idle_nat_gateways(region: str, ec2, cloudwatch, lookback_days: int = 7)
 
 
 # --------------------- CloudWatch Logs ---------------------
+
+
+# Setting or shortening a retention period is what both log findings ask for.
+_LOG_RETENTION_WARNING = (
+    "A new retention period deletes the existing events that are older than it."
+)
 
 
 def scan_log_groups_no_retention(region: str, logs) -> list[Finding]:
@@ -453,7 +469,8 @@ def scan_log_groups_no_retention(region: str, logs) -> list[Finding]:
                     for g in top10
                 ],
             },
-            rec_summary="Export any logs you must keep (create-export-task to S3) before applying a retention policy, since applying it deletes existing events older than the new period; then apply a default (e.g., 90 days for app logs, 365 for audit) and tag groups by purpose to drive policy.",
+            rec_summary="Export any logs you must keep (create-export-task to S3) before applying a retention policy; then apply a default (e.g., 90 days for app logs, 365 for audit) and tag groups by purpose to drive policy.",
+            rec_warning=_LOG_RETENTION_WARNING,
             impact_usd_monthly=-round(monthly, 2),
             tags=["waste", "cloudwatch-logs", "compliance", "quick-win"],
             metadata={"compliance_signal": True},
@@ -497,10 +514,10 @@ def scan_log_groups_long_retention(region: str, logs, threshold_days: int = 365)
             evidence_raw={"count": len(long_ret), "gb": round(total_bytes / (1024**3), 2)},
             rec_summary=(
                 "Review per group; reduce retention where audit policy doesn't require multi-year "
-                "retention. For logs you must keep, export them to S3 before reducing retention "
-                "(it also expires existing events) and move them to a Glacier storage class with "
-                "an S3 lifecycle rule."
+                "retention. For logs you must keep, export them to S3 before reducing retention and "
+                "move them to a Glacier storage class with an S3 lifecycle rule."
             ),
+            rec_warning=_LOG_RETENTION_WARNING,
             impact_usd_monthly=-round(monthly, 2),
             confidence="medium",
             tags=["waste", "cloudwatch-logs"],
@@ -723,10 +740,10 @@ def scan_rds_idle_cpu(
             evidence_query="rds.describe_db_instances + cloudwatch CPUUtilization 14d max < threshold",
             evidence_raw=candidates,
             rec_summary=(
-                "Downsize one instance class (modify-db-instance --db-instance-class). Schedule "
-                "during a maintenance window: a Multi-AZ instance fails over with a brief "
-                "interruption, while a Single-AZ instance is unavailable during the change."
+                "Downsize one instance class (modify-db-instance --db-instance-class) during a "
+                "maintenance window."
             ),
+            rec_warning=compute_optimizer_module.RESIZE_WARNINGS["rds"],
             impact_usd_monthly=-round(monthly, 2),
             confidence="medium",
             tags=["waste", "rds", "right-sizing"],
@@ -959,6 +976,10 @@ def scan_transfer_family_idle(
             ),
             evidence_raw=idle,
             rec_summary="If no longer in use, delete the server. Stopping a server does not stop its hourly billing, so deletion is the only way to end the charge.",
+            rec_warning=(
+                "A partner that sends files only now and then can look idle here. Deleting the "
+                "server also deletes its users, and a replacement gets a different endpoint address."
+            ),
             impact_usd_monthly=-round(monthly, 2),
             confidence="medium",
             tags=["waste", "transfer-family"],
@@ -1113,6 +1134,10 @@ def scan_global_accelerator_no_endpoints(region: str, ga) -> list[Finding]:
             evidence_query="globalaccelerator.list_accelerators + list_listeners + list_endpoint_groups (zero endpoints)",
             evidence_raw=empty,
             rec_summary="Disable the unused accelerator, then delete it; an accelerator must be disabled before it can be deleted.",
+            rec_warning=(
+                "Deleting an accelerator gives up the static IP addresses AWS assigned to it, so "
+                "check that nothing still uses them first."
+            ),
             impact_usd_monthly=-round(monthly, 2),
             confidence="high",
             tags=["waste", "global-accelerator"],
@@ -1972,6 +1997,7 @@ def scan_compute_optimizer_rightsizing(region: str, compute_optimizer) -> list[F
                     "Resize each resource to the Compute Optimizer recommended option during a "
                     "maintenance window; confirm the workload is steady-state first."
                 ),
+                rec_warning=compute_optimizer_module.RESIZE_WARNINGS.get(rtype),
                 impact_usd_monthly=-round(total, 2),
                 confidence="high",
                 tags=[

@@ -775,3 +775,75 @@ class TestThePhiDecisionIsRecorded:
         finding = scan_resource_policy_exposure("us-east-1", aa)[0]
 
         assert finding.evidence.raw["phi_adjacent"] is True
+
+
+# --- The draft is the rubric's base, and a sensitive name is a signal --------------------------
+#
+# These findings raised their own draft for a sensitive name and recorded no signal, so a fallback
+# run showed the raised draft while a reviewed run showed the model's base with nothing added: a
+# public AMI named for patient data read `critical` without a review and `high` with one. They now
+# draft the base and set `phi_signal`, which the contract adds on both paths. Never
+# `compliance_signal` as well: it would count the same name twice.
+
+
+class TestDataExposureDraftsAtTheRubricBase:
+    def test_public_ebs_snapshot(self, both_paths):
+        from security_scanner.scanners import scan_public_ebs_snapshots
+
+        for description, phi in (("nightly backup", False), ("patient intake backup", True)):
+            ec2 = _FakeEC2Snapshots(
+                [{"Snapshots": [{"SnapshotId": "snap-1", "Description": description}]}]
+            )
+            (finding,) = scan_public_ebs_snapshots("us-east-1", ec2)
+
+            assert finding.severity == "critical"
+            assert finding.metadata == {"phi_signal": phi}
+            assert both_paths(finding) == ("critical", "critical")
+
+    def test_public_rds_snapshot(self, both_paths):
+        from security_scanner.scanners import scan_public_rds_snapshots
+
+        for sid, phi in (("orders-final", False), ("patient-final", True)):
+            rds = _FakeRDS([{"DBSnapshots": [_rds_snap(sid)]}], attrs={sid: ["all"]})
+            (finding,) = scan_public_rds_snapshots("us-east-1", rds)
+
+            assert finding.severity == "critical"
+            assert finding.metadata == {"phi_signal": phi}
+            assert both_paths(finding) == ("critical", "critical")
+
+    @pytest.mark.parametrize(
+        ("name", "phi", "shown"), [("web", False, "high"), ("patient-portal", True, "critical")]
+    )
+    def test_public_ami(self, both_paths, name, phi, shown):
+        from security_scanner.scanners import scan_public_amis
+
+        ec2 = _FakeEC2Images([{"Images": [{"ImageId": "ami-1", "Name": name, "Public": True}]}])
+        (finding,) = scan_public_amis("us-east-1", ec2)
+
+        assert finding.severity == "high"
+        assert finding.metadata == {"phi_signal": phi}
+        assert both_paths(finding) == (shown, shown)
+
+    @pytest.mark.parametrize(
+        ("rtype", "is_public", "fid", "base", "shown"),
+        [
+            ("AWS::SQS::Queue", True, "orders", "critical", "critical"),
+            ("AWS::SQS::Queue", True, "patient-intake", "critical", "critical"),
+            ("AWS::Lambda::Function", True, "orders", "high", "high"),
+            ("AWS::Lambda::Function", True, "patient-intake", "high", "critical"),
+            ("AWS::SQS::Queue", False, "orders", "medium", "medium"),
+            ("AWS::SQS::Queue", False, "patient-intake", "medium", "high"),
+        ],
+    )
+    def test_resource_policy_exposure(self, both_paths, rtype, is_public, fid, base, shown):
+        from security_scanner.scanners import scan_resource_policy_exposure
+
+        aa = _FakeAA(
+            analyzers=[{"arn": "a1", "status": "ACTIVE", "type": "ACCOUNT"}],
+            findings=[_aa_finding(fid, rtype, is_public)],
+        )
+        (finding,) = scan_resource_policy_exposure("us-east-1", aa)
+
+        assert finding.severity == base
+        assert finding.metadata == {"phi_signal": fid.startswith("patient")}
+        assert both_paths(finding) == (shown, shown)

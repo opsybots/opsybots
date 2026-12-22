@@ -17,7 +17,7 @@ fails when these lines are not the manifest's version. Preflight's R6a admits a 
 line in a release commit when it has one of four shapes (a `Default: vX.Y.Z` line, a `Version: vX.Y.Z`
 line, an ApiDeployment logical id, or the stage's DeploymentId line), so it admits any line of those
 shapes, not only these four. When the template is absent this generator returns without writing or
-printing anything, where the four other generators print a `skip:` line saying why.
+printing anything, where the three other generators print a `skip:` line saying why.
 """
 
 from __future__ import annotations

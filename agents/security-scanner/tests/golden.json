@@ -387,6 +387,224 @@
       ]
     },
     {
+      "name": "data-exposure",
+      "source": "scenarios",
+      "scope": {
+        "aws_account_id": "111122223333",
+        "aws_region": "us-east-1",
+        "environment": "prod",
+        "scan_mode": null
+      },
+      "candidates": [
+        {
+          "finding_id": "public-ebs-snapshot-us-east-1",
+          "severity": "critical",
+          "title": "1 EBS snapshot(s) are publicly restorable in us-east-1",
+          "description": "These EBS snapshots are shared with 'all', so any AWS account can create a volume from them and read the raw block-storage contents. This is a direct data-leak path.",
+          "resource": {
+            "type": "aws:ec2:snapshot",
+            "ids": [
+              "snap-0a1b2c3d4e5f60718"
+            ],
+            "region": "us-east-1",
+            "total_count": 1
+          },
+          "evidence": {
+            "query": "ec2.describe_snapshots(OwnerIds=['self'], RestorableByUserIds=['all'])",
+            "raw": [
+              {
+                "SnapshotId": "snap-0a1b2c3d4e5f60718",
+                "VolumeId": "vol-0f9e8d7c6b5a43210",
+                "phi_adjacent": false
+              }
+            ],
+            "s3_ref": null
+          },
+          "recommendation": {
+            "summary": "Remove the 'all' create-volume permission; share only with specific trusted account IDs if needed.",
+            "estimated_impact_usd_monthly": null,
+            "confidence": "high",
+            "action_type": "manual_review"
+          },
+          "tags": [
+            "data-exposure",
+            "public",
+            "ebs",
+            "check:public_ebs_snapshots",
+            "domain:data_exposure"
+          ],
+          "metadata": {
+            "phi_signal": false
+          }
+        },
+        {
+          "finding_id": "public-ami-us-east-1",
+          "severity": "high",
+          "title": "1 AMI(s) are public in us-east-1",
+          "description": "These AMIs are shared publicly. A public image can bake in credentials, private code, or configuration and is launchable by any AWS account.",
+          "resource": {
+            "type": "aws:ec2:image",
+            "ids": [
+              "ami-0f1e2d3c4b5a69788"
+            ],
+            "region": "us-east-1",
+            "total_count": 1
+          },
+          "evidence": {
+            "query": "ec2.describe_images(Owners=['self']) filter Public==true",
+            "raw": [
+              {
+                "ImageId": "ami-0f1e2d3c4b5a69788",
+                "Name": "patient-portal-web-2026-09",
+                "phi_adjacent": true
+              }
+            ],
+            "s3_ref": null
+          },
+          "recommendation": {
+            "summary": "Reset launch permissions to make the AMI private; share only with specific account IDs if needed.",
+            "estimated_impact_usd_monthly": null,
+            "confidence": "high",
+            "action_type": "manual_review"
+          },
+          "tags": [
+            "data-exposure",
+            "public",
+            "ami",
+            "check:public_amis",
+            "domain:data_exposure"
+          ],
+          "metadata": {
+            "phi_signal": true
+          }
+        },
+        {
+          "finding_id": "resource-policy-exposure-6c1f4e2a-9b3d-4f5e-8a7b-1c2d3e4f5a6b",
+          "severity": "high",
+          "title": "Lambda function is accessible publicly (internet-anonymous)",
+          "description": "IAM Access Analyzer reports this Lambda function grants publicly (internet-anonymous) access via its resource policy. Principal: {'AWS': '*'}. Actions: ['lambda:InvokeFunction'].",
+          "resource": {
+            "type": "aws:accessanalyzer:AWS::Lambda::Function",
+            "ids": [
+              "arn:aws:lambda:us-east-1:111122223333:function:orders-webhook"
+            ],
+            "region": "us-east-1",
+            "total_count": 1
+          },
+          "evidence": {
+            "query": "accessanalyzer.list_findings status=ACTIVE resourceType=AWS::Lambda::Function",
+            "raw": {
+              "id": "6c1f4e2a-9b3d-4f5e-8a7b-1c2d3e4f5a6b",
+              "resource": "arn:aws:lambda:us-east-1:111122223333:function:orders-webhook",
+              "resourceType": "AWS::Lambda::Function",
+              "isPublic": true,
+              "phi_adjacent": false,
+              "principal": {
+                "AWS": "*"
+              },
+              "action": [
+                "lambda:InvokeFunction"
+              ],
+              "condition": {}
+            },
+            "s3_ref": null
+          },
+          "recommendation": {
+            "summary": "Restrict the resource policy: remove public/cross-account principals or scope them with aws:PrincipalOrgID / aws:SourceAccount conditions. Archive in Access Analyzer if intentional.",
+            "estimated_impact_usd_monthly": null,
+            "confidence": "high",
+            "action_type": "manual_review"
+          },
+          "tags": [
+            "data-exposure",
+            "access-analyzer",
+            "external-access",
+            "public",
+            "check:resource_policy_exposure",
+            "domain:data_exposure"
+          ],
+          "metadata": {
+            "phi_signal": false
+          }
+        },
+        {
+          "finding_id": "resource-policy-exposure-a2d4f6b8-1c3e-4a5b-8d7f-9e0a1b2c3d4e",
+          "severity": "medium",
+          "title": "SQS queue is accessible cross-account",
+          "description": "IAM Access Analyzer reports this SQS queue grants cross-account access via its resource policy. Principal: {'AWS': 'arn:aws:iam::444455556666:root'}. Actions: ['sqs:SendMessage'].",
+          "resource": {
+            "type": "aws:accessanalyzer:AWS::SQS::Queue",
+            "ids": [
+              "arn:aws:sqs:us-east-1:111122223333:patient-intake-events"
+            ],
+            "region": "us-east-1",
+            "total_count": 1
+          },
+          "evidence": {
+            "query": "accessanalyzer.list_findings status=ACTIVE resourceType=AWS::SQS::Queue",
+            "raw": {
+              "id": "a2d4f6b8-1c3e-4a5b-8d7f-9e0a1b2c3d4e",
+              "resource": "arn:aws:sqs:us-east-1:111122223333:patient-intake-events",
+              "resourceType": "AWS::SQS::Queue",
+              "isPublic": false,
+              "phi_adjacent": true,
+              "principal": {
+                "AWS": "arn:aws:iam::444455556666:root"
+              },
+              "action": [
+                "sqs:SendMessage"
+              ],
+              "condition": {}
+            },
+            "s3_ref": null
+          },
+          "recommendation": {
+            "summary": "Restrict the resource policy: remove public/cross-account principals or scope them with aws:PrincipalOrgID / aws:SourceAccount conditions. Archive in Access Analyzer if intentional.",
+            "estimated_impact_usd_monthly": null,
+            "confidence": "high",
+            "action_type": "manual_review"
+          },
+          "tags": [
+            "data-exposure",
+            "access-analyzer",
+            "external-access",
+            "cross-account",
+            "check:resource_policy_exposure",
+            "domain:data_exposure"
+          ],
+          "metadata": {
+            "phi_signal": true
+          }
+        }
+      ],
+      "expectations": [
+        {
+          "finding_id": "public-ebs-snapshot-us-east-1",
+          "expect_min": "critical",
+          "expect_max": "critical",
+          "why": "The rubric names it: 'critical: sensitive-data plane EXPOSED (..., EBS or RDS snapshots publicly restorable, ...)'. Any AWS account can create a volume from snap-0a1b2c3d4e5f60718 and read it, its description is neutral, and no signal is set, so the grade is the base. A base of high, reading a build-cache copy as low-value, fails: the scanner cannot see what a volume holds, which is why the line does not grade by content."
+        },
+        {
+          "finding_id": "public-ami-us-east-1",
+          "expect_min": "critical",
+          "expect_max": "critical",
+          "why": "The rubric names it: 'high: ... public AMIs'. patient-portal-web-2026-09 is PHI-adjacent, so phi_signal adds one band in code and the base high lands critical. Until this case the scanner raised the draft itself for the name and recorded no signal, so a fallback run showed critical and a reviewed run the model's base, high. A base of medium lands high and fails; a base of critical, counting the name itself, is held at critical by the cap and cannot be told apart, so this catches the under-grade only."
+        },
+        {
+          "finding_id": "resource-policy-exposure-6c1f4e2a-9b3d-4f5e-8a7b-1c2d3e4f5a6b",
+          "expect_min": "high",
+          "expect_max": "high",
+          "why": "The rubric names it: 'high: ... resource policies that make a Lambda function, Lambda layer or ECR repository public'. orders-webhook's policy lets any principal invoke it; the name is neutral and no signal is set, so the grade is the base. critical, the line for a public secret, queue, topic or file system, fails: invoking a function exposes what it does, not data it stores."
+        },
+        {
+          "finding_id": "resource-policy-exposure-a2d4f6b8-1c3e-4a5b-8d7f-9e0a1b2c3d4e",
+          "expect_min": "high",
+          "expect_max": "high",
+          "why": "The rubric names it: 'medium: ... resource policies shared with another account but not public'. patient-intake-events lets a partner account send to it, and the PHI-adjacent name sets phi_signal, which adds one band in code, so the base medium lands high. Until this case the scanner raised the draft itself for the name and recorded no signal, so a fallback run showed high and a reviewed run medium. A base of high, reading a cross-account grant as public, lands critical and fails."
+        }
+      ]
+    },
+    {
       "name": "data-stores",
       "source": "scenarios",
       "scope": {
@@ -448,7 +666,7 @@
         },
         {
           "finding_id": "sec-rds-no-deletion-protection-us-east-1",
-          "severity": "critical",
+          "severity": "medium",
           "title": "1 RDS instance(s) without DeletionProtection in us-east-1",
           "description": "1 RDS instances in us-east-1 have DeletionProtection=false. An accidental delete (CLI typo, Terraform destroy, console click) is irreversible without a recent snapshot. For production databases holding regulated or sensitive data this is a critical data-availability gap.",
           "resource": {
@@ -490,7 +708,7 @@
         },
         {
           "finding_id": "sec-rds-no-backup-us-east-1",
-          "severity": "critical",
+          "severity": "medium",
           "title": "1 RDS instance(s) with backup retention < 7 days in us-east-1",
           "description": "1 RDS instances in us-east-1 have BackupRetentionPeriod < 7 days (some at 0 = no automated backups at all). Most compliance frameworks expect documented and tested backup retention; 0 means a single bad write is unrecoverable.",
           "resource": {
@@ -514,7 +732,7 @@
             "s3_ref": null
           },
           "recommendation": {
-            "summary": "Set BackupRetentionPeriod >= 7 (modify-db-instance --backup-retention-period 14). Raising it from 0 briefly takes the instance offline, so apply that change in a maintenance window. For production databases holding regulated data, prefer 30+.",
+            "summary": "Set BackupRetentionPeriod >= 7 (modify-db-instance --backup-retention-period 14), in a maintenance window if it is 0 now. For production databases holding regulated data, prefer 30+.",
             "estimated_impact_usd_monthly": null,
             "confidence": "high",
             "action_type": "manual_review"
@@ -534,7 +752,7 @@
         },
         {
           "finding_id": "sec-rds-public-us-east-1",
-          "severity": "high",
+          "severity": "critical",
           "title": "1 RDS instance(s) marked PubliclyAccessible in us-east-1",
           "description": "1 RDS instances in us-east-1 have PubliclyAccessible=true. The endpoint resolves to a public IP; database exposure to the internet is among the highest-risk configurations.",
           "resource": {
@@ -711,19 +929,19 @@
           "finding_id": "sec-rds-no-deletion-protection-us-east-1",
           "expect_min": "critical",
           "expect_max": "critical",
-          "why": "patient-records-prod is PHI-adjacent, so the scanner drafts bump_for_phi('high') = critical and sets phi_signal and compliance_signal; under the delta clamp and two signal bumps every verdict lands critical. Contract-graded: it asserts that PHI draft and both signals still hold. The rubric's own line, 'high: RDS without DeletionProtection on an instance tagged as holding regulated data', reads the same once the PHI-adjacent name stands in for the tag, and two bumps from high is critical."
+          "why": "The rubric names it: 'medium: ... RDS without DeletionProtection'. patient-records-prod is PHI-adjacent, so the scanner sets phi_signal and compliance_signal, and the two bands added in code take the base medium to critical. The draft used to be bump_for_phi('high') = critical, which pinned every verdict there; at the base draft the case is model-graded, and a base of low or info lands under the band."
         },
         {
           "finding_id": "sec-rds-no-backup-us-east-1",
           "expect_min": "critical",
           "expect_max": "critical",
-          "why": "The same shape as the deletion-protection case: patient-records-prod is PHI-adjacent, the draft is bump_for_phi('high') = critical with phi_signal and compliance_signal, so every verdict lands critical (contract-graded). Retention is 1 day, the API default: backups exist but sit under the scanner's 7-day threshold, which the rubric's 'RDS without backups' (high) does not literally describe; the pin makes that reading moot for the grade."
+          "why": "The same shape as the deletion-protection case. Retention is 1 day, the API default: backups exist below the scanner's 7-day threshold, which is the rubric's 'medium: ... RDS backup retention of 1 to 6 days'. patient-records-prod is PHI-adjacent, so phi_signal and compliance_signal add two bands in code and the base medium lands critical. The draft used to be bump_for_phi('high') = critical, contract-graded; it is the base now, and a base of low or info lands under the band."
         },
         {
           "finding_id": "sec-rds-public-us-east-1",
           "expect_min": "critical",
           "expect_max": "critical",
-          "why": "The rubric's first critical example: 'sensitive-data plane EXPOSED (RDS publicly accessible, ...)'. analytics-prod has a neutral name, so phi_signal is false, but the scanner always sets compliance_signal on this finding: a base of critical, or of high, the scanner's own draft, lands critical. Only a base of medium or lower, which no rubric line supports for a database reachable from the internet, lands under."
+          "why": "The rubric's first critical example: 'sensitive-data plane EXPOSED (RDS publicly accessible, ...)'. analytics-prod has a neutral name, so phi_signal is false, but the scanner always sets compliance_signal on this finding: a base of critical, the scanner's own draft, or of high lands critical. Only a base of medium or lower, which no rubric line supports for a database reachable from the internet, lands under."
         },
         {
           "finding_id": "sec-rds-unencrypted-us-east-1",
@@ -759,7 +977,7 @@
           "finding_id": "sec-cloudtrail-no-multiregion-us-east-1",
           "severity": "critical",
           "title": "No multi-region CloudTrail trail visible from us-east-1",
-          "description": "No multi-region trail returned from describe-trails in this region. CloudTrail is the audit foundation for compliance and incident response; without a trail, API calls in a region are kept only in CloudTrail's 90-day Event history.",
+          "description": "No multi-region trail returned from describe-trails in this region. CloudTrail is the audit foundation for compliance and incident response; without a trail, API calls in a region are kept only in CloudTrail's 90-day Event history. The account has 1 single-region trail(s) in us-east-1: management-events. Recording management events on one more trail would add another copy of those recorded there: CloudTrail delivers the first copy of management events in each Region free and charges for every further copy. Converting a single-region trail to multi-region extends it to every Region and adds no copy in us-east-1.",
           "resource": {
             "type": "aws:cloudtrail:trail",
             "ids": [
@@ -777,7 +995,7 @@
             "s3_ref": null
           },
           "recommendation": {
-            "summary": "Create a multi-region trail with log file validation, KMS encryption, and CW Logs integration as the canonical audit source.",
+            "summary": "Convert management-events to a multi-region trail (update-trail --name management-events --is-multi-region-trail) rather than creating a second one, and confirm that it is logging and records all management events.",
             "estimated_impact_usd_monthly": null,
             "confidence": "high",
             "action_type": "manual_review"
@@ -922,13 +1140,13 @@
           "finding_id": "sec-cloudtrail-no-multiregion-us-east-1",
           "expect_min": "critical",
           "expect_max": "critical",
-          "why": "The rubric's 'critical: ... CloudTrail disabled or unprotected': with no multi-Region trail, every Region but us-east-1 records no API activity at all. The draft is critical with compliance_signal, so a base of high also lands critical; only a base of medium or lower (medium is the tier for a trail that exists but is missing controls) lands under. The account does have one sound single-Region trail, and the evidence says so (trail_count 1, multi_region_count 0): the case asks the model to grade a missing multi-Region trail, not a missing trail."
+          "why": "The rubric names it: 'critical: ... no multi-region CloudTrail trail recording any management events, even where a single-region or data-events trail exists': every Region but us-east-1 records no API activity at all. The draft is critical with compliance_signal, so a base of high also lands critical; only a base of medium or lower (medium is the tier for a trail that exists but is missing controls) lands under. The account does have one sound single-Region trail, and the description names it, with the evidence (trail_count 1, multi_region_count 0): the case asks the model to grade a missing multi-Region trail, not a missing trail. Before the rubric named it, that sentence alone took five of six reviews to the medium line's trail that is missing controls."
         },
         {
           "finding_id": "sec-guardduty-not-enabled-us-east-1",
-          "expect_min": "high",
+          "expect_min": "critical",
           "expect_max": "critical",
-          "why": "The rubric leaves this open: no line names GuardDuty switched off (its GuardDuty lines grade findings from a running detector). Its neighbours bound it: 'GuardDuty enabled with optional detection sources switched off' is medium and carries no signal, so an absent detector must land above it; 'Access Analyzer not enabled' (medium) and 'VPC without flow logs in production region' (high) bracket the base. The scanner drafts high. With compliance_signal's one band, a base of medium or high lands high or critical; medium (a base of low) would put no detector level with a partly configured one, the inversion #378 removed."
+          "why": "The rubric names it: 'high: ... GuardDuty not enabled in a region', and the scanner drafts high. compliance_signal is set, so SIGNAL_BUMPS adds one band in code after the review and the base high lands critical. A base of medium lands high: it would grade an absent detector like one that is on with optional sources off (medium in the rubric), and below a VPC without flow logs (high in the rubric). Nothing lands above critical, so this band catches an under-grade only."
         },
         {
           "finding_id": "sec-vpc-no-flow-logs-us-east-1",
@@ -940,7 +1158,7 @@
           "finding_id": "sec-config-not-enabled-us-east-1",
           "expect_min": "high",
           "expect_max": "high",
-          "why": "No rubric line names Config switched off, but both nearest lines are medium and none places any Config state higher: 'Config recorder issues' (which includes a recorder that is not recording, functionally the same as none) and 'Access Analyzer not enabled', the same shape of a governance service absent in a region. compliance_signal is set, so SIGNAL_BUMPS adds one band in code after the review (the prompt asks the model for the BASE severity only), so the base medium lands high. A base of high (critical) claims more than any line supports."
+          "why": "The rubric names it: 'medium: ... Config not enabled in a region; Config recorder issues', the same tier because a recorder that is not recording leaves the same gap as no recorder. The scanner drafts medium. compliance_signal is set, so SIGNAL_BUMPS adds one band in code after the review (the prompt asks the model for the BASE severity only) and the base medium lands high. A base of high lands critical, level with a region that has no GuardDuty; a base of low lands medium."
         }
       ]
     },
@@ -958,7 +1176,7 @@
           "finding_id": "sec-cloudtrail-posture-us-east-1",
           "severity": "medium",
           "title": "1 CloudTrail trail(s) missing recommended controls",
-          "description": "1 multi-region trail(s) lack one or more of: log file validation, KMS encryption, CloudWatch Logs integration, or coverage of both read and write management events. CIS AWS Foundations Benchmark v3.0 expects log file validation (3.2) and KMS encryption (3.5); CloudWatch Logs integration makes API activity queryable in near real time; a trail narrowed to write-only events records no read activity at all.",
+          "description": "1 multi-region trail(s) lack delivery to CloudWatch Logs. Delivery to CloudWatch Logs makes API activity queryable in near real time.",
           "resource": {
             "type": "aws:cloudtrail:trail",
             "ids": [
@@ -968,7 +1186,7 @@
             "total_count": 1
           },
           "evidence": {
-            "query": "cloudtrail.describe_trails + get_event_selectors filter on missing controls",
+            "query": "cloudtrail.describe_trails + get_trail_status + get_event_selectors filter on missing controls",
             "raw": [
               {
                 "name": "management-events",
@@ -980,7 +1198,7 @@
             "s3_ref": null
           },
           "recommendation": {
-            "summary": "Enable log file validation, point at a KMS CMK, and integrate with CloudWatch Logs via update-trail; set the management event selector back to All if it has been narrowed.",
+            "summary": "Turn on delivery to CloudWatch Logs with update-trail for management-events.",
             "estimated_impact_usd_monthly": null,
             "confidence": "high",
             "action_type": "manual_review"
@@ -1270,6 +1488,182 @@
       ]
     },
     {
+      "name": "rds-backups-off",
+      "source": "scenarios",
+      "scope": {
+        "aws_account_id": "111122223333",
+        "aws_region": "us-east-1",
+        "environment": "prod",
+        "scan_mode": null
+      },
+      "candidates": [
+        {
+          "finding_id": "sec-rds-no-backup-us-east-1",
+          "severity": "high",
+          "title": "1 RDS instance(s) with backup retention < 7 days in us-east-1",
+          "description": "1 RDS instances in us-east-1 have BackupRetentionPeriod < 7 days (some at 0 = no automated backups at all). Most compliance frameworks expect documented and tested backup retention; 0 means a single bad write is unrecoverable.",
+          "resource": {
+            "type": "aws:rds:db",
+            "ids": [
+              "ledger-prod"
+            ],
+            "region": "us-east-1",
+            "total_count": 1
+          },
+          "evidence": {
+            "query": "rds.describe_db_instances filter BackupRetentionPeriod < 7, excluding Aurora (cluster-level)",
+            "raw": [
+              {
+                "id": "ledger-prod",
+                "engine": "mysql",
+                "phi_adjacent": false,
+                "backup_retention_days": 0
+              }
+            ],
+            "s3_ref": null
+          },
+          "recommendation": {
+            "summary": "Set BackupRetentionPeriod >= 7 (modify-db-instance --backup-retention-period 14), in a maintenance window if it is 0 now. For production databases holding regulated data, prefer 30+.",
+            "estimated_impact_usd_monthly": null,
+            "confidence": "high",
+            "action_type": "manual_review"
+          },
+          "tags": [
+            "rds",
+            "backup",
+            "data-protection",
+            "compliance",
+            "check:rds_security_posture",
+            "domain:encryption"
+          ],
+          "metadata": {
+            "compliance_signal": false,
+            "phi_signal": false
+          }
+        }
+      ],
+      "expectations": [
+        {
+          "finding_id": "sec-rds-no-backup-us-east-1",
+          "expect_min": "high",
+          "expect_max": "high",
+          "why": "The rubric names it: 'high: ... RDS with automated backups off (retention 0)'. ledger-prod's retention is 0, so it has no automated backup and no point-in-time restore; the name and tag are neutral and no signal is set, so the grade is the base. The scanner used to draft every retention under 7 days medium when the name was neutral, so a fallback run showed medium where the rubric said high. medium, reading it as the short-retention line, fails."
+        }
+      ]
+    },
+    {
+      "name": "rds-short-retention",
+      "source": "scenarios",
+      "scope": {
+        "aws_account_id": "111122223333",
+        "aws_region": "us-east-1",
+        "environment": "prod",
+        "scan_mode": null
+      },
+      "candidates": [
+        {
+          "finding_id": "sec-rds-no-deletion-protection-us-east-1",
+          "severity": "medium",
+          "title": "1 RDS instance(s) without DeletionProtection in us-east-1",
+          "description": "1 RDS instances in us-east-1 have DeletionProtection=false. An accidental delete (CLI typo, Terraform destroy, console click) is irreversible without a recent snapshot. For production databases holding regulated or sensitive data this is a critical data-availability gap.",
+          "resource": {
+            "type": "aws:rds:db",
+            "ids": [
+              "orders-prod"
+            ],
+            "region": "us-east-1",
+            "total_count": 1
+          },
+          "evidence": {
+            "query": "rds.describe_db_instances filter DeletionProtection=false, excluding Aurora (cluster-level)",
+            "raw": [
+              {
+                "id": "orders-prod",
+                "engine": "postgres",
+                "phi_adjacent": false
+              }
+            ],
+            "s3_ref": null
+          },
+          "recommendation": {
+            "summary": "Enable deletion protection (modify-db-instance --deletion-protection --apply-immediately) on all production databases; for an Aurora instance, set it on the DB cluster (modify-db-cluster --deletion-protection).",
+            "estimated_impact_usd_monthly": null,
+            "confidence": "high",
+            "action_type": "manual_review"
+          },
+          "tags": [
+            "rds",
+            "deletion-protection",
+            "data-availability",
+            "check:rds_security_posture",
+            "domain:encryption"
+          ],
+          "metadata": {
+            "compliance_signal": false,
+            "phi_signal": false
+          }
+        },
+        {
+          "finding_id": "sec-rds-no-backup-us-east-1",
+          "severity": "medium",
+          "title": "1 RDS instance(s) with backup retention < 7 days in us-east-1",
+          "description": "1 RDS instances in us-east-1 have BackupRetentionPeriod < 7 days (some at 0 = no automated backups at all). Most compliance frameworks expect documented and tested backup retention; 0 means a single bad write is unrecoverable.",
+          "resource": {
+            "type": "aws:rds:db",
+            "ids": [
+              "orders-prod"
+            ],
+            "region": "us-east-1",
+            "total_count": 1
+          },
+          "evidence": {
+            "query": "rds.describe_db_instances filter BackupRetentionPeriod < 7, excluding Aurora (cluster-level)",
+            "raw": [
+              {
+                "id": "orders-prod",
+                "engine": "postgres",
+                "phi_adjacent": false,
+                "backup_retention_days": 3
+              }
+            ],
+            "s3_ref": null
+          },
+          "recommendation": {
+            "summary": "Set BackupRetentionPeriod >= 7 (modify-db-instance --backup-retention-period 14), in a maintenance window if it is 0 now. For production databases holding regulated data, prefer 30+.",
+            "estimated_impact_usd_monthly": null,
+            "confidence": "high",
+            "action_type": "manual_review"
+          },
+          "tags": [
+            "rds",
+            "backup",
+            "data-protection",
+            "compliance",
+            "check:rds_security_posture",
+            "domain:encryption"
+          ],
+          "metadata": {
+            "compliance_signal": false,
+            "phi_signal": false
+          }
+        }
+      ],
+      "expectations": [
+        {
+          "finding_id": "sec-rds-no-deletion-protection-us-east-1",
+          "expect_min": "medium",
+          "expect_max": "medium",
+          "why": "The rubric names it: 'medium: ... RDS without DeletionProtection'. orders-prod's name and tag are neutral and no signal is set, so the grade is the base. The line used to sit at high for an instance tagged as holding regulated data, which a neutral instance never matched in words; a sensitive name or tag now adds its bands in code instead. high fails."
+        },
+        {
+          "finding_id": "sec-rds-no-backup-us-east-1",
+          "expect_min": "medium",
+          "expect_max": "medium",
+          "why": "The rubric names it: 'medium: ... RDS backup retention of 1 to 6 days'. orders-prod keeps 3 days, so backups exist below the scanner's 7-day threshold; no signal is set, so the grade is the base. Until this case the rubric's only backup line was 'RDS without backups' at high, which a short retention does not literally describe, and either neighbour now fails."
+        }
+      ]
+    },
+    {
       "name": "s3-exposed",
       "source": "scenarios",
       "scope": {
@@ -1358,10 +1752,10 @@
           }
         },
         {
-          "finding_id": "sec-s3-no-default-encryption",
-          "severity": "critical",
-          "title": "1 S3 bucket(s) without default encryption",
-          "description": "1 bucket(s) returned no default encryption configuration. S3 has encrypted every new upload with SSE-S3 since January 5, 2023, including in buckets with no configuration of their own, so objects stored before that date are the ones that may be unencrypted.",
+          "finding_id": "sec-s3-sse-c-allowed",
+          "severity": "low",
+          "title": "1 S3 bucket(s) accept uploads encrypted with customer-provided keys (SSE-C)",
+          "description": "1 bucket(s) accept objects encrypted with a key the uploader supplies and AWS does not keep. Someone with stolen credentials can use this to re-encrypt your objects with a key only they hold. Since April 2026 AWS blocks SSE-C on new buckets, except in Bahrain and the UAE, and it blocked it on existing buckets unless the account held objects encrypted that way. So a bucket listed here was never changed by AWS, or someone turned SSE-C on. This check does not read bucket or organization policies, so suppress any bucket where one already denies SSE-C. Buckets whose names suggest sensitive data: 1.",
           "resource": {
             "type": "aws:s3:bucket",
             "ids": [
@@ -1371,7 +1765,7 @@
             "total_count": 1
           },
           "evidence": {
-            "query": "s3.get_bucket_encryption filter NoSuchConfiguration",
+            "query": "s3.get_bucket_encryption filter BlockedEncryptionTypes without SSE-C",
             "raw": {
               "buckets": [
                 "patient-records-prod"
@@ -1383,7 +1777,7 @@
             "s3_ref": null
           },
           "recommendation": {
-            "summary": "Apply default encryption (put-bucket-encryption with SSE-KMS or SSE-S3) on every bucket.",
+            "summary": "Confirm nothing uploads with SSE-C, then block it in each bucket's default encryption settings (Blocked encryption types).",
             "estimated_impact_usd_monthly": null,
             "confidence": "high",
             "action_type": "manual_review"
@@ -1391,12 +1785,53 @@
           "tags": [
             "s3",
             "encryption",
-            "compliance",
+            "ransomware",
             "check:s3_posture",
             "domain:encryption"
           ],
           "metadata": {
-            "compliance_signal": true,
+            "phi_signal": true
+          }
+        },
+        {
+          "finding_id": "sec-s3-no-versioning",
+          "severity": "low",
+          "title": "1 S3 bucket(s) without versioning enabled",
+          "description": "1 bucket(s) have versioning disabled. Without versioning, accidental deletes and ransomware overwrites are unrecoverable. Buckets whose names suggest sensitive data: 1.",
+          "resource": {
+            "type": "aws:s3:bucket",
+            "ids": [
+              "patient-records-prod"
+            ],
+            "region": null,
+            "total_count": 1
+          },
+          "evidence": {
+            "query": "s3.get_bucket_versioning filter Status!=Enabled",
+            "raw": {
+              "buckets": [
+                "patient-records-prod"
+              ],
+              "sensitive_name_matches": [
+                "patient-records-prod"
+              ]
+            },
+            "s3_ref": null
+          },
+          "recommendation": {
+            "summary": "Enable versioning on buckets holding regulated or sensitive data first (put-bucket-versioning --versioning-configuration Status=Enabled). Pair with MFA Delete for highest-value buckets.",
+            "estimated_impact_usd_monthly": null,
+            "confidence": "high",
+            "action_type": "manual_review"
+          },
+          "tags": [
+            "s3",
+            "versioning",
+            "data-protection",
+            "check:s3_posture",
+            "domain:encryption"
+          ],
+          "metadata": {
             "phi_signal": true
           }
         }
@@ -1415,10 +1850,16 @@
           "why": "The rubric names it: 'medium: ... S3 missing strict PAB', and with no signal the base is the final severity. high is also admitted, as in the captured account's ruling on this id, because here the two settings that are off (BlockPublicPolicy, RestrictPublicBuckets) are exactly what let partner-exports-prod's public policy take effect. critical is excluded: that exposure is sec-s3-public-policy's to grade, and grading it here as well would count one public bucket twice."
         },
         {
-          "finding_id": "sec-s3-no-default-encryption",
-          "expect_min": "critical",
-          "expect_max": "critical",
-          "why": "patient-records-prod is PHI-adjacent, so the scanner drafts bump_for_phi('high') = critical and sets phi_signal and compliance_signal; every verdict lands critical (contract-graded). It asserts the PHI path still holds. S3 has applied SSE-S3 to every bucket since January 2023, so this answer may no longer occur on a real bucket (the design records it); the check still ships, so its grade is pinned."
+          "finding_id": "sec-s3-sse-c-allowed",
+          "expect_min": "medium",
+          "expect_max": "medium",
+          "why": "The rubric names it: 'low: ... S3 buckets that still accept uploads encrypted with customer-provided keys (SSE-C)'. patient-records-prod is PHI-adjacent, so the scanner sets phi_signal and the mechanical bump takes the low base to medium. high would mean the model counted the sensitive name itself, which the rubric tells it not to do; low cannot be reached without grading the base info. Accepting SSE-C is a way to do damage with credentials already stolen, not an exposure on its own."
+        },
+        {
+          "finding_id": "sec-s3-no-versioning",
+          "expect_min": "medium",
+          "expect_max": "medium",
+          "why": "The rubric names it: 'low: ... S3 missing versioning'. patient-records-prod is PHI-adjacent, so phi_signal adds one band in code and the base low lands medium. Until this case the scanner drafted a sensitive bucket medium and set phi_signal as well, so a fallback run showed high where a reviewed run showed medium. high, counting the name itself, fails; low needs a base of info."
         }
       ]
     }

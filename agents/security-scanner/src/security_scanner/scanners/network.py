@@ -10,6 +10,11 @@ from ._common import SENSITIVE_PORTS, _candidate
 
 # ============ Tier 1: security group internet exposure (per-region) ============
 
+# Both security group findings ask for narrower source ranges.
+_NARROWED_SOURCE_WARNING = (
+    "Anyone connecting from outside the new ranges is cut off, so check who uses the rule first."
+)
+
 
 def scan_sg_internet_exposure(region: str, ec2) -> list[Finding]:
     """Security groups that allow 0.0.0.0/0 ingress on a sensitive port."""
@@ -82,6 +87,7 @@ def scan_sg_internet_exposure(region: str, ec2) -> list[Finding]:
                 evidence_query="ec2.describe_security_groups filter IpPermissions[?CidrIp==`0.0.0.0/0` || CidrIpv6==`::/0` and matches sensitive ports]",
                 evidence_raw=open_sensitive,
                 rec_summary="Replace 0.0.0.0/0 and ::/0 with specific source CIDRs (office IPs, peered-VPC ranges, bastion SG). Use Session Manager or VPN for admin access instead of internet-exposed SSH/RDP.",
+                rec_warning=_NARROWED_SOURCE_WARNING,
                 tags=["security-group", "network-exposure", "ingress"],
             )
         )
@@ -103,6 +109,7 @@ def scan_sg_internet_exposure(region: str, ec2) -> list[Finding]:
                 evidence_query="ec2.describe_security_groups filter IpPermissions[?CidrIp==`0.0.0.0/0` || CidrIpv6==`::/0` and (Protocol==`-1` or full-range)]",
                 evidence_raw=open_broad,
                 rec_summary="Confirm each rule is intentional (firewall mgmt, public web). For non-intentional, restrict source CIDRs and protocol/port range.",
+                rec_warning=_NARROWED_SOURCE_WARNING,
                 tags=["security-group", "network-exposure", "ingress", "broad"],
             )
         )
@@ -239,6 +246,10 @@ def scan_elb_tls_policies(region: str, elbv2) -> list[Finding]:
             evidence_query="elbv2.describe_load_balancers + describe_listeners filter SslPolicy in deprecated",
             evidence_raw=issues,
             rec_summary="Update each listener to ELBSecurityPolicy-TLS13-1-2-2021-06 (or TLS13-1-3-2021-06 for TLS-1.3-only) via modify-listener.",
+            rec_warning=(
+                "Clients that cannot use TLS 1.2 or newer are turned away, and a TLS 1.3 only policy "
+                "turns away TLS 1.2 clients too, so check who connects first."
+            ),
             tags=["elb", "tls", "compliance"],
             metadata={"compliance_signal": True},
         )
@@ -274,6 +285,10 @@ def scan_elb_tls_policies(region: str, elbv2) -> list[Finding]:
 _APIGW_PQ_POLICY = "SecurityPolicy_TLS13_1_2_PQ_2025_09"
 _APIGW_TLS10_POLICIES = frozenset({"TLS_1_0"})
 _APIGW_API_DEFAULT_POLICY = "TLS_1_0"  # Regional and edge-optimized REST APIs
+_APIGW_TLS_WARNING = (
+    "Clients that cannot use TLS 1.2 or newer stop connecting, so check the TLS version in the "
+    "access logs first."
+)
 
 
 def _endpoint_types(item: dict) -> list[str]:
@@ -367,6 +382,7 @@ def scan_apigateway_tls_policy(region: str, apigateway) -> list[Finding]:
                     "reach the API only through a custom domain, disable the default execute-api "
                     "endpoint instead."
                 ),
+                rec_warning=_APIGW_TLS_WARNING,
                 tags=["apigateway", "tls", "compliance"],
                 metadata={"compliance_signal": True},
             )
@@ -402,6 +418,7 @@ def scan_apigateway_tls_policy(region: str, apigateway) -> list[Finding]:
                     "an HTTP API is mapped to or one using mutual TLS; for those, set TLS_1_2, "
                     "the minimum fix."
                 ),
+                rec_warning=_APIGW_TLS_WARNING,
                 tags=["apigateway", "tls", "compliance"],
                 metadata={"compliance_signal": True},
             )

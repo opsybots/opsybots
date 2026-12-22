@@ -4,6 +4,9 @@ from opsybots_agents.scanning import PlannedScan, run_scan
 from security_scanner.runner import _build_plan
 
 
+_ACCOUNT = "111122223333"
+
+
 def _session():
     return boto3.Session(region_name="us-east-1")
 
@@ -37,12 +40,12 @@ ALL_SCANS = {
 
 def test_every_scan_runs_on_every_invocation():
     """There is ONE plan. Nothing filters it, and nothing may start to."""
-    assert {s.name for s in _build_plan("us-west-2", _session())} == ALL_SCANS
+    assert {s.name for s in _build_plan("us-west-2", _session(), _ACCOUNT)} == ALL_SCANS
 
 
 def test_s3_posture_is_the_only_region_conditional_scan():
-    east = {s.name for s in _build_plan("us-east-1", _session())}
-    west = {s.name for s in _build_plan("us-west-2", _session())}
+    east = {s.name for s in _build_plan("us-east-1", _session(), _ACCOUNT)}
+    west = {s.name for s in _build_plan("us-west-2", _session(), _ACCOUNT)}
     assert east == ALL_SCANS | {"s3_posture"}  # S3 listing is account-global, so us-east-1 only
     assert east - west == {"s3_posture"}
 
@@ -53,12 +56,12 @@ def test_build_plan_takes_no_mode_argument():
     latestRunPerRegion, which is mode-blind and picks whichever run is newest."""
     import inspect
 
-    assert list(inspect.signature(_build_plan).parameters) == ["region", "session"]
+    assert list(inspect.signature(_build_plan).parameters) == ["region", "session", "account_id"]
 
 
 def test_every_scanner_declares_a_valid_domain():
     valid = {"detection", "network", "encryption", "data_exposure", "coverage"}
-    for s in _build_plan("us-east-1", _session()):
+    for s in _build_plan("us-east-1", _session(), _ACCOUNT):
         assert s.domain in valid, s.name
 
 

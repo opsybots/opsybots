@@ -463,8 +463,27 @@ def _bump(violations: dict[str, int], rule: str, by: int = 1) -> None:
     violations[rule] = violations.get(rule, 0) + by
 
 
+def _with_warning(finding: Finding) -> Finding:
+    """The finding with its scanner's warning appended to the summary, and `warning` cleared.
+
+    Python adds it, after the review, so the model can neither drop nor reword it, and clearing the
+    field keeps a second pass from adding it twice.
+    """
+    warning = finding.recommendation.warning
+    if not warning:
+        return finding
+    summary = finding.recommendation.summary.rstrip()
+    if not summary.endswith((".", "!", "?")):
+        summary += "."
+    rec = finding.recommendation.model_copy(
+        update={"summary": f"{summary} {warning}", "warning": None}
+    )
+    return finding.model_copy(update={"recommendation": rec})
+
+
 def _bump_candidate(agent_id: str, candidate: Finding) -> Finding:
-    """Apply this agent's signal bump to ONE raw candidate that has no model verdict to merge.
+    """Apply this agent's signal bump to ONE raw candidate that has no model verdict to merge, and
+    add its warning.
 
     The single place that does this arithmetic, so `bump_candidates` and `apply_review`'s
     no-verdict branch cannot drift into two answers for the same situation: a candidate with no
@@ -475,20 +494,21 @@ def _bump_candidate(agent_id: str, candidate: Finding) -> Finding:
     how the scanner built it, not something either the model or this mechanical bump may move.
     """
     if SEVERITY_PINNED_TAGS.intersection(candidate.tags):
-        return candidate
+        return _with_warning(candidate)
     steps, cap = signal_bumps(agent_id, candidate)
     if steps <= 0:
-        return candidate
+        return _with_warning(candidate)
     bounds = [b for b in (cap, MAX_SEVERITY.get(agent_id), finding_ceiling(candidate)) if b]
     limit = min(bounds, key=lambda s: RANK[s]) if bounds else "critical"
     bumped = bump_severity(candidate.severity, steps, cap=limit)
     if RANK[bumped] <= RANK[candidate.severity]:
-        return candidate
-    return candidate.model_copy(update={"severity": bumped})
+        return _with_warning(candidate)
+    return _with_warning(candidate.model_copy(update={"severity": bumped}))
 
 
 def bump_candidates(agent_id: str, candidates: list[Finding]) -> list[Finding]:
-    """Apply the signal bumps to raw candidates, for the paths that never reach `apply_review`.
+    """Apply the signal bumps and warnings to raw candidates, for the paths that never reach
+    `apply_review`.
 
     Two of them exist in every runner: Bedrock failed (`[LLM_FALLBACK]`), and the run was asked
     for `--no-llm`. Both ship `findings = candidates` untouched. Once the bump moved out of the
@@ -555,16 +575,17 @@ def apply_review(agent_id: str, candidates: list[Finding], review: Review) -> Re
                 tags.append(t)
 
         # The model's wording is checked before it is stored, not after. A rejected summary
-        # falls back to the candidate's own, so the finding always keeps an actionable
+        # or blank one falls back to the candidate's own, so the finding always keeps an actionable
         # recommendation and the rest of this verdict (severity, tags) still applies.
         summary, rec_violations = check_recommendation(r.recommendation_summary)
         for rule, n in rec_violations.items():
             _bump(violations, rule, n)
-        if summary is None:
+        if summary is None or not summary.strip():
             summary = c.recommendation.summary
 
         rec = c.recommendation.model_copy(update={"summary": summary})
-        out.append(c.model_copy(update={"severity": severity, "recommendation": rec, "tags": tags}))
+        merged = c.model_copy(update={"severity": severity, "recommendation": rec, "tags": tags})
+        out.append(_with_warning(merged))
 
     narrative, narrative_violations = check_narrative(review.narrative)
     violations.update(narrative_violations)

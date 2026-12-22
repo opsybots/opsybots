@@ -8,8 +8,14 @@ from botocore.exceptions import ClientError
 from opsybots_agents.refusals import skip_if_refused
 from opsybots_agents.schema import Finding, Severity
 
-from ..severity import bump_for_phi, looks_phi_adjacent
+from ..severity import looks_phi_adjacent
 from ._common import EXTERNAL_ACCESS_ANALYZER_TYPES, _candidate, _tags_or_name_phi
+
+# Every finding here drafts its rubric BASE and records a sensitive name or tag as `phi_signal`,
+# which output_contract adds once, on a reviewed run and a fallback run alike. These scanners used
+# to raise their own draft for the name and record no signal, so a fallback run showed the raised
+# draft and a reviewed run showed the model's base with nothing added. Never `compliance_signal`
+# as well: it would count the same name a second time.
 
 
 def scan_public_ebs_snapshots(region: str, ec2: Any) -> list[Finding]:
@@ -35,12 +41,10 @@ def scan_public_ebs_snapshots(region: str, ec2: Any) -> list[Finding]:
         for s in public
     }
     on_phi = any(phi_by_id.values())
-    base: Severity = "critical"
-    sev = bump_for_phi(base) if on_phi else base
     return [
         _candidate(
             finding_id=f"public-ebs-snapshot-{region}",
-            severity_str=sev,
+            severity_str="critical",
             title=f"{len(ids)} EBS snapshot(s) are publicly restorable in {region}",
             description=(
                 "These EBS snapshots are shared with 'all', so any AWS account can create a volume from "
@@ -60,6 +64,7 @@ def scan_public_ebs_snapshots(region: str, ec2: Any) -> list[Finding]:
             ][:50],
             rec_summary="Remove the 'all' create-volume permission; share only with specific trusted account IDs if needed.",
             tags=["data-exposure", "public", "ebs"],
+            metadata={"phi_signal": on_phi},
         )
     ]
 
@@ -135,12 +140,10 @@ def scan_public_rds_snapshots(region: str, rds: Any) -> list[Finding]:
     for d in details:
         d["phi_adjacent"] = any(looks_phi_adjacent(str(v)) for v in d.values())
     on_phi = any(d["phi_adjacent"] for d in details)
-    base: Severity = "critical"
-    sev = bump_for_phi(base) if on_phi else base
     return [
         _candidate(
             finding_id=f"public-rds-snapshot-{region}",
-            severity_str=sev,
+            severity_str="critical",
             title=f"{len(public_ids)} RDS snapshot(s) (DB instance or Aurora cluster) are shared publicly in {region}",
             description=(
                 "These manual RDS DB instance or Aurora cluster snapshots have their 'restore' attribute "
@@ -157,6 +160,7 @@ def scan_public_rds_snapshots(region: str, rds: Any) -> list[Finding]:
             evidence_raw=details[:50],
             rec_summary="Remove 'all' from the snapshot restore attribute; share only with specific account IDs if required.",
             tags=["data-exposure", "public", "rds"],
+            metadata={"phi_signal": on_phi},
         )
     ]
 
@@ -184,12 +188,10 @@ def scan_public_amis(region: str, ec2: Any) -> list[Finding]:
         i["ImageId"]: _tags_or_name_phi(i.get("Tags"), i.get("Name", "") or "") for i in public
     }
     on_phi = any(phi_by_id.values())
-    base: Severity = "high"
-    sev = bump_for_phi(base) if on_phi else base
     return [
         _candidate(
             finding_id=f"public-ami-{region}",
-            severity_str=sev,
+            severity_str="high",
             title=f"{len(ids)} AMI(s) are public in {region}",
             description=(
                 "These AMIs are shared publicly. A public image can bake in credentials, private code, or "
@@ -209,6 +211,7 @@ def scan_public_amis(region: str, ec2: Any) -> list[Finding]:
             ][:50],
             rec_summary="Reset launch permissions to make the AMI private; share only with specific account IDs if needed.",
             tags=["data-exposure", "public", "ami"],
+            metadata={"phi_signal": on_phi},
         )
     ]
 
@@ -287,12 +290,11 @@ def scan_resource_policy_exposure(region: str, accessanalyzer: Any) -> list[Find
         # sounds: an evidence cap, a redaction pass, or a change to what `looks_phi_adjacent`
         # matches all break the reconstruction while a stored verdict survives all three.
         phi_adjacent = looks_phi_adjacent(resource)
-        sev = bump_for_phi(base) if phi_adjacent else base
         exposure = "publicly (internet-anonymous)" if is_public else "cross-account"
         findings.append(
             _candidate(
                 finding_id=f"resource-policy-exposure-{fid}",
-                severity_str=sev,
+                severity_str=base,
                 title=f"{label} is accessible {exposure}",
                 description=(
                     f"IAM Access Analyzer reports this {label} grants {exposure} access via its resource "
@@ -323,6 +325,7 @@ def scan_resource_policy_exposure(region: str, accessanalyzer: Any) -> list[Find
                     "external-access",
                     "public" if is_public else "cross-account",
                 ],
+                metadata={"phi_signal": phi_adjacent},
             )
         )
     return findings

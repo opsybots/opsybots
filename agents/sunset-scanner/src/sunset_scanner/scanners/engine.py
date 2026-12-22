@@ -72,6 +72,10 @@ def scan_rds_engine_eol(region: str, rds) -> list[Finding]:
                 evidence_query="rds.describe_db_engine_versions Status==deprecated",
                 evidence_raw={"engine": engine, "version": version, "resources": sorted(ids)},
                 rec_summary=f"Plan an upgrade off {engine} {version} to a supported version before AWS forces it.",
+                rec_warning=(
+                    "Upgrading in place takes the database offline and cannot be undone, so take a "
+                    "snapshot and test the new version on a restored copy first."
+                ),
                 tags=["rds", "engine", "end-of-support"],
                 metadata={**signals_for(ids), "forced": True, "days_until": 0, "eol_date": None},
             )
@@ -184,6 +188,13 @@ def scan_elasticache_engine_eol(region: str, elasticache) -> list[Finding]:
                 ),
                 evidence_raw={"engine": engine, "version": version, "resources": sorted(ids)},
                 rec_summary=f"Upgrade these {engine} nodes off {version} to a currently-offered engine version.",
+                rec_warning=(
+                    "Upgrading a Memcached cluster clears everything in its cache, so choose a time "
+                    "when the systems behind it can take the extra load."
+                    if engine == "memcached"
+                    else "The upgrade ends client connections and briefly interrupts writes, and most "
+                    "versions cannot be downgraded afterwards, so take a backup first."
+                ),
                 tags=["elasticache", "engine", "end-of-support"],
                 metadata={
                     **signals_for(ids),
@@ -286,6 +297,11 @@ def scan_eks_version_eol(
                 },
                 rec_summary=f"Upgrade cluster {name} to a supported Kubernetes version before "
                 f"{(extended_end or standard_end).isoformat()}.",
+                rec_warning=(
+                    "Workloads that call a Kubernetes API the new version removes stop working, so "
+                    "check the cluster's upgrade insights first. Only the latest upgrade can be "
+                    "rolled back, and only within 7 days."
+                ),
                 tags=["eks", "kubernetes", "end-of-support"],
                 metadata=metadata,
             )
@@ -325,6 +341,7 @@ def scan_opensearch_engine_eol(region: str, opensearch) -> list[Finding]:
                 evidence_query="opensearch.describe_domains EngineVersion vs EOL policy",
                 evidence_raw={"domain": name, "engine_version": version, "note": note},
                 rec_summary=f"Upgrade domain {name} off {version} to a supported OpenSearch version.",
+                rec_warning="An in-place upgrade cannot be stopped or undone once it starts, so take a snapshot first.",
                 tags=["opensearch", "engine", "end-of-support"],
                 metadata={
                     **signals_for([name]),
@@ -380,6 +397,11 @@ def scan_msk_version_eol(
                 evidence_query="kafka.list_clusters_v2 KafkaVersion vs MSK_VERSION_EOL",
                 evidence_raw={"cluster": name, "kafka_version": version, "eol": end.isoformat()},
                 rec_summary=f"Upgrade MSK cluster {name} off Kafka {version} to a supported version.",
+                rec_warning=(
+                    "The upgrade cannot be undone, and a topic with only one or two replicas, or one "
+                    "that needs all its replicas in sync, can stop working or lose messages during it, "
+                    "so check those settings first."
+                ),
                 tags=["msk", "kafka", "end-of-support"],
                 metadata={
                     **signals_for([name]),

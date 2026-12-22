@@ -38,6 +38,7 @@ def _candidate(
     evidence_query: str,
     evidence_raw: Any,
     rec_summary: str,
+    rec_warning: str | None = None,
     confidence: str = "high",
     action_type: str = "manual_review",
     tags: list[str] | None = None,
@@ -52,6 +53,7 @@ def _candidate(
         evidence=Evidence(query=evidence_query, raw=evidence_raw),
         recommendation=Recommendation(
             summary=rec_summary,
+            warning=rec_warning,
             estimated_impact_usd_monthly=None,
             confidence=confidence,
             action_type=action_type,
@@ -1167,6 +1169,11 @@ def scan_old_access_keys(ctx: IamContext) -> list[Finding]:
                 "workloads to IAM roles with temporary credentials, and people who use keys from the "
                 "CLI to IAM Identity Center."
             ),
+            rec_warning=(
+                "Anything still using an old key stops working once that key is deactivated or "
+                "deleted, and a deleted key cannot be restored. Switch everything to the new key "
+                "first, then deactivate the old one before deleting it."
+            ),
             confidence="high",
             action_type="manual_review",
             tags=["iam", "access-keys", "rotation", "credential-hygiene"],
@@ -1346,11 +1353,22 @@ def scan_cross_account_trust_no_extid(ctx: IamContext) -> list[Finding]:
                 "only when an AWS service principal makes the request, never for another account's user "
                 "or role."
             ),
+            rec_warning=(
+                "A caller that does not meet the new condition can no longer assume the role once it "
+                "is saved, although sessions already open last until they expire, so agree the "
+                "external ID with the third party first."
+            ),
             confidence="high",
             tags=["iam", "roles", "trust", "cross-account", "compliance", "confused-deputy"],
             metadata={"compliance_signal": True},
         )
     ]
+
+
+_INLINE_REMOVAL_WARNING = (
+    "Removing the inline policy cuts off anything the replacement does not allow. Testing with both "
+    "attached hides those gaps, so check the replacement on its own first."
+)
 
 
 def scan_wildcard_admin_attachments(ctx: IamContext) -> list[Finding]:
@@ -1422,6 +1440,7 @@ def scan_wildcard_admin_attachments(ctx: IamContext) -> list[Finding]:
                 "group_inlines": group_inlines,
             },
             rec_summary="Replace each inline admin policy with the AWS managed `AdministratorAccess` (if truly admin) or a scoped least-privilege policy. Inline `*:*` makes audit and rotation harder.",
+            rec_warning=_INLINE_REMOVAL_WARNING,
             confidence="high",
             tags=["iam", "wildcard", "admin", "compliance"],
             metadata={"compliance_signal": True},
@@ -1485,6 +1504,10 @@ def scan_passrole_wildcard(ctx: IamContext) -> list[Finding]:
             evidence_query="policy doc scan for Action contains iam:PassRole and Resource=*",
             evidence_raw=hits,
             rec_summary="Constrain Resource to specific role ARNs (or a path-prefix pattern) and add an iam:PassedToService condition where possible.",
+            rec_warning=(
+                "Anything that passes a role the narrower policy leaves out stops working, so test "
+                "each workflow that passes one."
+            ),
             tags=["iam", "passrole", "privilege-escalation"],
             metadata={"compliance_signal": True},
         )
@@ -1615,7 +1638,7 @@ def scan_unused_roles(ctx: IamContext, threshold_days: int = 180) -> list[Findin
         else:
             worst = "info"
             for m in members:
-                sev_m = severity_for_stale_role(m["days_unused"], has_admin=m["has_admin"])
+                sev_m = severity_for_stale_role(m["days_unused"])
                 if ["info", "low", "medium", "high", "critical"].index(sev_m) > [
                     "info",
                     "low",
@@ -1655,12 +1678,13 @@ def scan_unused_roles(ctx: IamContext, threshold_days: int = 180) -> list[Findin
                 rec_summary=rec,
                 confidence="medium",
                 tags=tags,
-                # severity_ceiling: `severity_for_stale_role` already maxes at `high`, and `sev`
-                # above is the WORST member, so an admin-equivalent role has already pulled this
-                # group there. The same admin-ness then sets compliance_signal, which the review
-                # bumps on, counting it twice and landing on critical. A dormant role still needs
-                # an existing foothold with sts:AssumeRole to reach, so it is not the same class
-                # as an already-exposed resource, and grading the whole group critical overstates
+                # BASE severity only: admin-ness is compliance_signal, added once in
+                # output_contract, so an admin-equivalent member lands this group on `high`.
+                # severity_ceiling holds it there. The draft used to be `high` for an admin
+                # member as well, counting admin-ness twice and landing on critical, and a review
+                # can still read the group as `high` by itself. A dormant role still needs an
+                # existing foothold with sts:AssumeRole to reach, so it is not the same class as
+                # an already-exposed resource, and grading the whole group critical overstates
                 # the non-admin members that make up most of it.
                 metadata={"compliance_signal": admin_count > 0, "severity_ceiling": "high"}
                 if klass == "human-managed"
@@ -1701,6 +1725,7 @@ def scan_user_inline_policies(ctx: IamContext) -> list[Finding]:
             evidence_query="get_account_authorization_details User.UserPolicyList non-empty",
             evidence_raw=offenders,
             rec_summary="Convert each inline policy to a managed policy (or absorb into the user's group's policy), then delete the inline policy.",
+            rec_warning=_INLINE_REMOVAL_WARNING,
             confidence="high",
             action_type="manual_review",
             tags=["iam", "users", "inline-policies", "hygiene"],
@@ -1861,7 +1886,9 @@ def scan_password_policy(ctx: IamContext) -> list[Finding]:
         return [
             _candidate(
                 finding_id="iam-password-policy-missing",
-                severity_str="high",
+                # The same draft as a weak policy: the AWS default then applies, and a custom
+                # policy can be weaker than that.
+                severity_str="medium",
                 title="Account has no IAM password policy configured",
                 description=(
                     "No custom account password policy is set, so IAM user passwords only have to meet the AWS "

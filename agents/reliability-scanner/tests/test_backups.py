@@ -82,8 +82,8 @@ def test_rds_healthy_backups_is_empty():
 def test_rds_backups_skips_neptune_and_docdb_instances_and_clusters():
     """Both engines share the RDS control plane, so they come back from describe_db_instances
     AND describe_db_clusters. The instance rows are judged on a field that is cluster-level for
-    them, and the cluster rows would ship remediation steps naming a console and a CLI
-    namespace neither service has."""
+    them, and the cluster rows would ship a recommendation naming `aws rds` commands, when
+    those engines have their own."""
     from reliability_scanner.scanners import scan_rds_backups
 
     rds = _FakeRDS(

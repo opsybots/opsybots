@@ -15,6 +15,22 @@ from botocore.exceptions import ClientError
 from opsybots_agents.refusals import is_access_denied
 
 
+# What resizing interrupts or loses, appended to the recommendation for that type. Only these two
+# types have one: changing a Lambda function's memory, a volume, a service's task size or a launch
+# template stops nothing by itself.
+RESIZE_WARNINGS: dict[str, str] = {
+    "ec2": (
+        "Stopping an instance clears its instance store volumes and releases its public IP "
+        "address, unless that is an Elastic IP. If the instance belongs to an Auto Scaling group, "
+        "the group may terminate it when it stops and launch a replacement."
+    ),
+    "rds": (
+        "The DB instance is unavailable while its class changes; a Multi-AZ instance, or an Aurora "
+        "writer with a replica, fails over instead with a brief interruption."
+    ),
+}
+
+
 @dataclass
 class RightsizingRec:
     resource_arn: str

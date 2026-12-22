@@ -1,0 +1,164 @@
+{
+  "account": "stale-admin",
+  "region": "us-east-1",
+  "checks": [
+    "users_stale",
+    "access_keys_stale",
+    "roles_unused"
+  ],
+  "why": "An Organizations member account, as in the baseline, whose administrators attach AdministratorAccess to each principal directly, not through a group, so the scanners read every one of them as admin-equivalent. ops-admin, a console user with a virtual MFA device, last signed in 120 days before the scan: past the 90-day line, and inside the 90 to 179 days where the scanner used to draft it low. release-bot, a deployment user with no password, uses its one access key daily, but the key was last rotated 200 days ago, between 180 and 365 days. legacy-migration, a role the team assumed during a 2024 data migration, was last used 250 days ago and still carries AdministratorAccess. So each of the three findings carries compliance_signal for admin power, and each sits on the side of its age line the rubric argues about: an admin console user past 90 days (critical), an admin key under a year (medium, raised in code), and an unused role past 180 days (medium, raised in code). Root has no credentials, as in the baseline.",
+  "responses": {
+    "iam": {
+      "get_account_authorization_details": {
+        "pages": [
+          {
+            "UserDetailList": [
+              {
+                "Path": "/",
+                "UserName": "ops-admin",
+                "UserId": "AIDA7RTLJIEPH526HS2FW",
+                "Arn": "arn:aws:iam::111122223333:user/ops-admin",
+                "CreateDate": "2022-04-11T09:30:02Z",
+                "UserPolicyList": [],
+                "GroupList": [],
+                "AttachedManagedPolicies": [
+                  {
+                    "PolicyName": "AdministratorAccess",
+                    "PolicyArn": "arn:aws:iam::aws:policy/AdministratorAccess"
+                  }
+                ]
+              },
+              {
+                "Path": "/",
+                "UserName": "release-bot",
+                "UserId": "AIDAYDVU44WUEYZK6FEVL",
+                "Arn": "arn:aws:iam::111122223333:user/release-bot",
+                "CreateDate": "2023-06-05T15:02:44Z",
+                "UserPolicyList": [],
+                "GroupList": [],
+                "AttachedManagedPolicies": [
+                  {
+                    "PolicyName": "AdministratorAccess",
+                    "PolicyArn": "arn:aws:iam::aws:policy/AdministratorAccess"
+                  }
+                ]
+              }
+            ],
+            "GroupDetailList": [],
+            "RoleDetailList": [
+              {
+                "Path": "/",
+                "RoleName": "legacy-migration",
+                "RoleId": "AROA3T7TUTAR2JSZLIS6I",
+                "Arn": "arn:aws:iam::111122223333:role/legacy-migration",
+                "CreateDate": "2024-01-15T11:20:09Z",
+                "AssumeRolePolicyDocument": "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Principal\":{\"AWS\":\"arn:aws:iam::111122223333:root\"},\"Action\":\"sts:AssumeRole\"}]}",
+                "InstanceProfileList": [],
+                "RolePolicyList": [],
+                "AttachedManagedPolicies": [
+                  {
+                    "PolicyName": "AdministratorAccess",
+                    "PolicyArn": "arn:aws:iam::aws:policy/AdministratorAccess"
+                  }
+                ],
+                "RoleLastUsed": {
+                  "LastUsedDate": "2026-03-26T16:41:07Z",
+                  "Region": "us-east-1"
+                }
+              }
+            ],
+            "Policies": [
+              {
+                "PolicyName": "AdministratorAccess",
+                "PolicyId": "ANPAIWMBCKSKIEE64ZLYK",
+                "Arn": "arn:aws:iam::aws:policy/AdministratorAccess",
+                "Path": "/",
+                "DefaultVersionId": "v1",
+                "AttachmentCount": 3,
+                "PermissionsBoundaryUsageCount": 0,
+                "IsAttachable": true,
+                "CreateDate": "2015-02-06T18:39:46Z",
+                "UpdateDate": "2015-02-06T18:39:46Z",
+                "PolicyVersionList": [
+                  {
+                    "Document": "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Action\":\"*\",\"Resource\":\"*\"}]}",
+                    "VersionId": "v1",
+                    "IsDefaultVersion": true,
+                    "CreateDate": "2015-02-06T18:39:46Z"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "get_credential_report": {
+        "response": {
+          "Content": "user,arn,user_creation_time,password_enabled,password_last_used,password_last_changed,password_next_rotation,mfa_active,access_key_1_active,access_key_1_last_rotated,access_key_1_last_used_date,access_key_1_last_used_region,access_key_1_last_used_service,access_key_2_active,access_key_2_last_rotated,access_key_2_last_used_date,access_key_2_last_used_region,access_key_2_last_used_service,cert_1_active,cert_1_last_rotated,cert_2_active,cert_2_last_rotated\n<root_account>,arn:aws:iam::111122223333:root,2022-03-28T09:12:44+00:00,false,N/A,N/A,not_supported,false,false,N/A,N/A,N/A,N/A,false,N/A,N/A,N/A,N/A,false,N/A,false,N/A\nops-admin,arn:aws:iam::111122223333:user/ops-admin,2022-04-11T09:30:02+00:00,true,2026-08-03T14:05:12+00:00,2026-02-04T10:02:51+00:00,N/A,true,false,N/A,N/A,N/A,N/A,false,N/A,N/A,N/A,N/A,false,N/A,false,N/A\nrelease-bot,arn:aws:iam::111122223333:user/release-bot,2023-06-05T15:02:44+00:00,false,N/A,N/A,N/A,false,true,2026-05-15T08:15:30+00:00,2026-11-30T06:10:00+00:00,us-east-1,cloudformation,false,N/A,N/A,N/A,N/A,false,N/A,false,N/A",
+          "ReportFormat": "text/csv",
+          "GeneratedTime": "2026-11-30T22:47:09Z"
+        }
+      },
+      "list_virtual_mfa_devices": {
+        "pages": [
+          {
+            "VirtualMFADevices": [
+              {
+                "SerialNumber": "arn:aws:iam::111122223333:mfa/ops-admin",
+                "User": {
+                  "Path": "/",
+                  "UserName": "ops-admin",
+                  "UserId": "AIDA7RTLJIEPH526HS2FW",
+                  "Arn": "arn:aws:iam::111122223333:user/ops-admin",
+                  "CreateDate": "2022-04-11T09:30:02Z",
+                  "PasswordLastUsed": "2026-08-03T14:05:12Z"
+                },
+                "EnableDate": "2022-04-11T09:41:18Z"
+              }
+            ]
+          }
+        ]
+      },
+      "get_account_summary": {
+        "response": {
+          "SummaryMap": {
+            "Users": 2,
+            "Groups": 0,
+            "Roles": 1,
+            "Policies": 0,
+            "PolicyVersionsInUse": 1,
+            "InstanceProfiles": 0,
+            "Providers": 0,
+            "ServerCertificates": 0,
+            "MFADevices": 1,
+            "MFADevicesInUse": 1,
+            "AccountMFAEnabled": 0,
+            "AccountAccessKeysPresent": 0,
+            "AccountPasswordPresent": 0,
+            "AccountSigningCertificatesPresent": 0,
+            "UsersQuota": 5000,
+            "GroupsQuota": 300,
+            "RolesQuota": 1000,
+            "PoliciesQuota": 1500,
+            "InstanceProfilesQuota": 1000,
+            "ServerCertificatesQuota": 20,
+            "UserPolicySizeQuota": 2048,
+            "GroupPolicySizeQuota": 5120,
+            "RolePolicySizeQuota": 10240,
+            "AssumeRolePolicySizeQuota": 2048,
+            "PolicySizeQuota": 6144,
+            "GroupsPerUserQuota": 10,
+            "SigningCertificatesPerUserQuota": 2,
+            "AccessKeysPerUserQuota": 2,
+            "AttachedPoliciesPerUserQuota": 10,
+            "AttachedPoliciesPerGroupQuota": 10,
+            "AttachedPoliciesPerRoleQuota": 10,
+            "VersionsPerPolicyQuota": 5,
+            "PolicyVersionsInUseQuota": 10000,
+            "GlobalEndpointTokenVersion": 1
+          }
+        }
+      }
+    }
+  }
+}

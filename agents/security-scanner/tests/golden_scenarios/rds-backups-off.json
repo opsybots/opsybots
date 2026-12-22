@@ -1,0 +1,61 @@
+{
+  "account": "rds-backups-off",
+  "region": "us-east-1",
+  "checks": [
+    "rds_security_posture"
+  ],
+  "why": "A production account with one MySQL database, ledger-prod: encrypted with a customer key, private, and protected from deletion, but with automated backups turned off (BackupRetentionPeriod 0). The team set retention to 0 for a bulk load in 2025, which RDS allows to speed one up, and never set it back, so the database has no automated backup and no point-in-time restore. That is the rubric's high line, backups off outright, not its medium one for a short retention. The name and its one tag (Environment=prod) are neutral, so no signal is set and the grade is the base.",
+  "responses": {
+    "rds": {
+      "describe_db_instances": {
+        "pages": [
+          {
+            "DBInstances": [
+              {
+                "DBInstanceIdentifier": "ledger-prod",
+                "DBInstanceClass": "db.m6g.large",
+                "Engine": "mysql",
+                "DBInstanceStatus": "available",
+                "MasterUsername": "admin",
+                "Endpoint": {
+                  "Address": "ledger-prod.c7exampleab4.us-east-1.rds.amazonaws.com",
+                  "Port": 3306,
+                  "HostedZoneId": "Z2R2ITUGPM61AM"
+                },
+                "AllocatedStorage": 100,
+                "InstanceCreateTime": "2022-08-23T13:40:12Z",
+                "PreferredBackupWindow": "05:00-05:30",
+                "BackupRetentionPeriod": 0,
+                "VpcSecurityGroups": [
+                  {
+                    "VpcSecurityGroupId": "sg-0c4e6a8c0e2a4c6e8",
+                    "Status": "active"
+                  }
+                ],
+                "AvailabilityZone": "us-east-1a",
+                "PreferredMaintenanceWindow": "sat:06:00-sat:06:30",
+                "MultiAZ": false,
+                "EngineVersion": "8.0.39",
+                "AutoMinorVersionUpgrade": true,
+                "PubliclyAccessible": false,
+                "StorageType": "gp3",
+                "DbInstancePort": 0,
+                "StorageEncrypted": true,
+                "KmsKeyId": "arn:aws:kms:us-east-1:111122223333:key/3b8e1d2c-7a4f-4e6b-9c0d-5e6f7a8b9c1d",
+                "DbiResourceId": "db-K4LEXAMPLELEDGERDB7QWZ3N",
+                "DBInstanceArn": "arn:aws:rds:us-east-1:111122223333:db:ledger-prod",
+                "DeletionProtection": true,
+                "TagList": [
+                  {
+                    "Key": "Environment",
+                    "Value": "prod"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    }
+  }
+}

@@ -116,6 +116,10 @@ def scan_rds_ca_expiry(
                     f"instances off certificate authority {ca_id} to a current RDS CA "
                     "(modify-db-instance --ca-certificate-identifier)."
                 ),
+                rec_warning=(
+                    "Unless the engine version can rotate its certificate without a restart, the "
+                    "instance restarts when the certificate changes, which drops its connections."
+                ),
                 tags=["rds", "certificate", "end-of-support"],
                 metadata={
                     **signals_for(ids),

@@ -108,6 +108,10 @@ def scan_rds_ri_utilization(ce) -> list[Finding]:
                 "Multi-AZ setting for SQL Server and Oracle License Included), or let mismatched "
                 "reservations expire, since a reservation cannot be modified."
             ),
+            rec_warning=(
+                "Changing a database's instance class to fit a reservation interrupts the database, "
+                "and turning off Multi-AZ to fit one gives up its standby."
+            ),
             tags=["reserved-instance", "rds", "under-utilization"],
             metadata={
                 "utilization_pct": round(pct, 1),

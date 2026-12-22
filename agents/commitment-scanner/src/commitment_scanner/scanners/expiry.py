@@ -90,6 +90,10 @@ def scan_savings_plans_expiry(sp_client, now: datetime | None = None) -> list[Fi
                     f"Plan the renewal of Savings Plan {sp_id} before {end.date().isoformat()} to "
                     f"avoid covered spend reverting to on-demand."
                 ),
+                rec_warning=(
+                    "A Savings Plan cannot be canceled once it starts, so queue the replacement to "
+                    "begin when the current one ends, or you pay for both until it does."
+                ),
                 tags=["savings-plan", "expiry"],
                 metadata={"days_until_expiry": round(days, 1), "end": end.isoformat()},
             )
@@ -155,6 +159,10 @@ def scan_rds_ri_expiry(rds_client, now: datetime | None = None) -> list[Finding]
                 rec_summary=(
                     f"Plan the renewal of RDS Reserved Instance {ri_id} before "
                     f"{end.date().isoformat()} to keep the reserved discount."
+                ),
+                rec_warning=(
+                    "A Reserved Instance cannot be canceled, so buy the replacement close to the "
+                    "end of the current one, or you pay for both until it ends."
                 ),
                 tags=["reserved-instance", "rds", "expiry"],
                 metadata={"days_until_expiry": round(days, 1), "end": end.isoformat()},

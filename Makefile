@@ -73,7 +73,6 @@ sync-agents:
 	python3 tools/manifest/gen_dashboard.py
 	python3 tools/manifest/gen_footprint.py
 	python3 tools/manifest/gen_practices.py
-	python3 tools/manifest/gen_fixes.py
 	python3 tools/manifest/gen_template_version.py
 
 # Golden set: score every LLM agent's severity judgment against its expected bands (#190).

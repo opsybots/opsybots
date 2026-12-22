@@ -97,12 +97,20 @@ def test_manager_role_names_every_agent_function_explicitly():
     assert len(invoke["resources"]) == 10
 
 
-def test_agent_roles_carry_their_agent_id_and_managed_policies():
+def test_agent_roles_carry_their_agent_id():
     roles = _roles()
     assert roles["CostWatchdogRole"]["agentId"] == "cost-watchdog"
-    kickoff = roles["FirstRunKickoffRole"]
-    assert kickoff["agentId"] is None
-    assert any("AWSLambdaBasicExecutionRole" in a for a in kickoff["managedPolicyArns"])
+    assert roles["FirstRunKickoffRole"]["agentId"] is None
+
+
+def test_a_managed_policy_on_a_role_is_not_dropped():
+    # No role in the template carries one (test_onboarding_logs.py says why the functions' roles must
+    # not), but if one ever does, the page has to list it.
+    arn = "arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole"
+    doc = {"Resources": {"R": {"Type": "AWS::IAM::Role", "Properties": {"ManagedPolicyArns": [arn]}}}}
+    [role] = build_roles(doc, load_manifest())
+    assert role["managedPolicyArns"] == [arn]
+    assert all(r["managedPolicyArns"] == [] for r in _roles().values())
 
 
 def test_policy_json_round_trips():

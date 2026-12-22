@@ -40,9 +40,7 @@ _COPYTREE_IGNORE = shutil.ignore_patterns(
 )
 
 
-def _make_repo(
-    tmp_path: Path, manifest: dict, with_practices: bool = False, with_fixes: bool = False
-) -> Path:
+def _make_repo(tmp_path: Path, manifest: dict, with_practices: bool = False) -> Path:
     """Build a minimal fake repo tree that passes all offline checks, then let callers break it.
 
     `with_practices` is opt-in and defaults to False: most tests in this file predate the
@@ -55,14 +53,6 @@ def _make_repo(
     resolves to an actual scan plan and Check 19 has nothing to say about it - see
     test_clean_tree_with_practices_passes, which pins this file's "passes all offline checks"
     claim above rather than leaving it to be true by accident.
-
-    `with_fixes` mirrors `with_practices` exactly, for Check 2d: opt-in, defaults to False so the
-    dozens of tests that predate the remediation catalog keep taking Check 2d's skip branch (no
-    `tools/dashboard/lib/fixes.generated.ts`), and when True writes a real
-    `tools/manifest/fixes.json` and a correctly-rendered `fixes.generated.ts` (via the actual
-    `render_fixes`/`load_fixes`). Unlike practices.json, fixes.json has no unconditional default
-    written below: nothing but Check 2d reads it today, and Check 2d itself only runs when
-    fixes.generated.ts is present.
     """
     root = tmp_path / "repo"
     if with_practices:
@@ -112,6 +102,9 @@ def _make_repo(
                 "    llm_status = \"reviewed\"\n"
                 "    llm_status = \"fallback\"\n"
                 "    return output_contract.apply_review(AGENT_ID, candidates, review)\n"
+                "def fall_back(candidates):\n"
+                "    findings = output_contract.bump_candidates(AGENT_ID, candidates)\n"
+                "    return findings\n"
             )
             max_delta_entries.append(f'    "{a["id"]}": 2,  # test fixture default\n')
         base = a["cfnParam"].removeprefix("Deploy")
@@ -221,24 +214,6 @@ def _make_repo(
         }))
         (root / "tools" / "dashboard" / "lib" / "practices.generated.ts").write_text(
             render_practices(load_practices(practices_json))
-        )
-    if with_fixes:
-        # committed fixes file == render_fixes(load_fixes(fixes.json)), same currency contract
-        # as agents.generated.ts / footprint / practices above (Check 2d beside 2, 2b and 2c).
-        from gen_fixes import render_fixes
-        from fixes import load_fixes
-        fixes_json = root / "tools" / "manifest" / "fixes.json"
-        fixes_json.write_text(json.dumps({
-            "fixes": [
-                {
-                    "id": "example-fix",
-                    "kind": "aws",
-                    "steps": ["Do the thing that fixes it - this is a test fixture entry."],
-                }
-            ]
-        }))
-        (root / "tools" / "dashboard" / "lib" / "fixes.generated.ts").write_text(
-            render_fixes(load_fixes(fixes_json))
         )
     (root / "tools" / "dashboard" / "lib" / "pillars.ts").write_text(
         'export const PILLARS = [\n'
@@ -361,67 +336,6 @@ def test_invalid_practices_json_fails(tmp_path):
     # And exactly once. Checks 1b, 2c and 19 all want the catalog, so they share ONE load; three
     # independent `load_practices` calls would report the same root cause three times over.
     assert len([e for e in errs if "practices.json" in e]) == 1, errs
-
-
-def test_stale_fixes_fails(tmp_path):
-    root = _make_repo(tmp_path, _good_manifest(), with_fixes=True)
-    (root / "tools" / "dashboard" / "lib" / "fixes.generated.ts").write_text("// stale\n")
-    errs = run_checks(root, online=False)
-    assert any("fixes.generated.ts" in e and "sync-agents" in e for e in errs)
-
-
-def test_missing_fixes_file_is_skipped(tmp_path):
-    # Same skip rule as Checks 2, 2b and 2c: a checkout without the generated file - a partial
-    # checkout without tools/dashboard, or one that may simply predate the first
-    # `make sync-agents` run for this generator - must not fail on a file it never had.
-    #
-    # Uses with_fixes=True and then unlinks only the generated file, so this exercises the
-    # generated-file-absent branch specifically (fixes.json present and valid, the partial-checkout
-    # shape), not the catalog-absent case that a differently-built fixture would collapse into.
-    # Asserts the full list is empty rather than a substring check (mirrors
-    # test_missing_practices_file_is_skipped / Finding 2): a substring check can pass by
-    # coincidence against an unrelated error message and stop verifying anything.
-    root = _make_repo(tmp_path, _good_manifest(), with_fixes=True)
-    (root / "tools" / "dashboard" / "lib" / "fixes.generated.ts").unlink()
-    errs = run_checks(root, online=False)
-    assert errs == [], errs
-
-
-def test_invalid_fixes_catalog_fails(tmp_path):
-    root = _make_repo(tmp_path, _good_manifest(), with_fixes=True)
-    (root / "tools" / "manifest" / "fixes.json").write_text('{"fixes": [{"id": "x"}]}')
-    errs = run_checks(root, online=False)
-    assert any("fixes.json is invalid" in e for e in errs)
-
-
-def test_missing_fixes_catalog_fails(tmp_path):
-    # Distinct from test_missing_fixes_file_is_skipped above: there, the GENERATED file is absent
-    # and Check 2d takes its skip branch entirely. Here the generated file is present (so Check 2d
-    # runs) but the catalog it reads from, tools/manifest/fixes.json, is gone, which is the
-    # "missing" branch of Check 2d's own problem = "missing" if isinstance(e, FileNotFoundError)
-    # else "invalid" distinction. test_invalid_fixes_catalog_fails covers the "invalid" branch;
-    # nothing exercised this one before.
-    root = _make_repo(tmp_path, _good_manifest(), with_fixes=True)
-    (root / "tools" / "manifest" / "fixes.json").unlink()
-    errs = run_checks(root, online=False)
-    assert any("fixes.json is missing" in e for e in errs)
-
-
-def test_non_dict_fix_entry_fails_cleanly_rather_than_crashing(tmp_path):
-    # Before fixes.py validated that each entry is a dict, a bare string here raised
-    # AttributeError from raw.get("id"), which escapes Check 2d's `except (ValueError, OSError)`
-    # and crashes make check-agents with a traceback instead of this clean message.
-    root = _make_repo(tmp_path, _good_manifest(), with_fixes=True)
-    (root / "tools" / "manifest" / "fixes.json").write_text('{"fixes": ["not-a-dict"]}')
-    errs = run_checks(root, online=False)
-    assert any("fixes.json is invalid" in e for e in errs)
-
-
-def test_clean_tree_with_fixes_passes(tmp_path):
-    # Mirrors test_clean_tree_with_practices_passes: pins the claim that with_fixes=True still
-    # passes every offline check, rather than leaving it true by accident.
-    root = _make_repo(tmp_path, _good_manifest(), with_fixes=True)
-    assert run_checks(root, online=False) == []
 
 
 def test_missing_cfn_param_fails(tmp_path):
@@ -870,6 +784,59 @@ def test_runner_output_contract_apply_review_shape_passes(tmp_path):
     )
     errors = run_checks(root)
     assert not any(e.startswith("check 8c") for e in errors), errors
+
+
+def _write_runner(root: Path, imports: str, fallback: str) -> None:
+    (root / "agents" / "cost-watchdog" / "src" / "cost_watchdog" / "runner.py").write_text(
+        f"{imports}\n"
+        'AGENT_ID = "cost-watchdog"\n'
+        "def run(candidates, review):\n"
+        "    return output_contract.apply_review(AGENT_ID, candidates, review)\n"
+        "def fall_back(candidates):\n"
+        f"    {fallback}\n"
+        "    return findings\n"
+    )
+
+
+def test_a_runner_that_never_calls_bump_candidates_fails(tmp_path):
+    root = _make_repo(tmp_path, _good_manifest())
+    _write_runner(root, "from opsybots_agents import output_contract", "findings = list(candidates)")
+    errors = run_checks(root)
+    assert any("check 8d" in e and "never calls bump_candidates" in e for e in errors), errors
+
+
+def test_a_runner_that_assigns_the_candidates_to_findings_fails(tmp_path):
+    root = _make_repo(tmp_path, _good_manifest())
+    _write_runner(
+        root,
+        "from opsybots_agents import output_contract",
+        "output_contract.bump_candidates(AGENT_ID, candidates)\n    findings = candidates",
+    )
+    errors = run_checks(root)
+    assert any("check 8d" in e and "findings = candidates" in e for e in errors), errors
+
+
+def test_a_runner_that_calls_a_re_exported_bump_candidates_fails(tmp_path):
+    root = _make_repo(tmp_path, _good_manifest())
+    _write_runner(
+        root,
+        "from opsybots_agents import output_contract\nfrom . import agent as agent_module",
+        "findings = agent_module.bump_candidates(AGENT_ID, candidates)",
+    )
+    errors = run_checks(root)
+    assert any("check 8d" in e and "never calls bump_candidates" in e for e in errors), errors
+
+
+def test_a_runner_that_imports_bump_candidates_by_name_passes(tmp_path):
+    root = _make_repo(tmp_path, _good_manifest())
+    _write_runner(
+        root,
+        "from opsybots_agents import output_contract\n"
+        "from opsybots_agents.output_contract import bump_candidates as bump",
+        "findings = bump(AGENT_ID, candidates)",
+    )
+    errors = run_checks(root)
+    assert not any(e.startswith("check 8") for e in errors), errors
 
 
 # --- Check 9: paginated operations must be called through a paginator ------------------------
@@ -2162,9 +2129,10 @@ def test_a_reintroduced_wildcard_apigateway_get_fails_the_real_template(tmp_path
 
 
 def test_performance_scanner_reads_api_gateway_only_where_it_calls():
-    """The agent calls get_rest_apis and get_stages, nothing else, so its apigateway:GET is
-    scoped to those two resource types (Service Authorization Reference: RestApis and Stages),
-    with the Region wildcarded because one function fans out across every scanned Region."""
+    """The agent calls get_rest_apis, get_stages and get_resources, nothing else, so its
+    apigateway:GET is scoped to those three resource types (Service Authorization Reference:
+    RestApis, Resources and Stages), with the Region wildcarded because one function fans out
+    across every scanned Region."""
     from gen_footprint import load_cfn  # noqa: PLC0415
 
     doc = load_cfn((REAL_REPO / "cloudformation" / "opsybots-onboarding.yaml").read_text())
@@ -2184,6 +2152,7 @@ def test_performance_scanner_reads_api_gateway_only_where_it_calls():
     assert actions(stmt) == ["apigateway:GET"]
     assert sorted(stmt["Resource"]) == [
         "arn:aws:apigateway:*::/restapis",
+        "arn:aws:apigateway:*::/restapis/*/resources",
         "arn:aws:apigateway:*::/restapis/*/stages",
     ]
 

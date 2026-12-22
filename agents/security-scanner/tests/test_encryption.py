@@ -20,6 +20,14 @@ class _FakePaginator:
         return iter(self._pages)
 
 
+# What GetBucketEncryption answers for a bucket AWS has blocked SSE-C on, the default since April 2026.
+_AES256 = {
+    "ApplyServerSideEncryptionByDefault": {"SSEAlgorithm": "AES256"},
+    "BucketKeyEnabled": False,
+}
+_BLOCKS_SSE_C = {**_AES256, "BlockedEncryptionTypes": {"EncryptionType": ["SSE-C"]}}
+
+
 class _FakeS3:
     """Minimal S3 fake for scan_s3_posture: every bucket has clean posture except
 
@@ -28,9 +36,10 @@ class _FakeS3:
     page-two content assertion without the other four checks adding noise.
     """
 
-    def __init__(self, pages, public_policy_buckets=()):
+    def __init__(self, pages, public_policy_buckets=(), encryption_rules=None):
         self.paginator = _FakePaginator(pages)
         self._public_policy_buckets = set(public_policy_buckets)
+        self._encryption_rules = encryption_rules or {}
 
     def get_paginator(self, name):
         assert name == "list_buckets"
@@ -47,7 +56,9 @@ class _FakeS3:
         }
 
     def get_bucket_encryption(self, Bucket):
-        return {}
+        rules = self._encryption_rules.get(Bucket, [_BLOCKS_SSE_C])
+        # botocore leaves the key out, rather than empty, when the answer holds no rule.
+        return {"ServerSideEncryptionConfiguration": {"Rules": rules} if rules else {}}
 
     def get_bucket_versioning(self, Bucket):
         return {"Status": "Enabled"}
@@ -184,7 +195,77 @@ def test_s3_no_public_access_block_configuration_is_still_a_finding():
     assert rec == {}
 
 
-def test_s3_no_default_encryption_configuration_is_still_a_finding():
+def _scan_encryption(encryption_rules, *also):
+    """scan_s3_posture over the named buckets, plus `also`, which block SSE-C as AWS's default does."""
+    from security_scanner.scanners import scan_s3_posture
+
+    names = [*encryption_rules, *also]
+    s3 = _FakeS3(
+        pages=[{"Buckets": [{"Name": n} for n in names]}], encryption_rules=encryption_rules
+    )
+    return scan_s3_posture(s3)
+
+
+@pytest.mark.parametrize(
+    "blocked",
+    [
+        pytest.param({}, id="field-absent"),
+        pytest.param({"BlockedEncryptionTypes": {"EncryptionType": ["NONE"]}}, id="none"),
+        pytest.param({"BlockedEncryptionTypes": {"EncryptionType": []}}, id="empty-list"),
+        pytest.param({"BlockedEncryptionTypes": {}}, id="empty-field"),
+    ],
+)
+def test_s3_bucket_that_accepts_sse_c_is_flagged(blocked):
+    findings = _scan_encryption({"open-bucket": [{**_AES256, **blocked}]}, "blocked-bucket")
+    assert [f.finding_id for f in findings] == ["sec-s3-sse-c-allowed"]
+    assert findings[0].resource.ids == ["open-bucket"]
+    assert findings[0].severity == "low"
+    assert findings[0].metadata == {"phi_signal": False}
+
+
+def test_s3_kms_bucket_that_accepts_sse_c_is_still_flagged():
+    # The default key says nothing about which keys an upload may bring.
+    kms = {"ApplyServerSideEncryptionByDefault": {"SSEAlgorithm": "aws:kms"}}
+    findings = _scan_encryption({"kms-bucket": [kms]})
+    assert [f.finding_id for f in findings] == ["sec-s3-sse-c-allowed"]
+
+
+def test_s3_the_encryption_answer_without_rules_counts_as_accepting():
+    findings = _scan_encryption({"open-bucket": []})
+    assert [f.finding_id for f in findings] == ["sec-s3-sse-c-allowed"]
+
+
+def test_s3_the_sse_c_description_gives_every_reason_a_bucket_can_accept_it():
+    # AWS left some buckets alone, two regions are not covered, and anyone can turn SSE-C back on.
+    (finding,) = _scan_encryption({"open-bucket": [_AES256]})
+    for part in ("except in Bahrain and the UAE", "unless the account held", "turned SSE-C on"):
+        assert part in finding.description
+
+
+def test_s3_sensitive_bucket_that_accepts_sse_c_carries_the_signal_not_a_raised_draft():
+    """The contract adds the band for the name (medium shown); the draft stays the base."""
+    (finding,) = _scan_encryption({"patient-records": [_AES256]}, "blocked-bucket")
+    assert finding.severity == "low"
+    assert finding.metadata == {"phi_signal": True}
+
+
+def test_s3_sensitive_bucket_that_blocks_sse_c_does_not_raise_the_severity():
+    (finding,) = _scan_encryption({"open-bucket": [_AES256]}, "patient-records")
+    assert finding.resource.ids == ["open-bucket"]
+    assert finding.severity == "low"
+    assert finding.metadata == {"phi_signal": False}
+
+
+def test_s3_many_buckets_that_accept_sse_c_make_one_finding_with_the_true_total():
+    # An account that has ever stored an SSE-C object had none of its existing buckets changed by AWS.
+    (finding,) = _scan_encryption({f"bucket-{i:03}": [_AES256] for i in range(250)})
+    assert finding.title.startswith("250 S3 bucket(s)")
+    assert len(finding.resource.ids) == 200
+    assert finding.resource.total_count == 250
+
+
+def test_s3_a_missing_encryption_configuration_is_an_error_not_a_pass():
+    # AWS has given every bucket a configuration since January 2023, so this answer is not expected.
     from security_scanner.scanners import scan_s3_posture
 
     s3 = _FakeS3Failing(
@@ -192,10 +273,9 @@ def test_s3_no_default_encryption_configuration_is_still_a_finding():
         failing=["get_bucket_encryption"],
         error=_s3_code("ServerSideEncryptionConfigurationNotFoundError"),
     )
-    with capture_refusals() as rec:
-        findings = scan_s3_posture(s3)
-    assert [f.finding_id for f in findings] == ["sec-s3-no-default-encryption"]
-    assert rec == {}
+    with capture_refusals():
+        with pytest.raises(ClientError):
+            scan_s3_posture(s3)
 
 
 def test_s3_bucket_without_a_policy_is_an_answer_not_a_refusal():
@@ -292,7 +372,7 @@ def test_rds_each_lens_fires_independently():
         "sec-rds-unencrypted-us-east-1",
     }
     assert by_id["sec-rds-no-deletion-protection-us-east-1"].resource.ids == ["no-del"]
-    assert by_id["sec-rds-public-us-east-1"].severity == "high"
+    assert by_id["sec-rds-public-us-east-1"].severity == "critical"
     assert by_id["sec-rds-unencrypted-us-east-1"].severity == "high"
 
 
@@ -319,7 +399,10 @@ def test_rds_missing_backup_retention_counts_as_zero():
 
 
 def test_rds_phi_adjacent_name_bumps_severity():
-    """PHI is what turns a medium into a critical here, so the bump is load-bearing."""
+    """PHI is what turns a medium into a critical here, so the bump is load-bearing. It is the
+    two signals that carry it, added by the contract: the draft is the rubric's base either way."""
+    from opsybots_agents.output_contract import bump_candidates
+
     from security_scanner.scanners import scan_rds_security_posture
 
     plain = _by_id(
@@ -331,9 +414,12 @@ def test_rds_phi_adjacent_name_bumps_severity():
         )
     )
 
-    assert plain["sec-rds-no-deletion-protection-us-east-1"].severity == "medium"
-    assert phi["sec-rds-no-deletion-protection-us-east-1"].severity == "critical"
-    assert phi["sec-rds-no-deletion-protection-us-east-1"].metadata["phi_signal"] is True
+    plain_finding = plain["sec-rds-no-deletion-protection-us-east-1"]
+    phi_finding = phi["sec-rds-no-deletion-protection-us-east-1"]
+    assert plain_finding.severity == phi_finding.severity == "medium"
+    assert phi_finding.metadata == {"compliance_signal": True, "phi_signal": True}
+    shown = bump_candidates("security-scanner", [plain_finding, phi_finding])
+    assert [f.severity for f in shown] == ["medium", "critical"]
 
 
 def test_rds_phi_signal_is_read_from_tags_not_only_the_name():
@@ -354,7 +440,7 @@ def test_rds_phi_signal_is_read_from_tags_not_only_the_name():
 
     by_id = _by_id(scan_rds_security_posture("us-east-1", rds))
 
-    assert by_id["sec-rds-no-deletion-protection-us-east-1"].severity == "critical"
+    assert by_id["sec-rds-no-deletion-protection-us-east-1"].metadata["phi_signal"] is True
 
 
 def test_rds_reads_instances_across_pages():
@@ -819,3 +905,114 @@ def test_a_throttled_repository_listing_raises():
     with capture_refusals():
         with pytest.raises(ClientError):
             scan_ecr_posture("us-east-1", _Throttles())
+
+
+# --- The draft is the rubric's base, so a fallback run grades like a reviewed one -------------
+#
+# A sensitive name sets `phi_signal` (and, on RDS and strict PAB, `compliance_signal`), which the
+# contract adds in code on both paths. A draft that ALSO raised itself for the name counted it a
+# second time on a fallback run: a sensitive bucket without versioning read `high` there and
+# `medium` when reviewed.
+
+
+class _FakeS3Posture(_FakeS3):
+    """Clean posture except versioning off on `unversioned` and a loose PAB on `open_pab`."""
+
+    def __init__(self, names, *, unversioned=(), open_pab=()):
+        super().__init__(pages=[{"Buckets": [{"Name": n} for n in names]}])
+        self._unversioned = set(unversioned)
+        self._open_pab = set(open_pab)
+
+    def get_bucket_versioning(self, Bucket):
+        return {} if Bucket in self._unversioned else {"Status": "Enabled"}
+
+    def get_public_access_block(self, Bucket):
+        answer = super().get_public_access_block(Bucket)
+        if Bucket in self._open_pab:
+            answer["PublicAccessBlockConfiguration"]["BlockPublicPolicy"] = False
+        return answer
+
+
+class TestS3DraftsAtTheRubricBase:
+    @pytest.mark.parametrize(
+        ("bucket", "shown"), [("web-assets", "low"), ("patient-records", "medium")]
+    )
+    def test_no_versioning(self, both_paths, bucket, shown):
+        from security_scanner.scanners import scan_s3_posture
+
+        (finding,) = scan_s3_posture(_FakeS3Posture([bucket], unversioned=[bucket]))
+
+        assert finding.finding_id == "sec-s3-no-versioning"
+        assert finding.severity == "low"
+        assert both_paths(finding) == (shown, shown)
+
+    @pytest.mark.parametrize(
+        ("bucket", "shown"), [("web-assets", "low"), ("patient-records", "medium")]
+    )
+    def test_sse_c_allowed(self, both_paths, bucket, shown):
+        (finding,) = _scan_encryption({bucket: [_AES256]})
+
+        assert finding.finding_id == "sec-s3-sse-c-allowed"
+        assert finding.severity == "low"
+        assert both_paths(finding) == (shown, shown)
+
+    @pytest.mark.parametrize(
+        ("bucket", "shown"), [("web-assets", "medium"), ("patient-records", "critical")]
+    )
+    def test_no_strict_pab(self, both_paths, bucket, shown):
+        from security_scanner.scanners import scan_s3_posture
+
+        (finding,) = scan_s3_posture(_FakeS3Posture([bucket], open_pab=[bucket]))
+
+        assert finding.finding_id == "sec-s3-no-strict-pab"
+        assert finding.severity == "medium"
+        assert both_paths(finding) == (shown, shown)
+
+
+class TestRdsDraftsAtTheRubricBase:
+    """Rubric: DeletionProtection off at medium; backups off (retention 0) at high and 1 to 6
+    days at medium; publicly accessible at critical; unencrypted at high."""
+
+    @pytest.mark.parametrize(
+        ("name", "db", "finding_id", "base", "shown"),
+        [
+            (
+                "orders",
+                {"deletion_protection": False},
+                "no-deletion-protection",
+                "medium",
+                "medium",
+            ),
+            (
+                "patient-db",
+                {"deletion_protection": False},
+                "no-deletion-protection",
+                "medium",
+                "critical",
+            ),
+            ("orders", {"backup_days": 0}, "no-backup", "high", "high"),
+            ("orders", {"backup_days": 3}, "no-backup", "medium", "medium"),
+            ("patient-db", {"backup_days": 0}, "no-backup", "high", "critical"),
+            ("patient-db", {"backup_days": 3}, "no-backup", "medium", "critical"),
+            ("orders", {"public": True}, "public", "critical", "critical"),
+            ("patient-db", {"public": True}, "public", "critical", "critical"),
+            ("orders", {"encrypted": False}, "unencrypted", "high", "critical"),
+            ("patient-db", {"encrypted": False}, "unencrypted", "high", "critical"),
+        ],
+    )
+    def test_both_paths_show_the_rubric_grade(self, both_paths, name, db, finding_id, base, shown):
+        from security_scanner.scanners import scan_rds_security_posture
+
+        (finding,) = scan_rds_security_posture("us-east-1", _FakeRDS([[_db(name, **db)]]))
+
+        assert finding.finding_id == f"sec-rds-{finding_id}-us-east-1"
+        assert finding.severity == base
+        assert both_paths(finding) == (shown, shown)
+
+    def test_one_instance_with_backups_off_sets_the_group_draft(self):
+        from security_scanner.scanners import scan_rds_security_posture
+
+        rds = _FakeRDS([[_db("orders", backup_days=3), _db("ledger", backup_days=0)]])
+        (finding,) = scan_rds_security_posture("us-east-1", rds)
+
+        assert finding.severity == "high"

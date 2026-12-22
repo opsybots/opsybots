@@ -22,6 +22,13 @@ _REGULATED_TOKENS = (
 _ENV_TAG_KEYS = ("environment", "env", "stage", "tier")
 _PROD_TAG_VALUES = ("prod", "production", "prd")
 
+# Appended wherever the recommendation means stopping or replacing an EC2 instance.
+EC2_STOP_WARNING = (
+    "Stopping an instance clears its instance store volumes and releases its public IP address, "
+    "unless that is an Elastic IP. If the instance belongs to an Auto Scaling group, the group may "
+    "terminate it when it stops and launch a replacement."
+)
+
 
 def _tag_value(tags: list[dict] | None, key: str) -> str | None:
     for t in tags or []:
@@ -72,6 +79,7 @@ def _candidate(
     evidence_query: str,
     evidence_raw: Any,
     rec_summary: str,
+    rec_warning: str | None = None,
     confidence: str = "high",
     action_type: str = "manual_review",
     tags: list[str] | None = None,
@@ -86,6 +94,7 @@ def _candidate(
         evidence=Evidence(query=evidence_query, raw=evidence_raw),
         recommendation=Recommendation(
             summary=rec_summary,
+            warning=rec_warning,
             estimated_impact_usd_monthly=None,
             confidence=confidence,
             action_type=action_type,

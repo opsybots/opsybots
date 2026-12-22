@@ -43,10 +43,9 @@ def scan_rds_deletion_protection(region: str, rds) -> list[Finding]:
     for page in rds.get_paginator("describe_db_clusters").paginate():
         for cl in page.get("DBClusters", []):
             # Neptune and DocumentDB clusters come back from DescribeDBClusters too. Their
-            # deletion-protection posture is real, but this finding's remediation is written
-            # in Amazon RDS console and `aws rds` CLI terms, and neither exists for those
-            # engines: they have their own consoles and their own `aws neptune` / `aws docdb`
-            # namespaces.
+            # deletion-protection posture is real, but this finding's recommendation names
+            # `aws rds` commands, and those engines have their own (`aws neptune` /
+            # `aws docdb`).
             if str(cl.get("Engine", "")) in ("neptune", "docdb"):
                 continue
             if not cl.get("DeletionProtection", False):

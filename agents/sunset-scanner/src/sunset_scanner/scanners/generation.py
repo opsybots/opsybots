@@ -5,7 +5,7 @@ from opsybots_agents.schema import Finding
 
 from ..eol_tables import PREV_GEN_EC2_FAMILIES
 from ..severity import base_severity
-from ._common import _candidate, signals_for
+from ._common import EC2_STOP_WARNING, _candidate, signals_for
 
 _SKIP_STATES = {"terminated", "shutting-down"}
 
@@ -43,6 +43,10 @@ def scan_ec2_prev_generation(region: str, ec2, families=None) -> list[Finding]:
                 evidence_query="ec2.describe_instances InstanceType family in PREV_GEN_EC2_FAMILIES",
                 evidence_raw={"family": fam, "instances": sorted(ids)},
                 rec_summary=f"Migrate the {fam} instances to a current-generation family (for example the latest m/c/r/t line).",
+                rec_warning=(
+                    f"{EC2_STOP_WARNING} An older image may not boot on the new type without "
+                    "HVM and the ENA and NVMe drivers, so check it first."
+                ),
                 tags=["ec2", "generation", "modernization"],
                 metadata={
                     **signals_for(ids),

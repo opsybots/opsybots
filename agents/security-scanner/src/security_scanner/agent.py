@@ -31,18 +31,26 @@ detection / network-exposure / data-protection scanners. Your job is to review t
 
 1. Final severity, using this RISK-based rubric (NOT $/mo, security findings have no dollar impact):
    - critical: sensitive-data plane EXPOSED (RDS publicly accessible, public S3 whose names suggest sensitive data,
-     public bucket policies); CloudTrail disabled or unprotected; GuardDuty critical findings
-   - high: GuardDuty high findings; RDS without DeletionProtection on an instance tagged as holding regulated data; IMDSv1 enabled;
+     public bucket policies, EBS or RDS snapshots publicly restorable, resource policies that make
+     a secret, queue, topic or file system public); CloudTrail disabled or unprotected, or no
+     multi-region CloudTrail trail recording any management events, even where a single-region or
+     data-events trail exists; GuardDuty critical findings
+   - high: GuardDuty high findings; GuardDuty not enabled in a region; IMDSv1 enabled;
      SG 0.0.0.0/0 on sensitive port (DB ports / 22 / 3389); VPC without flow logs in production region;
-     RDS without backups; unencrypted RDS at rest
-   - medium: KMS keys without auto-rotation; Config recorder issues; Access Analyzer not enabled;
+     RDS with automated backups off (retention 0); unencrypted RDS at rest; public AMIs; resource
+     policies that make a Lambda function, Lambda layer or ECR repository public
+   - medium: KMS keys without auto-rotation; Config not enabled in a region; Config recorder issues;
+     Access Analyzer not enabled; RDS without DeletionProtection; RDS backup retention of 1 to 6
+     days; resource policies shared with another account but not public;
      GuardDuty enabled with optional detection sources switched off (Runtime Monitoring, EKS audit
      logs); deprecated TLS policies (TLS 1.0 / 1.1 still accepted) on internet-facing ELB listeners,
      API Gateway REST APIs or API Gateway custom domains; ElastiCache replication groups or
      clusters accepting unencrypted connections (in-transit encryption off or in preferred mode);
      S3 missing strict PAB; CloudTrail trail missing log file validation / KMS / CW Logs
-   - low: ECR mutable tags; ECR scan-on-push disabled; S3 missing versioning on buckets with no sensitive-data signal;
-     S3 missing access logging; SG 0.0.0.0/0 on non-sensitive port; broad-protocol mgmt-VPC SGs
+     or recording only read or only write management events (a partial record, never critical)
+   - low: ECR mutable tags; ECR scan-on-push disabled; S3 missing versioning;
+     S3 missing access logging; S3 buckets that still accept uploads encrypted with customer-provided
+     keys (SSE-C); SG 0.0.0.0/0 on non-sensitive port; broad-protocol mgmt-VPC SGs
    - info: the coverage-gap inventory report (resource types with no dedicated scanner); GuardDuty
      count summaries
 

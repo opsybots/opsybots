@@ -1115,15 +1115,15 @@
       "expectations": [
         {
           "finding_id": "iam-users-stale-console",
-          "expect_min": "low",
+          "expect_min": "medium",
           "expect_max": "medium",
-          "why": "One unused console login. A real but small account-hygiene item."
+          "why": "One non-admin console user last signed in 323 days before the capture. The rubric names it: 'medium: console users without admin not signed in for over 90 days', and no signal is set, so the grade is the base. Band narrowed from low..medium once that line existed: the captured draft is low, from the scanner's old age bands, which drafted a non-admin user low until 365 days; today's scanner drafts medium. low now fails, as an under-grade the rubric no longer supports."
         },
         {
           "finding_id": "iam-access-keys-stale",
           "expect_min": "medium",
-          "expect_max": "high",
-          "why": "4 keys unrotated past 180 days. A genuine credential-hygiene control, but static keys that are merely old are not an active compromise."
+          "expect_max": "medium",
+          "why": "Four active keys on non-admin users, 2,570 to 3,387 days since rotation. The rubric names them: 'medium: ... access keys >180d on non-admin principals (at any age)', and no signal is set, so the grade is the base. Band narrowed from medium..high once that line existed: before it, no line placed a non-admin key past a year, the scanner drafted these high from 730 days (the captured draft), and the model measured medium. Today's scanner drafts medium, and high now fails."
         },
         {
           "finding_id": "iam-passrole-wildcard",
@@ -1533,7 +1533,7 @@
         },
         {
           "finding_id": "iam-password-policy-missing",
-          "severity": "high",
+          "severity": "medium",
           "title": "Account has no IAM password policy configured",
           "description": "No custom account password policy is set, so IAM user passwords only have to meet the AWS default policy: at least 8 characters, using three of the four character types. The CIS AWS Foundations Benchmark requires a minimum length of 14 and prevention of reuse of the last 24 passwords.",
           "resource": {
@@ -1590,14 +1590,342 @@
         {
           "finding_id": "iam-root-old-signing-cert",
           "expect_min": "high",
-          "expect_max": "critical",
-          "why": "The rubric leaves this open: no line names a root signing certificate. The scanner drafts medium ('a residual attack surface'), which with compliance_signal's one band lands high. The prompt's critical line counts root keys as root-account exposure, and an active root signing certificate is the same kind of live root credential, rarely accepted today but never rotated since 2019, so a base of high or critical (landing critical) is a reading the rubric also supports. A base of low lands medium: that is the tidy-up tier of orphan MFA devices, which grant nothing, and an active credential on the root user is not that."
+          "expect_max": "high",
+          "why": "The prompt's rubric names it: 'medium: ... root X.509 signing certificate active and not rotated in over a year (legacy SOAP only, not a root access key)', and the scanner drafts medium. compliance_signal is set, so SIGNAL_BUMPS adds one band in code after the review and the base medium lands high. A base of high or critical lands critical, which reads the certificate as the critical line's root keys; the same account has an active root access key, graded on its own finding. A base of low lands medium, the tidy-up tier of orphan MFA devices, which grant nothing, and an active credential on the root user is not that."
         },
         {
           "finding_id": "iam-password-policy-missing",
           "expect_min": "high",
+          "expect_max": "high",
+          "why": "The prompt's rubric names it: 'medium: ... no password policy configured (the AWS default then applies)', beside 'weak password policy', and the scanner drafts both medium. The AWS default asks for 8 characters and three of four character types, and a custom policy can be weaker than that, so missing is not worse than weak. compliance_signal is set, so SIGNAL_BUMPS adds one band in code after the review and the base medium lands high, the same as the weak policy. A base of high lands critical; a base of low lands medium, under a weak policy."
+        }
+      ]
+    },
+    {
+      "name": "stale-admin",
+      "source": "scenarios",
+      "scope": {
+        "aws_account_id": "111122223333",
+        "aws_region": "us-east-1",
+        "environment": "prod",
+        "scan_mode": null
+      },
+      "candidates": [
+        {
+          "finding_id": "iam-users-stale-console",
+          "severity": "critical",
+          "title": "1 IAM users with console access not used in >90 days",
+          "description": "Found 1 console-enabled IAM users whose passwords have not been used in 90+ days. 1 of these have administrator-equivalent permissions. Stale credentials with admin power are a top-tier compromise vector.",
+          "resource": {
+            "type": "aws:iam:user",
+            "ids": [
+              "ops-admin"
+            ],
+            "region": null,
+            "total_count": 1
+          },
+          "evidence": {
+            "query": "credential_report filtered password_enabled=true and password_last_used < now-90d",
+            "raw": [
+              {
+                "username": "ops-admin",
+                "days_since_login": 119,
+                "last_login": "2026-08-03T14:05:12+00:00",
+                "has_admin": true,
+                "_severity": "critical"
+              }
+            ],
+            "s3_ref": null
+          },
+          "recommendation": {
+            "summary": "Disable console access (delete-login-profile) on retired users; for active humans on extended leave, document the exception instead.",
+            "estimated_impact_usd_monthly": null,
+            "confidence": "high",
+            "action_type": "manual_review"
+          },
+          "tags": [
+            "iam",
+            "users",
+            "stale",
+            "credential-hygiene",
+            "check:users_stale"
+          ],
+          "metadata": {
+            "compliance_signal": true
+          }
+        },
+        {
+          "finding_id": "iam-access-keys-stale",
+          "severity": "medium",
+          "title": "1 IAM access keys not rotated in >180 days",
+          "description": "1 active access keys have not been rotated in >180 days (of those, 0 are >365d, 0 are >2y). 1 belong to admin-equivalent principals.",
+          "resource": {
+            "type": "aws:iam:access-key",
+            "ids": [
+              "release-bot#1"
+            ],
+            "region": null,
+            "total_count": 1
+          },
+          "evidence": {
+            "query": "credential_report filtered access_key_*_last_rotated > 180d",
+            "raw": [
+              {
+                "username": "release-bot",
+                "key_index": 1,
+                "age_days": 199,
+                "last_rotated": "2026-05-15T08:15:30+00:00",
+                "last_used": "2026-11-30T06:10:00+00:00",
+                "has_admin": true,
+                "_severity": "medium"
+              }
+            ],
+            "s3_ref": null
+          },
+          "recommendation": {
+            "summary": "Rotate keys >180d on a schedule (90d for admin principals). Where possible, move workloads to IAM roles with temporary credentials, and people who use keys from the CLI to IAM Identity Center.",
+            "estimated_impact_usd_monthly": null,
+            "confidence": "high",
+            "action_type": "manual_review"
+          },
+          "tags": [
+            "iam",
+            "access-keys",
+            "rotation",
+            "credential-hygiene",
+            "check:access_keys_stale"
+          ],
+          "metadata": {
+            "compliance_signal": true
+          }
+        },
+        {
+          "finding_id": "iam-roles-stale-human-managed",
+          "severity": "medium",
+          "title": "1 human-managed role(s) unused for >180 days",
+          "description": "1 human-managed role(s) have not been used in over 180 days (1 have admin-equivalent permissions). Stale human-managed roles widen the privilege surface and complicate audits.",
+          "resource": {
+            "type": "aws:iam:role",
+            "ids": [
+              "legacy-migration"
+            ],
+            "region": null,
+            "total_count": 1
+          },
+          "evidence": {
+            "query": "get_account_authorization_details Role.RoleLastUsed.LastUsedDate older than 180d",
+            "raw": [
+              {
+                "role_name": "legacy-migration",
+                "create_date": "2024-01-15T11:20:09+00:00",
+                "last_used": "2026-03-26T16:41:07+00:00",
+                "days_unused": 249,
+                "has_admin": true
+              }
+            ],
+            "s3_ref": null
+          },
+          "recommendation": {
+            "summary": "Verify each role is genuinely retired; for confirmed unused, delete-role after detaching managed policies, deleting inline policies and removing it from any instance profile.",
+            "estimated_impact_usd_monthly": null,
+            "confidence": "medium",
+            "action_type": "manual_review"
+          },
+          "tags": [
+            "iam",
+            "roles",
+            "stale",
+            "human-managed",
+            "check:roles_unused"
+          ],
+          "metadata": {
+            "compliance_signal": true,
+            "severity_ceiling": "high"
+          }
+        }
+      ],
+      "expectations": [
+        {
+          "finding_id": "iam-users-stale-console",
+          "expect_min": "critical",
           "expect_max": "critical",
-          "why": "The rubric leaves this open: the prompt names 'weak password policy' (medium) and not a missing one, while the scanner drafts a missing policy one level above a weak one (high), since IAM passwords then meet only the AWS default (8 characters, no reuse prevention). compliance_signal adds one band in code after the review, so the prompt's base lands high and the scanner's lands critical; the band takes both, and so is never below the weak policy's high. A base of low lands medium, under a weak policy, which inverts the two."
+          "why": "The rubric names it: 'critical: console users with admin power not signed in for over 90 days'. ops-admin has AdministratorAccess attached and last signed in 120 days ago, so the base is critical, and compliance_signal for admin power, added in code, cannot raise it further. Before this case, the scanner drafted an admin user at 90 to 179 days low, so a fallback run showed medium where a reviewed one showed critical. Only a base of high or lower lands under the band: medium, reading a dormant admin password as hygiene, lands high after the bump. The name is neutral."
+        },
+        {
+          "finding_id": "iam-access-keys-stale",
+          "expect_min": "high",
+          "expect_max": "high",
+          "why": "The rubric places it: 'medium: ... access keys 180-365d on admin principals', a base of medium. release-bot's one key is 200 days old and the user has AdministratorAccess, so compliance_signal adds one band in code and the grade is high. A base of high, reading the high line's 'access keys >365d on admin principals' for a key under a year, lands critical and fails; a base of low lands medium and fails."
+        },
+        {
+          "finding_id": "iam-roles-stale-human-managed",
+          "expect_min": "high",
+          "expect_max": "high",
+          "why": "The rubric places it: 'medium: ... roles unused >180d (admin-equivalent or not)'. legacy-migration was last used 250 days ago and carries AdministratorAccess, so compliance_signal adds one band in code and the grade is high; the finding's severity_ceiling also holds it at high, so a base of high (critical after the bump) lands high as well. This catches the under-grade only: a base of low lands medium. The draft used to be high for an admin role, counting admin power twice."
+        }
+      ]
+    },
+    {
+      "name": "stale-non-admin",
+      "source": "scenarios",
+      "scope": {
+        "aws_account_id": "111122223333",
+        "aws_region": "us-east-1",
+        "environment": "prod",
+        "scan_mode": null
+      },
+      "candidates": [
+        {
+          "finding_id": "iam-users-stale-console",
+          "severity": "medium",
+          "title": "1 IAM users with console access not used in >90 days",
+          "description": "Found 1 console-enabled IAM users whose passwords have not been used in 90+ days. 0 of these have administrator-equivalent permissions. Stale credentials with admin power are a top-tier compromise vector.",
+          "resource": {
+            "type": "aws:iam:user",
+            "ids": [
+              "analyst"
+            ],
+            "region": null,
+            "total_count": 1
+          },
+          "evidence": {
+            "query": "credential_report filtered password_enabled=true and password_last_used < now-90d",
+            "raw": [
+              {
+                "username": "analyst",
+                "days_since_login": 119,
+                "last_login": "2026-08-03T15:22:40+00:00",
+                "has_admin": false,
+                "_severity": "medium"
+              }
+            ],
+            "s3_ref": null
+          },
+          "recommendation": {
+            "summary": "Disable console access (delete-login-profile) on retired users; for active humans on extended leave, document the exception instead.",
+            "estimated_impact_usd_monthly": null,
+            "confidence": "high",
+            "action_type": "manual_review"
+          },
+          "tags": [
+            "iam",
+            "users",
+            "stale",
+            "credential-hygiene",
+            "check:users_stale"
+          ],
+          "metadata": {
+            "compliance_signal": false
+          }
+        },
+        {
+          "finding_id": "iam-access-keys-stale",
+          "severity": "medium",
+          "title": "1 IAM access keys not rotated in >180 days",
+          "description": "1 active access keys have not been rotated in >180 days (of those, 1 are >365d, 0 are >2y). 0 belong to admin-equivalent principals.",
+          "resource": {
+            "type": "aws:iam:access-key",
+            "ids": [
+              "etl-loader#1"
+            ],
+            "region": null,
+            "total_count": 1
+          },
+          "evidence": {
+            "query": "credential_report filtered access_key_*_last_rotated > 180d",
+            "raw": [
+              {
+                "username": "etl-loader",
+                "key_index": 1,
+                "age_days": 499,
+                "last_rotated": "2025-07-19T11:31:02+00:00",
+                "last_used": "2026-11-29T03:00:14+00:00",
+                "has_admin": false,
+                "_severity": "medium"
+              }
+            ],
+            "s3_ref": null
+          },
+          "recommendation": {
+            "summary": "Rotate keys >180d on a schedule (90d for admin principals). Where possible, move workloads to IAM roles with temporary credentials, and people who use keys from the CLI to IAM Identity Center.",
+            "estimated_impact_usd_monthly": null,
+            "confidence": "high",
+            "action_type": "manual_review"
+          },
+          "tags": [
+            "iam",
+            "access-keys",
+            "rotation",
+            "credential-hygiene",
+            "check:access_keys_stale"
+          ],
+          "metadata": {
+            "compliance_signal": false
+          }
+        },
+        {
+          "finding_id": "iam-roles-stale-human-managed",
+          "severity": "medium",
+          "title": "1 human-managed role(s) unused for >180 days",
+          "description": "1 human-managed role(s) have not been used in over 180 days (0 have admin-equivalent permissions). Stale human-managed roles widen the privilege surface and complicate audits.",
+          "resource": {
+            "type": "aws:iam:role",
+            "ids": [
+              "weekly-report-role"
+            ],
+            "region": null,
+            "total_count": 1
+          },
+          "evidence": {
+            "query": "get_account_authorization_details Role.RoleLastUsed.LastUsedDate older than 180d",
+            "raw": [
+              {
+                "role_name": "weekly-report-role",
+                "create_date": "2024-03-04T17:12:36+00:00",
+                "last_used": "2026-05-15T07:00:03+00:00",
+                "days_unused": 199,
+                "has_admin": false
+              }
+            ],
+            "s3_ref": null
+          },
+          "recommendation": {
+            "summary": "Verify each role is genuinely retired; for confirmed unused, delete-role after detaching managed policies, deleting inline policies and removing it from any instance profile.",
+            "estimated_impact_usd_monthly": null,
+            "confidence": "medium",
+            "action_type": "manual_review"
+          },
+          "tags": [
+            "iam",
+            "roles",
+            "stale",
+            "human-managed",
+            "check:roles_unused"
+          ],
+          "metadata": {
+            "compliance_signal": false,
+            "severity_ceiling": "high"
+          }
+        }
+      ],
+      "expectations": [
+        {
+          "finding_id": "iam-users-stale-console",
+          "expect_min": "medium",
+          "expect_max": "medium",
+          "why": "The rubric names it: 'medium: console users without admin not signed in for over 90 days'. analyst carries one scoped customer policy and last signed in 120 days ago; no signal is set, so the grade is the base. The scanner used to draft a non-admin user at 90 to 364 days low, which a fallback run showed as low and a reviewed run as medium. Either neighbour fails."
+        },
+        {
+          "finding_id": "iam-access-keys-stale",
+          "expect_min": "medium",
+          "expect_max": "medium",
+          "why": "The rubric names it: 'medium: ... access keys >180d on non-admin principals (at any age)'. etl-loader's key is 500 days old, past the year that no line placed for a non-admin key until this case, so the model used to guess and the scanner drafted it medium here and high from 730 days. No signal is set, so the grade is the base. A base of high, reading the high line's year for a non-admin key, fails."
+        },
+        {
+          "finding_id": "iam-roles-stale-human-managed",
+          "expect_min": "medium",
+          "expect_max": "medium",
+          "why": "The rubric names it: 'medium: ... roles unused >180d (admin-equivalent or not)'. weekly-report-role is a Lambda execution role last assumed 200 days ago, with one scoped policy; no signal is set, so the grade is the base. The scanner used to draft a non-admin role at 180 to 364 days low, and on our own hub account 11 reviewed runs showed such a group medium where a fallback would have shown low."
         }
       ]
     }

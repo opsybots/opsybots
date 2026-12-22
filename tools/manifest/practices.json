@@ -2,7 +2,7 @@
   "practices": [
     {
       "id": "cloudtrail-all-regions",
-      "label": "CloudTrail is recording in every region, with log file validation, KMS encryption and CloudWatch Logs integration",
+      "label": "CloudTrail is recording in every region, in a trail with log file validation, KMS encryption and CloudWatch Logs integration",
       "why": "Without a complete, tamper-evident trail there is no trustworthy record of who changed what in the account.",
       "pillar": "security",
       "checks": [
@@ -162,8 +162,8 @@
     },
     {
       "id": "s3-bucket-posture",
-      "label": "S3 buckets block public access and are encrypted, versioned and access logged",
-      "why": "A bucket that is public, unencrypted or unlogged turns one mistake into a disclosure nobody can reconstruct afterwards.",
+      "label": "S3 buckets block public access and customer-provided keys, and are versioned and access logged",
+      "why": "A bucket that is public, unversioned or unlogged turns one mistake into a loss or a disclosure nobody can undo or reconstruct.",
       "pillar": "security",
       "checks": [
         { "agent": "security-scanner", "check": "s3_posture" }

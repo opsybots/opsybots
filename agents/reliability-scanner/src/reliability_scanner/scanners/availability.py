@@ -65,9 +65,12 @@ def scan_rds_multi_az(region: str, rds) -> list[Finding]:
                 "Enable Multi-AZ (modify-db-instance --multi-az) for automatic failover to a "
                 "standby; for a production instance, AWS's best practice is instead to convert "
                 "a read replica to Multi-AZ and promote it, because converting in place can "
-                "raise I/O latency, and promotion makes the replica a separate DB instance, so "
-                "stop writes to the primary first and point the application at the new "
-                "instance afterwards."
+                "raise I/O latency."
+            ),
+            rec_warning=(
+                "If you promote a read replica instead of converting in place, it becomes a separate "
+                "DB instance that gets no later writes from the old primary, so stop writes before "
+                "you promote it and point the application at it afterwards."
             ),
             tags=["rds", "multi-az", "availability"],
             metadata=RDS_SINGLE_AZ.with_ceiling(signals_for(single)),

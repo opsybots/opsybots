@@ -69,7 +69,6 @@ GENERATED = {
     "tools/dashboard/lib/agents.generated.ts",
     "tools/dashboard/lib/footprint/template.generated.ts",
     "tools/dashboard/lib/practices.generated.ts",
-    "tools/dashboard/lib/fixes.generated.ts",
 }
 VERSION_LINE_MANIFEST = re.compile(r'^\s*"artifactVersion":\s*"v\d+\.\d+\.\d+",?\s*$')
 # The lines a release commit may change in a published template, and no others: the onboarding

@@ -52,7 +52,7 @@ UTC = timezone.utc
 # unconditionally, so it would double-count instead of undercounting.
 
 
-def _build_plan(region: str, session: boto3.Session) -> list[PlannedScan]:
+def _build_plan(region: str, session: boto3.Session, account_id: str) -> list[PlannedScan]:
     cloudtrail = session.client("cloudtrail", region_name=region)
     guardduty = session.client("guardduty", region_name=region)
     ec2 = session.client("ec2", region_name=region)
@@ -71,7 +71,7 @@ def _build_plan(region: str, session: boto3.Session) -> list[PlannedScan]:
         PlannedScan(
             "cloudtrail_posture",
             "detection",
-            lambda: scanners.scan_cloudtrail_posture(region, cloudtrail),
+            lambda: scanners.scan_cloudtrail_posture(region, cloudtrail, account_id),
         ),
         PlannedScan(
             "guardduty_enabled",
@@ -168,7 +168,7 @@ def run_region(
 ) -> tuple[AgentRun, list[ScannerResult]]:
     started = datetime.now(UTC)
     session = session or boto3.Session(region_name=region)
-    plan = _build_plan(region, session)
+    plan = _build_plan(region, session, account_id)
     results = [run_scan(s) for s in plan]
     candidates: list[Finding] = [f for r in results for f in r.findings]
     errors = [r for r in results if r.error]

@@ -8,10 +8,15 @@ from botocore.exceptions import ClientError
 from opsybots_agents.refusals import skip_if_refused
 from opsybots_agents.schema import Finding, Severity
 
-from ..severity import bump_for_phi, looks_phi_adjacent
+from ..severity import looks_phi_adjacent
 from ._common import _candidate, _tags_or_name_phi
 
 # ============ Tier 2: per-resource posture ============
+
+_APPLY_IMMEDIATELY_WARNING = (
+    "The --apply-immediately option also applies every other change waiting on the instance, and "
+    "some of those cause downtime."
+)
 
 
 def scan_rds_security_posture(region: str, rds) -> list[Finding]:
@@ -57,15 +62,16 @@ def scan_rds_security_posture(region: str, rds) -> list[Finding]:
         if db.get("PubliclyAccessible"):
             public.append(entry)
 
+    # Every draft below is the rubric's BASE. A sensitive name or tag sets phi_signal and
+    # compliance_signal, which output_contract adds on a reviewed run and a fallback run alike, so
+    # a draft that also raised itself for the name graded the account one way with a review and
+    # another way without.
     if no_del_protect:
         any_phi = any(d["phi_adjacent"] for d in no_del_protect)
-        sev: Severity = "high" if any_phi else "medium"
-        if any_phi:
-            sev = bump_for_phi(sev)
         findings.append(
             _candidate(
                 finding_id=f"sec-rds-no-deletion-protection-{region}",
-                severity_str=sev,
+                severity_str="medium",
                 title=f"{len(no_del_protect)} RDS instance(s) without DeletionProtection in {region}",
                 description=(
                     f"{len(no_del_protect)} RDS instances in {region} have DeletionProtection=false. "
@@ -82,6 +88,7 @@ def scan_rds_security_posture(region: str, rds) -> list[Finding]:
                 ),
                 evidence_raw=no_del_protect,
                 rec_summary="Enable deletion protection (modify-db-instance --deletion-protection --apply-immediately) on all production databases; for an Aurora instance, set it on the DB cluster (modify-db-cluster --deletion-protection).",
+                rec_warning=_APPLY_IMMEDIATELY_WARNING,
                 tags=["rds", "deletion-protection", "data-availability"],
                 metadata={"compliance_signal": any_phi, "phi_signal": any_phi},
             )
@@ -89,9 +96,10 @@ def scan_rds_security_posture(region: str, rds) -> list[Finding]:
 
     if no_backup:
         any_phi = any(d["phi_adjacent"] for d in no_backup)
-        sev = "high" if any_phi else "medium"
-        if any_phi:
-            sev = bump_for_phi(sev)
+        # Backups off outright is the rubric's high line; a short retention is its medium one.
+        # The group drafts at its worst member, as the other grouped findings do.
+        backups_off = any(not d["backup_retention_days"] for d in no_backup)
+        sev: Severity = "high" if backups_off else "medium"
         findings.append(
             _candidate(
                 finding_id=f"sec-rds-no-backup-{region}",
@@ -110,7 +118,8 @@ def scan_rds_security_posture(region: str, rds) -> list[Finding]:
                     "excluding Aurora (cluster-level)"
                 ),
                 evidence_raw=no_backup,
-                rec_summary="Set BackupRetentionPeriod >= 7 (modify-db-instance --backup-retention-period 14). Raising it from 0 briefly takes the instance offline, so apply that change in a maintenance window. For production databases holding regulated data, prefer 30+.",
+                rec_summary="Set BackupRetentionPeriod >= 7 (modify-db-instance --backup-retention-period 14), in a maintenance window if it is 0 now. For production databases holding regulated data, prefer 30+.",
+                rec_warning="Raising the retention period from 0 briefly takes the instance offline.",
                 tags=["rds", "backup", "data-protection", "compliance"],
                 metadata={"compliance_signal": any_phi, "phi_signal": any_phi},
             )
@@ -118,11 +127,10 @@ def scan_rds_security_posture(region: str, rds) -> list[Finding]:
 
     if public:
         any_phi = any(d["phi_adjacent"] for d in public)
-        sev = bump_for_phi("critical") if any_phi else "high"
         findings.append(
             _candidate(
                 finding_id=f"sec-rds-public-{region}",
-                severity_str=sev,
+                severity_str="critical",
                 title=f"{len(public)} RDS instance(s) marked PubliclyAccessible in {region}",
                 description=(
                     f"{len(public)} RDS instances in {region} have PubliclyAccessible=true. The endpoint resolves "
@@ -134,6 +142,11 @@ def scan_rds_security_posture(region: str, rds) -> list[Finding]:
                 evidence_query="rds.describe_db_instances filter PubliclyAccessible=true",
                 evidence_raw=public,
                 rec_summary="Disable public access (modify-db-instance --no-publicly-accessible --apply-immediately) and gate at the SG level.",
+                rec_warning=(
+                    "Turning public access off takes effect at once and cuts off clients that connect over "
+                    "the internet, so give them a private path first. "
+                    f"{_APPLY_IMMEDIATELY_WARNING}"
+                ),
                 tags=["rds", "network-exposure", "compliance", "sensitive-data"],
                 metadata={"compliance_signal": True, "phi_signal": any_phi},
             )
@@ -141,11 +154,10 @@ def scan_rds_security_posture(region: str, rds) -> list[Finding]:
 
     if unencrypted:
         any_phi = any(d["phi_adjacent"] for d in unencrypted)
-        sev = bump_for_phi("high") if any_phi else "high"
         findings.append(
             _candidate(
                 finding_id=f"sec-rds-unencrypted-{region}",
-                severity_str=sev,
+                severity_str="high",
                 title=f"{len(unencrypted)} RDS instance(s) with StorageEncrypted=false in {region}",
                 description=(
                     f"{len(unencrypted)} RDS instances in {region} are not encrypted at rest. Encryption at rest "
@@ -249,6 +261,23 @@ def scan_kms_no_rotation(region: str, kms) -> list[Finding]:
 # ============ Tier 2: S3 (account-global, runs on us-east-1 plan only) ============
 
 
+def _blocks_sse_c(answer: dict) -> bool:
+    """Whether a GetBucketEncryption answer blocks uploads encrypted with customer-provided keys.
+
+    Since April 2026 AWS blocks SSE-C on new buckets, except in Bahrain and the UAE. It also blocked it
+    on existing buckets, but changed none in an account where any bucket held an SSE-C object.
+    Source: https://docs.aws.amazon.com/AmazonS3/latest/userguide/default-s3-c-encryption-setting-faq.html
+
+    AWS documents `NONE` as the value that allows SSE-C. It does not say what a missing field means, so
+    that counts as allowing it too: an unclear answer is reported, never passed.
+    """
+    rules = answer.get("ServerSideEncryptionConfiguration", {}).get("Rules", [])
+    return any(
+        "SSE-C" in rule.get("BlockedEncryptionTypes", {}).get("EncryptionType", [])
+        for rule in rules
+    )
+
+
 def scan_s3_posture(s3) -> list[Finding]:
     buckets = [
         b["Name"]
@@ -258,7 +287,7 @@ def scan_s3_posture(s3) -> list[Finding]:
     if not buckets:
         return []
     no_pab: list[str] = []
-    no_enc: list[str] = []
+    sse_c_allowed: list[str] = []
     no_versioning: list[str] = []
     no_logging: list[str] = []
     public_policy: list[str] = []
@@ -284,14 +313,12 @@ def scan_s3_posture(s3) -> list[Finding]:
             elif not skip_if_refused(e, "s3:GetBucketPublicAccessBlock"):
                 raise
         try:
-            s3.get_bucket_encryption(Bucket=b)
+            if not _blocks_sse_c(s3.get_bucket_encryption(Bucket=b)):
+                sse_c_allowed.append(b)
         except ClientError as e:
-            code = e.response.get("Error", {}).get("Code", "")
-            if code == "ServerSideEncryptionConfigurationNotFoundError":
-                no_enc.append(b)
-            elif code == "NoSuchBucket":
+            if e.response.get("Error", {}).get("Code", "") == "NoSuchBucket":
                 continue
-            elif not skip_if_refused(e, "s3:GetEncryptionConfiguration"):
+            if not skip_if_refused(e, "s3:GetEncryptionConfiguration"):
                 raise
         try:
             v = s3.get_bucket_versioning(Bucket=b)
@@ -350,12 +377,13 @@ def scan_s3_posture(s3) -> list[Finding]:
         )
 
     if no_pab:
+        # BASE drafts for the three below, as for RDS above: a sensitive name is phi_signal,
+        # added in code.
         phi_hits = [b for b in no_pab if looks_phi_adjacent(b)]
-        sev: Severity = "high" if phi_hits else "medium"
         findings.append(
             _candidate(
                 finding_id="sec-s3-no-strict-pab",
-                severity_str=sev,
+                severity_str="medium",
                 title=f"{len(no_pab)} S3 bucket(s) without strict Public Access Block",
                 description=(
                     f"{len(no_pab)} bucket(s) lack at least one of the four PAB settings (BlockPublicAcls, "
@@ -373,43 +401,58 @@ def scan_s3_posture(s3) -> list[Finding]:
                 evidence_query="s3.get_public_access_block filter at_least_one_off",
                 evidence_raw={"buckets": no_pab, "sensitive_name_matches": phi_hits},
                 rec_summary="Apply the strict PAB on every bucket (put-public-access-block ... all-true). Use account-level PAB as a backstop.",
+                rec_warning=(
+                    "A bucket that is public on purpose, such as one serving a website, stops "
+                    "working for its visitors once its public access is blocked. The account-level "
+                    "setting does that to every bucket, so find those buckets first."
+                ),
                 tags=["s3", "pab", "public-access"],
                 metadata={"compliance_signal": bool(phi_hits), "phi_signal": bool(phi_hits)},
             )
         )
 
-    if no_enc:
-        phi_hits = [b for b in no_enc if looks_phi_adjacent(b)]
-        sev = bump_for_phi("high") if phi_hits else "medium"
+    if sse_c_allowed:
+        phi_hits = [b for b in sse_c_allowed if looks_phi_adjacent(b)]
         findings.append(
             _candidate(
-                finding_id="sec-s3-no-default-encryption",
-                severity_str=sev,
-                title=f"{len(no_enc)} S3 bucket(s) without default encryption",
+                finding_id="sec-s3-sse-c-allowed",
+                severity_str="low",
+                title=(
+                    f"{len(sse_c_allowed)} S3 bucket(s) accept uploads encrypted with "
+                    "customer-provided keys (SSE-C)"
+                ),
                 description=(
-                    f"{len(no_enc)} bucket(s) returned no default encryption configuration. S3 has "
-                    "encrypted every new upload with SSE-S3 since January 5, 2023, including in buckets "
-                    "with no configuration of their own, so objects stored before that date are the ones "
-                    "that may be unencrypted."
+                    f"{len(sse_c_allowed)} bucket(s) accept objects encrypted with a key the uploader "
+                    "supplies and AWS does not keep. Someone with stolen credentials can use this to "
+                    "re-encrypt your objects with a key only they hold. Since April 2026 AWS blocks "
+                    "SSE-C on new buckets, except in Bahrain and the UAE, and it blocked it on existing "
+                    "buckets unless the account held objects encrypted that way. So a bucket listed here "
+                    "was never changed by AWS, or someone turned SSE-C on. This check does not read "
+                    "bucket or organization policies, so suppress any bucket where one already denies "
+                    "SSE-C. "
+                    + (
+                        f"Buckets whose names suggest sensitive data: {len(phi_hits)}."
+                        if phi_hits
+                        else ""
+                    )
                 ),
                 resource_type="aws:s3:bucket",
-                resource_ids=no_enc,
+                resource_ids=sse_c_allowed,
                 region=None,
-                evidence_query="s3.get_bucket_encryption filter NoSuchConfiguration",
-                evidence_raw={"buckets": no_enc, "sensitive_name_matches": phi_hits},
-                rec_summary="Apply default encryption (put-bucket-encryption with SSE-KMS or SSE-S3) on every bucket.",
-                tags=["s3", "encryption", "compliance"],
-                metadata={"compliance_signal": bool(phi_hits), "phi_signal": bool(phi_hits)},
+                evidence_query="s3.get_bucket_encryption filter BlockedEncryptionTypes without SSE-C",
+                evidence_raw={"buckets": sse_c_allowed, "sensitive_name_matches": phi_hits},
+                rec_summary="Confirm nothing uploads with SSE-C, then block it in each bucket's default encryption settings (Blocked encryption types).",
+                tags=["s3", "encryption", "ransomware"],
+                metadata={"phi_signal": bool(phi_hits)},
             )
         )
 
     if no_versioning:
         phi_hits = [b for b in no_versioning if looks_phi_adjacent(b)]
-        sev = "medium" if phi_hits else "low"
         findings.append(
             _candidate(
                 finding_id="sec-s3-no-versioning",
-                severity_str=sev,
+                severity_str="low",
                 title=f"{len(no_versioning)} S3 bucket(s) without versioning enabled",
                 description=(
                     f"{len(no_versioning)} bucket(s) have versioning disabled. Without versioning, accidental "

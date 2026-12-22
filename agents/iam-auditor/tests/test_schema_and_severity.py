@@ -41,39 +41,35 @@ def test_bump_severity_with_explicit_cap():
 
 
 def test_key_age_rubric():
-    # Non-admin: 180-364d = low, 365-729d = medium, 730+ = high
-    assert severity_for_key_age(89) == "info"
-    assert severity_for_key_age(180) == "low"
+    """The BASE, which the admin compliance signal raises in code (test_fallback_grades.py)."""
+    assert severity_for_key_age(179) == "info"
+    # Non-admin: medium at any age past 180 days.
+    assert severity_for_key_age(180) == "medium"
     assert severity_for_key_age(365) == "medium"
-    assert severity_for_key_age(730) == "high"
-    # Admin: bumped one tier
+    assert severity_for_key_age(730) == "medium"
+    # Admin: medium to 365 days, high from there.
     assert severity_for_key_age(180, on_admin_principal=True) == "medium"
+    assert severity_for_key_age(364, on_admin_principal=True) == "medium"
     assert severity_for_key_age(365, on_admin_principal=True) == "high"
-    assert severity_for_key_age(730, on_admin_principal=True) == "critical"
+    assert severity_for_key_age(730, on_admin_principal=True) == "high"
 
 
 def test_stale_user_rubric():
-    # Non-admin: 90-179d = low, 180-364d = low, 365+ = medium
-    assert severity_for_stale_user(30) == "info"
-    assert severity_for_stale_user(95) == "low"
-    assert severity_for_stale_user(180) == "low"
-    assert severity_for_stale_user(364) == "low"
-    assert severity_for_stale_user(365) == "medium"
-    # Admin: 180-364d = medium, 365+ = high
-    assert severity_for_stale_user(95, has_admin=True) == "low"
-    assert severity_for_stale_user(180, has_admin=True) == "medium"
-    assert severity_for_stale_user(365, has_admin=True) == "high"
-    # never-logged-in (None) treated as very stale
-    assert severity_for_stale_user(None) == "medium"
-    assert severity_for_stale_user(None, has_admin=True) == "high"
+    """By admin power, not by age: medium without it, critical with it, from the 90th day."""
+    assert severity_for_stale_user(89) == "info"
+    for days in (90, 180, 364, 365, None):
+        assert severity_for_stale_user(days) == "medium"
+        assert severity_for_stale_user(days, has_admin=True) == "critical"
+    assert severity_for_stale_user(89, has_admin=True) == "info"
 
 
 def test_stale_role_rubric():
-    assert severity_for_stale_role(30) == "info"
-    assert severity_for_stale_role(180) == "low"
+    """Medium past 180 days, admin-equivalent or not: admin-ness is the compliance signal."""
+    assert severity_for_stale_role(179) == "info"
+    assert severity_for_stale_role(180) == "medium"
     assert severity_for_stale_role(365) == "medium"
-    assert severity_for_stale_role(90, has_admin=True) == "high"
-    assert severity_for_stale_role(None, has_admin=True) == "high"
+    # Never used and no CreateDate to age it from: treated as very stale.
+    assert severity_for_stale_role(None) == "medium"
 
 
 def test_severity_counts_from_findings():

@@ -19,7 +19,7 @@ TESTS = Path(__file__).parent
 # region-free id. Each must have at least one scenario-built case.
 TARGETED = {
     "sec-s3-public-policy",
-    "sec-s3-no-default-encryption",
+    "sec-s3-sse-c-allowed",
     "sec-guardduty-not-enabled",
     "sec-vpc-no-flow-logs",
     "sec-config-not-enabled",

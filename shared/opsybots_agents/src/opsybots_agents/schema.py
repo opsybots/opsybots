@@ -89,6 +89,10 @@ class Recommendation(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     summary: str
+    # What a scanner's fix can lose, cut off or make permanent. The output contract appends it to
+    # `summary` after the review. Excluded from every dump so the model never reads it (being told
+    # of warnings moved severity grades) and schema v1.0 is unchanged.
+    warning: str | None = Field(default=None, exclude=True)
     estimated_impact_usd_monthly: float | None = None
     confidence: Confidence
     action_type: ActionType

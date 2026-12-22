@@ -1,0 +1,133 @@
+{
+  "account": "data-exposure",
+  "region": "us-east-1",
+  "checks": [
+    "public_ebs_snapshots",
+    "public_amis",
+    "resource_policy_exposure"
+  ],
+  "why": "An account whose teams share resources more widely than they meant to, read by the four checks whose drafts used to raise themselves for a sensitive name. snap-0a1b2c3d4e5f60718, a build-cache volume copy, is restorable by every AWS account (RestorableByUserIds all), and its description is neutral: the rubric's critical line for a publicly restorable snapshot, with no signal. patient-portal-web-2026-09, an AMI baked for the patient portal, is public: the rubric's high line for a public AMI, and the PHI-adjacent name sets phi_signal, which adds one band in code. IAM Access Analyzer, active for the account, reports two resource policies: orders-webhook, a Lambda function whose policy lets any principal invoke it (public, a function: the high line, neutral name), and patient-intake-events, an SQS queue a partner in account 444455556666 may send to (cross-account, not public: the medium line, and the PHI-adjacent name sets phi_signal). So each of the four findings sits on one rubric line, two of them with the name's band added in code, where until now the scanner added it to the draft and recorded no signal.",
+  "responses": {
+    "ec2": {
+      "describe_snapshots": {
+        "pages": [
+          {
+            "Snapshots": [
+              {
+                "SnapshotId": "snap-0a1b2c3d4e5f60718",
+                "VolumeId": "vol-0f9e8d7c6b5a43210",
+                "State": "completed",
+                "StartTime": "2026-06-02T03:14:09.000Z",
+                "Progress": "100%",
+                "OwnerId": "111122223333",
+                "Description": "build-cache volume copy for the CI vendor",
+                "VolumeSize": 50,
+                "Encrypted": false,
+                "StorageTier": "standard"
+              }
+            ]
+          }
+        ]
+      },
+      "describe_images": {
+        "pages": [
+          {
+            "Images": [
+              {
+                "ImageId": "ami-0f1e2d3c4b5a69788",
+                "ImageLocation": "111122223333/patient-portal-web-2026-09",
+                "State": "available",
+                "OwnerId": "111122223333",
+                "CreationDate": "2026-09-14T10:22:31.000Z",
+                "Public": true,
+                "Architecture": "x86_64",
+                "ImageType": "machine",
+                "Name": "patient-portal-web-2026-09",
+                "RootDeviceName": "/dev/xvda",
+                "RootDeviceType": "ebs",
+                "VirtualizationType": "hvm",
+                "Hypervisor": "xen",
+                "EnaSupport": true,
+                "PlatformDetails": "Linux/UNIX",
+                "UsageOperation": "RunInstances",
+                "BlockDeviceMappings": [
+                  {
+                    "DeviceName": "/dev/xvda",
+                    "Ebs": {
+                      "SnapshotId": "snap-07a8b9c0d1e2f3a4b",
+                      "VolumeSize": 30,
+                      "VolumeType": "gp3",
+                      "DeleteOnTermination": true,
+                      "Encrypted": false
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    },
+    "accessanalyzer": {
+      "list_analyzers": {
+        "pages": [
+          {
+            "analyzers": [
+              {
+                "arn": "arn:aws:access-analyzer:us-east-1:111122223333:analyzer/account-analyzer",
+                "name": "account-analyzer",
+                "type": "ACCOUNT",
+                "createdAt": "2023-02-14T16:45:02Z",
+                "status": "ACTIVE"
+              }
+            ]
+          }
+        ]
+      },
+      "list_findings": {
+        "pages": [
+          {
+            "findings": [
+              {
+                "id": "6c1f4e2a-9b3d-4f5e-8a7b-1c2d3e4f5a6b",
+                "principal": {
+                  "AWS": "*"
+                },
+                "action": [
+                  "lambda:InvokeFunction"
+                ],
+                "resource": "arn:aws:lambda:us-east-1:111122223333:function:orders-webhook",
+                "isPublic": true,
+                "resourceType": "AWS::Lambda::Function",
+                "condition": {},
+                "createdAt": "2026-10-06T18:02:44Z",
+                "analyzedAt": "2026-11-30T21:15:08Z",
+                "updatedAt": "2026-10-06T18:02:44Z",
+                "status": "ACTIVE",
+                "resourceOwnerAccount": "111122223333"
+              },
+              {
+                "id": "a2d4f6b8-1c3e-4a5b-8d7f-9e0a1b2c3d4e",
+                "principal": {
+                  "AWS": "arn:aws:iam::444455556666:root"
+                },
+                "action": [
+                  "sqs:SendMessage"
+                ],
+                "resource": "arn:aws:sqs:us-east-1:111122223333:patient-intake-events",
+                "isPublic": false,
+                "resourceType": "AWS::SQS::Queue",
+                "condition": {},
+                "createdAt": "2025-05-19T12:40:31Z",
+                "analyzedAt": "2026-11-30T21:15:08Z",
+                "updatedAt": "2025-05-19T12:40:31Z",
+                "status": "ACTIVE",
+                "resourceOwnerAccount": "111122223333"
+              }
+            ]
+          }
+        ]
+      }
+    }
+  }
+}
