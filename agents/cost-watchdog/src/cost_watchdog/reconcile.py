@@ -2,12 +2,16 @@
 """Reconcile Compute Optimizer rightsizing findings against cost-watchdog's own idle/delete
 heuristics so no resource is counted twice in the headline $/mo. The Compute Optimizer finding
 yields: any resource already named by a non-CO finding is removed from the CO finding, and the
-CO finding's summed savings + severity are recomputed (dropped entirely if emptied)."""
+CO finding's summed savings + severity are recomputed (dropped entirely if emptied).
+
+The exception is a resource the other finding names but claims no saving for (`no_saving_ids` in its
+metadata). Compute Optimizer's figure is then the only one there is, so it stays."""
 
 from __future__ import annotations
 
 from opsybots_agents.compute_optimizer import resource_key
 from opsybots_agents.schema import Finding
+from opsybots_agents.suppressions import SAVINGS_BY_ID_KEY
 
 from .severity import severity_from_active_waste
 
@@ -40,11 +44,15 @@ def reconcile_compute_optimizer(candidates: list[Finding]) -> list[Finding]:
     if not co_findings:
         return candidates
 
-    flagged = {(_service_of(f), resource_key(rid)) for f in others for rid in f.resource.ids}
+    flagged = {
+        (_service_of(f), resource_key(rid))
+        for f in others
+        for rid in set(f.resource.ids) - set((f.metadata or {}).get("no_saving_ids", []))
+    }
 
     kept: list[Finding] = list(others)
     for f in co_findings:
-        savings_by_key = (f.metadata or {}).get("co_savings_by_key", {})
+        savings = (f.metadata or {}).get(SAVINGS_BY_ID_KEY, {})
         dropped = {rid for rid in f.resource.ids if (_service_of(f), resource_key(rid)) in flagged}
         if dropped:
             f.resource = f.resource.without(dropped)
@@ -52,17 +60,15 @@ def reconcile_compute_optimizer(candidates: list[Finding]) -> list[Finding]:
                 continue  # fully covered by a larger-action heuristic; drop
             # Subtract what was dropped rather than summing what is still listed: a finding over
             # more resources than it can list keeps the cost and evidence of the unlisted ones.
-            keys = {resource_key(rid) for rid in dropped}
             total = -(f.recommendation.estimated_impact_usd_monthly or 0.0) - sum(
-                savings_by_key.get(k, 0.0) for k in keys
+                savings.get(rid, 0.0) for rid in dropped
             )
             f.recommendation.estimated_impact_usd_monthly = -round(total, 2)
             f.severity = severity_from_active_waste(total)
             if isinstance(f.evidence.raw, list):
-                f.evidence.raw = [
-                    r
-                    for r in f.evidence.raw
-                    if resource_key(str(r.get("resource", ""))) not in keys
-                ]
+                f.evidence.raw = [r for r in f.evidence.raw if r.get("resource") not in dropped]
+            if savings:
+                left = {rid: usd for rid, usd in savings.items() if rid not in dropped}
+                f.metadata = {**f.metadata, SAVINGS_BY_ID_KEY: left}
         kept.append(f)
     return kept

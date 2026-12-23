@@ -186,7 +186,10 @@ def _rds_instances(ids, **extra):
 
 
 def _rds(ids, **extra):
-    return {"describe_db_instances": [{"DBInstances": _rds_instances(ids, **extra)}]}
+    return {
+        "describe_db_instances": [{"DBInstances": _rds_instances(ids, **extra)}],
+        "describe_orderable_db_instance_options": [{"OrderableDBInstanceOptions": []}],
+    }
 
 
 def _tags(refused_ids):

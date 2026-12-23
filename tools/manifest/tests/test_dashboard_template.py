@@ -1310,14 +1310,21 @@ def agent_client(name: str, secret: bool, refresh_days: int, callbacks: list) ->
     }
 
 
+# Where AWS runs Ops Agent, which is more places than an install can live. GovCloud is left out: it is a
+# separate partition, and Opsybots is not offered there.
+OPS_AGENT_REGIONS = [
+    "us-east-1", "us-west-2", "eu-west-1", "eu-central-1", "ap-southeast-2", "ap-northeast-1",
+    "us-east-2", "ca-central-1", "sa-east-1", "ap-south-1", "ap-southeast-1", "ap-northeast-2",
+    "eu-west-2", "eu-west-3", "eu-north-1",
+]
+
+
 def test_the_two_agent_clients_are_exactly_these():
     assert R["AgentAppsClient"]["Properties"] == agent_client(
         "agent-apps", False, 30, ["http://localhost/callback", "http://127.0.0.1/callback", "cursor://anysphere.cursor-mcp/oauth/callback"]
     )
-    home_regions = T["Rules"]["SupportedLaunchRegion"]["Assertions"][0]["Assert"]["Fn::Contains"][0]
-    assert len(home_regions) == 6
     assert R["OpsAgentClient"]["Properties"] == agent_client(
-        "ops-agent", True, 365, [f"https://api.prod.cp.aidevops.{region}.api.aws/v1/register/mcpserver/callback" for region in home_regions]
+        "ops-agent", True, 365, [f"https://api.prod.cp.aidevops.{region}.api.aws/v1/register/mcpserver/callback" for region in OPS_AGENT_REGIONS]
     )
     # Cognito refuses a client that names a scope before the scope exists, and the name alone orders nothing.
     for client in ("AgentAppsClient", "OpsAgentClient"):

@@ -248,7 +248,7 @@
       "finding_id": "cw-rds-multiaz-nonprod-us-east-1",
       "severity": "high",
       "title": "2 non-prod RDS instances running Multi-AZ",
-      "description": "2 RDS instances in us-east-1 appear to be non-prod (name or env tag matches dev/staging/qa/test/sandbox/preview/pentest) but are configured Multi-AZ. Multi-AZ doubles the per-instance hourly cost. Rough estimated savings ~$50/mo per instance, varying by class.",
+      "description": "2 RDS instances in us-east-1 appear to be non-prod (name or env tag matches dev/staging/qa/test/sandbox/preview/pentest) but are configured Multi-AZ. Multi-AZ doubles the per-instance hourly cost, so turning it off would save ~$105.85/mo in instance charges. The second copy of the storage is not counted. Amounts are AWS's us-east-1 on-demand list prices (December 2026), before any reservation or discount.",
       "resource": {
         "type": "aws:rds:db",
         "ids": [
@@ -262,23 +262,23 @@
         "query": "rds.describe_db_instances + name/tag heuristic for non-prod + MultiAZ=true",
         "raw": [
           {
-            "id": "redacted-061",
-            "class": "redacted-062",
-            "engine": "redacted-063",
-            "env_tag": "redacted-064"
+            "id": "db-001",
+            "class": "db.t3.medium",
+            "engine": "postgres",
+            "env_tag": "dev"
           },
           {
-            "id": "redacted-065",
-            "class": "redacted-066",
-            "engine": "redacted-067",
-            "env_tag": "redacted-068"
+            "id": "db-002",
+            "class": "db.t3.medium",
+            "engine": "postgres",
+            "env_tag": "staging"
           }
         ],
         "s3_ref": null
       },
       "recommendation": {
         "summary": "Verify env classification per instance; disable Multi-AZ on confirmed non-prod (modify-db-instance --no-multi-az). Keep Multi-AZ for any DB that handles real customer load even in staging.",
-        "estimated_impact_usd_monthly": -100.0,
+        "estimated_impact_usd_monthly": -105.85,
         "confidence": "low",
         "action_type": "manual_review"
       },

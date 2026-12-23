@@ -98,7 +98,7 @@ Parameters:
     Description: Names every resource; findings bucket is <prefix>-agent-findings.
   ArtifactVersion:
     Type: String
-    Default: v1.6.0
+    Default: v1.7.0
     Description: Pinned agent artifact version under s3://opsybots-artifacts-<region>/agents/.
   OrgContext:
     Type: String

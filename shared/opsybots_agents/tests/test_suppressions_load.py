@@ -185,6 +185,19 @@ def test_partial_metadata_key_names_are_exactly_what_the_dashboard_reads():
     assert meta["suppression"]["removed_resource_ids"] == ["a", "b"]
 
 
+def test_the_saving_keys_are_exactly_what_the_dashboard_reads():
+    # Under any other name the dashboard divides the saving evenly, or starts from what is left of it.
+    assert suppressions.SAVINGS_BY_ID_KEY == "savings_by_id"
+    f = _finding()
+    f.resource.ids = ["a", "b"]
+    f.recommendation.estimated_impact_usd_monthly = -10.0
+    entry = Suppression(
+        finding_id="f-1", resource_ids=["a"], reason="r", added_by="me", added_at="2026-05-02"
+    )
+    (out,) = apply([f], SuppressionFile(suppressions=[entry]), rescale_impact=True)[0]
+    assert out.metadata["suppression"]["original_impact_usd_monthly"] == -10.0
+
+
 def test_notice_records_a_dropped_finding_under_the_names_the_dashboard_reads():
     doc = SuppressionFile(
         suppressions=[

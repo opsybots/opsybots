@@ -4,7 +4,12 @@ import boto3
 from cost_watchdog import reconcile, runner, scanners
 from opsybots_agents import compute_optimizer as co
 from opsybots_agents.schema import Evidence, Finding, Recommendation, Resource
-from opsybots_agents.suppressions import Suppression, SuppressionFile, apply
+from opsybots_agents.suppressions import (
+    SAVINGS_BY_ID_KEY,
+    Suppression,
+    SuppressionFile,
+    apply,
+)
 
 
 class _FakeCO:
@@ -68,14 +73,14 @@ def test_enrolled_no_recs_returns_empty(monkeypatch):
     assert scanners.scan_compute_optimizer_rightsizing("us-east-1", _FakeCO()) == []
 
 
-def _co_finding(ids, savings_by_key, total):
+def _co_finding(savings, total):
     return Finding(
         finding_id="cw-co-rightsizing-rds-us-east-1",
         severity="high",
         title="over-provisioned rds",
         description="x",
-        resource=Resource(type="aws:compute-optimizer:rds", ids=ids, region="us-east-1"),
-        evidence=Evidence(query="q", raw=[{"resource": i} for i in ids]),
+        resource=Resource(type="aws:compute-optimizer:rds", ids=list(savings), region="us-east-1"),
+        evidence=Evidence(query="q", raw=[{"resource": i} for i in savings]),
         recommendation=Recommendation(
             summary="resize",
             estimated_impact_usd_monthly=-total,
@@ -83,7 +88,7 @@ def _co_finding(ids, savings_by_key, total):
             action_type="manual_review",
         ),
         tags=["source:compute-optimizer", "resource-type:rds", "direction:over"],
-        metadata={"co_savings_by_key": savings_by_key},
+        metadata={SAVINGS_BY_ID_KEY: savings},
     )
 
 
@@ -108,8 +113,10 @@ def _heuristic_finding(ids):
 def test_reconcile_drops_overlapping_co_resource_and_recomputes():
     # CO names prod-db (arn) + spare-db; the idle heuristic already flags prod-db (bare id).
     co_f = _co_finding(
-        ids=["arn:aws:rds:us-east-1:1:db:prod-db", "arn:aws:rds:us-east-1:1:db:spare-db"],
-        savings_by_key={"prod-db": 300.0, "spare-db": 90.0},
+        savings={
+            "arn:aws:rds:us-east-1:1:db:prod-db": 300.0,
+            "arn:aws:rds:us-east-1:1:db:spare-db": 90.0,
+        },
         total=390.0,
     )
     heuristic = _heuristic_finding(ids=["prod-db"])
@@ -123,11 +130,7 @@ def test_reconcile_drops_overlapping_co_resource_and_recomputes():
 
 
 def test_reconcile_drops_fully_covered_co_finding():
-    co_f = _co_finding(
-        ids=["arn:aws:rds:us-east-1:1:db:prod-db"],
-        savings_by_key={"prod-db": 300.0},
-        total=300.0,
-    )
+    co_f = _co_finding(savings={"arn:aws:rds:us-east-1:1:db:prod-db": 300.0}, total=300.0)
     heuristic = _heuristic_finding(ids=["prod-db"])
     out = reconcile.reconcile_compute_optimizer([heuristic, co_f])
     assert all("source:compute-optimizer" not in f.tags for f in out)
@@ -137,8 +140,9 @@ def test_reconcile_drops_fully_covered_co_finding():
 def _capped_co_finding(n):
     """n databases at $1/mo each, of which a finding lists only the first RESOURCE_ID_CAP."""
     ids = [f"arn:aws:rds:us-east-1:1:db:db-{i}" for i in range(n)]
-    f = _co_finding(ids=ids, savings_by_key={f"db-{i}": 1.0 for i in range(n)}, total=float(n))
+    f = _co_finding(savings={i: 1.0 for i in ids}, total=float(n))
     f.resource = Resource.capped(type="aws:compute-optimizer:rds", ids=ids, region="us-east-1")
+    f.metadata = {SAVINGS_BY_ID_KEY: {i: 1.0 for i in f.resource.ids}}
     return f
 
 
@@ -211,7 +215,7 @@ def test_reconcile_does_not_suppress_across_services():
             action_type="manual_review",
         ),
         tags=["source:compute-optimizer", "resource-type:lambda", "direction:over"],
-        metadata={"co_savings_by_key": {"orders-api": 12.0}},
+        metadata={SAVINGS_BY_ID_KEY: {"arn:aws:lambda:us-east-1:1:function:orders-api": 12.0}},
     )
     log_finding = Finding(
         finding_id="cw-logs-no-retention-us-east-1",

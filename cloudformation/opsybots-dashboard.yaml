@@ -256,7 +256,7 @@ Mappings:
   # an upgrade is a stack update with the new version's template.
   Release:
     Opsybots:
-      Version: v1.6.0
+      Version: v1.7.0
   # The release profile version ARN per home region. The repository holds placeholders; the release
   # pipeline renders the pinned versions into the published copy (release engineering spec 4.5).
   RegionToSigningProfile:
@@ -492,7 +492,8 @@ Resources:
         RetryGracePeriodSeconds: 60
 
   # AWS Ops Agent: one shared sign-in with nobody at the keyboard, so it lasts a year. Its return
-  # address names the region Ops Agent runs in, which need not be this stack's.
+  # address names the region Ops Agent runs in, which need not be this stack's, and Cognito refuses one
+  # not listed here. These are all of Ops Agent's regions except GovCloud, where Opsybots is not offered.
   OpsAgentClient:
     Type: AWS::Cognito::UserPoolClient
     Condition: AgentAccess
@@ -515,6 +516,15 @@ Resources:
         - https://api.prod.cp.aidevops.eu-central-1.api.aws/v1/register/mcpserver/callback
         - https://api.prod.cp.aidevops.ap-southeast-2.api.aws/v1/register/mcpserver/callback
         - https://api.prod.cp.aidevops.ap-northeast-1.api.aws/v1/register/mcpserver/callback
+        - https://api.prod.cp.aidevops.us-east-2.api.aws/v1/register/mcpserver/callback
+        - https://api.prod.cp.aidevops.ca-central-1.api.aws/v1/register/mcpserver/callback
+        - https://api.prod.cp.aidevops.sa-east-1.api.aws/v1/register/mcpserver/callback
+        - https://api.prod.cp.aidevops.ap-south-1.api.aws/v1/register/mcpserver/callback
+        - https://api.prod.cp.aidevops.ap-southeast-1.api.aws/v1/register/mcpserver/callback
+        - https://api.prod.cp.aidevops.ap-northeast-2.api.aws/v1/register/mcpserver/callback
+        - https://api.prod.cp.aidevops.eu-west-2.api.aws/v1/register/mcpserver/callback
+        - https://api.prod.cp.aidevops.eu-west-3.api.aws/v1/register/mcpserver/callback
+        - https://api.prod.cp.aidevops.eu-north-1.api.aws/v1/register/mcpserver/callback
       SupportedIdentityProviders: [COGNITO]
       ExplicitAuthFlows: [ALLOW_ADMIN_USER_PASSWORD_AUTH]
       PreventUserExistenceErrors: ENABLED
@@ -1321,7 +1331,7 @@ Resources:
   # One deployment per release AND per DisableExecuteApiEndpoint setting: API Gateway applies that
   # setting, like every API change, only through a new deployment. make
   # sync-agents writes both ids and the stage's line from agents.manifest.json.
-  ApiDeploymentV1x6x0:
+  ApiDeploymentV1x7x0:
     Type: AWS::ApiGateway::Deployment
     Condition: KeepEndpoint
     DependsOn: [RootAny, ProxyAny, StaticGet, BrandGet, McpAny, McpAuthorizer, GatewayResponse4xx, GatewayResponse5xx, GatewayResponseUnauthorized, WebInvokePermission]
@@ -1331,7 +1341,7 @@ Resources:
         - "Opsybots ${Version}"
         - Version: !FindInMap [Release, Opsybots, Version]
 
-  ApiDeploymentV1x6x0Closed:
+  ApiDeploymentV1x7x0Closed:
     Type: AWS::ApiGateway::Deployment
     Condition: DisableEndpoint
     DependsOn: [RootAny, ProxyAny, StaticGet, BrandGet, McpAny, McpAuthorizer, GatewayResponse4xx, GatewayResponse5xx, GatewayResponseUnauthorized, WebInvokePermission]
@@ -1348,7 +1358,7 @@ Resources:
     Properties:
       RestApiId: !Ref Api
       StageName: app
-      DeploymentId: !If [DisableEndpoint, !Ref ApiDeploymentV1x6x0Closed, !Ref ApiDeploymentV1x6x0]
+      DeploymentId: !If [DisableEndpoint, !Ref ApiDeploymentV1x7x0Closed, !Ref ApiDeploymentV1x7x0]
       MethodSettings:
         - ResourcePath: /~1mcp
           HttpMethod: POST

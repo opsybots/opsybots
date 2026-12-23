@@ -1,6 +1,8 @@
 # SPDX-License-Identifier: BUSL-1.1
 from datetime import datetime, timedelta, timezone
 
+import pytest
+
 from cost_watchdog.scanners import scan_rds_old_manual_snapshots
 
 
@@ -80,13 +82,66 @@ def test_an_instance_only_estate_still_works():
     assert findings[0].resource.ids == ["inst-snap"]
 
 
-def test_cluster_snapshot_size_counts_toward_the_estimate():
-    small = scan_rds_old_manual_snapshots("us-east-1", _FakeRDS(snapshots=[_snapshot("a", 100)]))
-    both = scan_rds_old_manual_snapshots(
-        "us-east-1",
-        _FakeRDS(snapshots=[_snapshot("a", 100)], cluster_snapshots=[_cluster_snapshot("b", 100)]),
-    )
-    assert (
-        both[0].recommendation.estimated_impact_usd_monthly
-        < small[0].recommendation.estimated_impact_usd_monthly
-    )
+# --- The amount: AWS does not say what deleting a snapshot frees, so none is claimed -------------
+
+_GIB = 1024**3
+
+
+def _scan(*, region="us-east-1", **snapshots):
+    [finding] = scan_rds_old_manual_snapshots(region, _FakeRDS(**snapshots))
+    return finding
+
+
+def test_old_snapshots_claim_no_saving_and_are_still_reported_as_low():
+    """Snapshots of one database share blocks, and backup storage is free up to the size of the
+    databases, so the real charge can be nothing. An info finding would read as a passed check."""
+    finding = _scan(snapshots=[_snapshot("a", 50_000)])
+    assert finding.recommendation.estimated_impact_usd_monthly == 0
+    assert finding.severity == "low"
+
+
+def test_the_ceiling_uses_the_rds_backup_rate():
+    """$0.095 a GB-month. It used to be the EBS snapshot rate times 0.8, $0.04, so the stated upper
+    bound was below what AWS charges."""
+    assert "at most ~$9.50/mo" in _scan(snapshots=[_snapshot("a", 100)]).description
+
+
+def test_aurora_snapshots_use_the_aurora_rate():
+    aurora = {**_cluster_snapshot("a", 100), "Engine": "aurora-postgresql"}
+    assert "at most ~$2.10/mo" in _scan(cluster_snapshots=[aurora]).description
+    # A Multi-AZ DB cluster is not Aurora, though its snapshots come from the same call.
+    cluster = {**_cluster_snapshot("a", 100), "Engine": "postgres"}
+    assert "at most ~$9.50/mo" in _scan(cluster_snapshots=[cluster]).description
+
+
+def test_the_ceiling_uses_the_regions_own_rate():
+    finding = _scan(region="eu-central-1", snapshots=[_snapshot("a", 100)])
+    assert "at most ~$10.30/mo" in finding.description
+
+
+def test_the_size_aws_reports_beats_the_size_of_the_disk():
+    """A 100 GB disk holding 20 GB makes a 20 GB snapshot."""
+    small = {**_snapshot("a", 100), "FullSnapshotSizeInBytes": 20 * _GIB}
+    assert "at most ~$1.90/mo" in _scan(snapshots=[small]).description
+    assert "up to 20.0 GB" in _scan(snapshots=[small]).description
+
+
+def test_instance_and_cluster_snapshots_both_count_toward_the_ceiling():
+    aurora = {**_cluster_snapshot("b", 100), "Engine": "aurora-mysql"}
+    finding = _scan(snapshots=[_snapshot("a", 100)], cluster_snapshots=[aurora])
+    assert "at most ~$11.60/mo" in finding.description
+
+
+@pytest.mark.parametrize("engine", ["aurora-mysql", "docdb", "neptune"])
+@pytest.mark.parametrize("placeholder", [0, 1])
+def test_a_snapshot_with_no_reported_size_is_left_out_of_the_ceiling_out_loud(engine, placeholder):
+    """AWS returns 0 for most cluster snapshots of these engines and 1 for some, whatever they
+    hold. Counted as a size, either would make "at most" untrue."""
+    unsized = {**_cluster_snapshot("b", placeholder), "Engine": engine}
+    finding = _scan(snapshots=[_snapshot("a", 100)], cluster_snapshots=[unsized])
+    assert "at most ~$9.50/mo" in finding.description
+    assert "AWS reports no size for 1 of them" in finding.description
+
+    only_unsized = _scan(cluster_snapshots=[unsized])
+    assert only_unsized.severity == "low"
+    assert "at most" not in only_unsized.description

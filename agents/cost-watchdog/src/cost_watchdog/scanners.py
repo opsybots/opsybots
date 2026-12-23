@@ -10,6 +10,7 @@ from . import pricing
 from opsybots_agents import compute_optimizer as compute_optimizer_module
 from opsybots_agents.refusals import skip_if_refused
 from opsybots_agents.schema import Evidence, Finding, Recommendation, Resource
+from opsybots_agents.suppressions import SAVINGS_BY_ID_KEY
 from .severity import severity_from_active_waste
 
 NON_PROD_PATTERNS = re.compile(
@@ -37,13 +38,21 @@ def _candidate(
     action_type: str = "manual_review",
     tags: list[str] | None = None,
     metadata: dict | None = None,
+    savings_by_id: dict[str, float] | None = None,
 ) -> Finding:
+    """`savings_by_id`: what each resource saves in dollars a month, for a finding whose resources
+    save different amounts. Accepting one then takes off its own saving, not an even share."""
+    resource = Resource.capped(type=resource_type, ids=resource_ids, region=region)
+    if savings_by_id is not None:
+        # Only the listed ones: no other can be accepted by id, and the map has to stay bounded.
+        listed = {i: round(savings_by_id[i], 6) for i in resource.ids}
+        metadata = {**(metadata or {}), SAVINGS_BY_ID_KEY: listed}
     return Finding(
         finding_id=finding_id,
         severity=severity_str,
         title=title,
         description=description,
-        resource=Resource.capped(type=resource_type, ids=resource_ids, region=region),
+        resource=resource,
         evidence=Evidence(query=evidence_query, raw=evidence_raw),
         recommendation=Recommendation(
             summary=rec_summary,
@@ -68,7 +77,10 @@ def scan_unattached_ebs_volumes(region: str, ec2) -> list[Finding]:
     if not vols:
         return []
     total_gb = sum(v["Size"] for v in vols)
-    monthly = sum(pricing.ebs_volume_monthly(v["Size"], v["VolumeType"], region) for v in vols)
+    savings = {
+        v["VolumeId"]: pricing.ebs_volume_monthly(v["Size"], v["VolumeType"], region) for v in vols
+    }
+    monthly = sum(savings.values())
     sev = severity_from_active_waste(monthly)
     ids = [v["VolumeId"] for v in vols]
     return [
@@ -95,8 +107,14 @@ def scan_unattached_ebs_volumes(region: str, ec2) -> list[Finding]:
                 for v in vols
             ],
             rec_summary="Snapshot-and-delete (or just delete if no longer needed). Confirm ownership via tags before action.",
+            rec_warning=(
+                "A deleted volume cannot be recovered unless a Recycle Bin retention rule keeps it, "
+                "and then for 7 days at most. Take a snapshot first of any volume whose data may "
+                "still be needed."
+            ),
             impact_usd_monthly=-round(monthly, 2),
             tags=["waste", "ebs", "quick-win"],
+            savings_by_id=savings,
         )
     ]
 
@@ -109,8 +127,9 @@ def scan_gp2_volumes(region: str, ec2) -> list[Finding]:
     if not vols:
         return []
     total_gb = sum(v["Size"] for v in vols)
-    savings = sum(pricing.gp2_to_gp3_savings_monthly(v["Size"], region) for v in vols)
-    sev = severity_from_active_waste(savings)
+    savings = {v["VolumeId"]: pricing.gp2_to_gp3_savings_monthly(v["Size"], region) for v in vols}
+    monthly = sum(savings.values())
+    sev = severity_from_active_waste(monthly)
     ids = [v["VolumeId"] for v in vols]
     return [
         _candidate(
@@ -121,7 +140,7 @@ def scan_gp2_volumes(region: str, ec2) -> list[Finding]:
                 f"Found {len(vols)} gp2 volumes in {region} ({total_gb} GB). gp3 costs ~20% less per GB "
                 "and includes 3,000 IOPS and 125 MiB/s. A large gp2 volume that delivers more than that "
                 "keeps its performance on gp3 only with extra IOPS or throughput, which is billed "
-                f"separately and not counted here. Estimated savings ${savings:,.2f}/mo."
+                f"separately and not counted here. Estimated savings ${monthly:,.2f}/mo."
             ),
             resource_type="aws:ec2:volume",
             resource_ids=ids,
@@ -129,8 +148,9 @@ def scan_gp2_volumes(region: str, ec2) -> list[Finding]:
             evidence_query="ec2.describe_volumes(Filters=[volume-type=gp2])",
             evidence_raw=[{"VolumeId": v["VolumeId"], "Size": v["Size"]} for v in vols],
             rec_summary="Modify each volume from gp2 to gp3 (online operation, no instance restart). Use modify-volume.",
-            impact_usd_monthly=-round(savings, 2),
+            impact_usd_monthly=-round(monthly, 2),
             tags=["waste", "ebs", "modernization"],
+            savings_by_id=savings,
         )
     ]
 
@@ -144,38 +164,70 @@ def scan_orphan_snapshots(region: str, ec2, age_days: int = 365) -> list[Finding
     old = [s for s in snaps if s["StartTime"] < cutoff]
     if not old:
         return []
-    total_gb = sum(s["VolumeSize"] for s in old)
-    upper_bound = pricing.ebs_snapshot_monthly(total_gb, region)
-    estimated = upper_bound * 0.35
-    sev = severity_from_active_waste(estimated)
-    ids = [s["SnapshotId"] for s in old]
+    # AWS stores and bills an archived snapshot in full, so deleting it saves exactly that. A standard
+    # one shares its unchanged blocks, even with snapshots of another volume, and AWS does not report
+    # which are its own, so there the size is only a ceiling.
+    savings = {s["SnapshotId"]: 0.0 for s in old}
+    archived_gb: list[float] = []
+    standard: list[tuple[float, str]] = []
+    for s in old:
+        full_gb = (s.get("FullSnapshotSizeInBytes") or 0) / 1024**3
+        if full_gb and s.get("StorageTier") == "archive":
+            archived_gb.append(full_gb)
+            savings[s["SnapshotId"]] = pricing.ebs_snapshot_archive_monthly(full_gb, region)
+        else:
+            # Without its letter a zone is the Region, or a Local Zone, which has its own rate.
+            zone = s.get("AvailabilityZone")
+            standard.append((full_gb or s["VolumeSize"], zone[:-1] if zone else region))
+    monthly = sum(savings.values())
+    cost = ""
+    if archived_gb:
+        cost += (
+            f" The archive tier holds {len(archived_gb)} of them. AWS bills an archived snapshot for its "
+            f"full size, so deleting what is there would save ~${monthly:,.2f}/mo "
+            f"({sum(archived_gb):,.1f} GB at list price). Deleting one less than 90 days after it was "
+            "archived still costs the rest of the 90 days."
+        )
+    if standard:
+        ceiling = sum(pricing.ebs_snapshot_monthly(gb, place) for gb, place in standard)
+        cost += (
+            f" {'The rest' if archived_gb else 'They'} hold up to {sum(gb for gb, _ in standard):,.1f} GB, "
+            f"which costs at most ~${ceiling:,.2f}/mo at list price. The real charge can be much lower: "
+            "snapshots share their unchanged blocks, so deleting one frees only what no other snapshot "
+            "uses. AWS does not report how much that is, so no saving is counted for them."
+        )
     return [
         _candidate(
             finding_id=f"cw-ebs-old-snapshots-{region}",
-            severity_str=sev,
+            severity_str=_severity_of_saving(monthly),
             title=f"{len(old)} EBS snapshots older than {age_days} days",
             description=(
-                f"Found {len(old)} self-owned EBS snapshots in {region} older than {age_days} days, "
-                f"sourced from {total_gb} GB of original volume size. Snapshot storage is incremental "
-                f"(only changed blocks count), so the true cost is typically 25–50% of the source-size estimate. "
-                f"Estimated ~${estimated:,.2f}/mo (upper bound ${upper_bound:,.2f}/mo)."
+                f"Found {len(old)} self-owned EBS snapshots in {region} older than {age_days} days.{cost}"
             ),
             resource_type="aws:ec2:snapshot",
-            resource_ids=ids,
+            resource_ids=[s["SnapshotId"] for s in old],
             region=region,
             evidence_query=f"ec2.describe_snapshots(OwnerIds=[self]) filtered StartTime<{cutoff.date()}",
             evidence_raw=[
                 {
                     "SnapshotId": s["SnapshotId"],
                     "VolumeSize": s["VolumeSize"],
+                    "FullSnapshotSizeInBytes": s.get("FullSnapshotSizeInBytes"),
+                    "StorageTier": s.get("StorageTier"),
                     "StartTime": s["StartTime"].isoformat(),
                 }
                 for s in old[:50]
             ],
             rec_summary="Review and delete snapshots no longer required by retention policy. Confirm AMIs do not reference them first.",
-            impact_usd_monthly=-round(estimated, 2),
+            rec_warning=(
+                "A deleted snapshot cannot be recovered unless a Recycle Bin retention rule keeps it, "
+                "and then only until the rule's retention period ends. An old snapshot can be the "
+                "only copy of a volume that no longer exists, so check what it holds first."
+            ),
+            impact_usd_monthly=-round(monthly, 2) if monthly else 0,
             confidence="low",
-            tags=["waste", "ebs-snapshot", "long-tail", "estimate-upper-bound"],
+            tags=["waste", "ebs-snapshot", "long-tail"],
+            savings_by_id=savings if archived_gb else None,
         )
     ]
 
@@ -304,10 +356,10 @@ def scan_idle_load_balancers(region: str, elbv2) -> list[Finding]:
             )
     if not idle:
         return []
-    monthly = 0.0
+    savings = {}
     for lb in idle:
         if lb["Type"] == "application":
-            monthly += pricing.alb_base_monthly(region)
+            savings[lb["Arn"]] = pricing.alb_base_monthly(region)
         else:
             # DescribeLoadBalancers returns three types: application, network and gateway. A
             # Gateway Load Balancer is a separately-priced product line (AWS bills it under its
@@ -315,7 +367,8 @@ def scan_idle_load_balancers(region: str, elbv2) -> list[Finding]:
             # rate is wrong. The correct hourly rate is DEFERRED rather than guessed: it could
             # not be isolated from the Pricing API, and inventing one would be worse than a
             # known-stale figure. See triage-cost-watchdog.md, ld3.
-            monthly += pricing.nlb_base_monthly(region)
+            savings[lb["Arn"]] = pricing.nlb_base_monthly(region)
+    monthly = sum(savings.values())
     sev = severity_from_active_waste(monthly)
     ids = [lb["Arn"] for lb in idle]
     return [
@@ -345,6 +398,7 @@ def scan_idle_load_balancers(region: str, elbv2) -> list[Finding]:
             impact_usd_monthly=-round(monthly, 2),
             confidence="medium",
             tags=["waste", "elb", "quick-win"],
+            savings_by_id=savings,
         )
     ]
 
@@ -474,6 +528,10 @@ def scan_log_groups_no_retention(region: str, logs) -> list[Finding]:
             impact_usd_monthly=-round(monthly, 2),
             tags=["waste", "cloudwatch-logs", "compliance", "quick-win"],
             metadata={"compliance_signal": True},
+            savings_by_id={
+                g["logGroupName"]: pricing.cw_log_storage_monthly(g["storedBytes"], region)
+                for g in no_retention
+            },
         )
     ]
 
@@ -521,6 +579,10 @@ def scan_log_groups_long_retention(region: str, logs, threshold_days: int = 365)
             impact_usd_monthly=-round(monthly, 2),
             confidence="medium",
             tags=["waste", "cloudwatch-logs"],
+            savings_by_id={
+                g["logGroupName"]: pricing.cw_log_storage_monthly(g["storedBytes"], region)
+                for g in long_ret
+            },
         )
     ]
 
@@ -538,6 +600,30 @@ def _is_non_prod(name: str, tags: list[dict]) -> bool:
         ):
             return True
     return False
+
+
+def _severity_of_saving(monthly: float):
+    """The waste band, except that a finding with no saving to claim stays low: an info finding
+    reads as a passed check."""
+    return severity_from_active_waste(monthly) if monthly > 0 else "low"
+
+
+def _rds_price_notes(region: str, engines: list[str], monthly: float, unpriced: int) -> str:
+    """What the amount in an RDS instance finding is, and what it leaves out."""
+    notes = ""
+    if monthly > 0:
+        notes += (
+            f" Amounts are AWS's us-east-1 on-demand list prices ({pricing.RDS_RATES_AS_OF}), "
+            "before any reservation or discount."
+        )
+        if region != "us-east-1":
+            notes += " Most other regions cost more."
+    licensed = sum(any(e in engine for e in ("oracle", "sqlserver", "db2")) for engine in engines)
+    if monthly > 0 and licensed:
+        notes += f" License cost is not counted ({licensed} on Oracle, SQL Server or Db2)."
+    if unpriced:
+        notes += f" There is no recorded price for {unpriced} of them, so nothing is counted there."
+    return notes
 
 
 def scan_rds_multiaz_nonprod(region: str, rds) -> list[Finding]:
@@ -572,8 +658,18 @@ def scan_rds_multiaz_nonprod(region: str, rds) -> list[Finding]:
             )
     if not candidates:
         return []
-    monthly = len(candidates) * 50.0
-    sev = severity_from_active_waste(monthly)
+    # A Multi-AZ instance costs twice the Single-AZ rate, so turning it off saves that rate once.
+    prices = {c["id"]: pricing.rds_instance_monthly(c["class"], c["engine"]) for c in candidates}
+    unpriced = [i for i, price in prices.items() if price is None]
+    savings = {i: price or 0.0 for i, price in prices.items()}
+    monthly = sum(savings.values())
+    sev = _severity_of_saving(monthly)
+    saving = (
+        f", so turning it off would save ~${monthly:,.2f}/mo in instance charges. The second copy "
+        "of the storage is not counted."
+        if monthly > 0
+        else "."
+    )
     return [
         _candidate(
             finding_id=f"cw-rds-multiaz-nonprod-{region}",
@@ -582,7 +678,10 @@ def scan_rds_multiaz_nonprod(region: str, rds) -> list[Finding]:
             description=(
                 f"{len(candidates)} RDS instances in {region} appear to be non-prod (name or env tag matches "
                 "dev/staging/qa/test/sandbox/preview/pentest) but are configured Multi-AZ. Multi-AZ doubles "
-                "the per-instance hourly cost. Rough estimated savings ~$50/mo per instance, varying by class."
+                f"the per-instance hourly cost{saving}"
+                + _rds_price_notes(
+                    region, [c["engine"] for c in candidates], monthly, len(unpriced)
+                )
             ),
             resource_type="aws:rds:db",
             resource_ids=[c["id"] for c in candidates],
@@ -590,9 +689,10 @@ def scan_rds_multiaz_nonprod(region: str, rds) -> list[Finding]:
             evidence_query="rds.describe_db_instances + name/tag heuristic for non-prod + MultiAZ=true",
             evidence_raw=candidates,
             rec_summary="Verify env classification per instance; disable Multi-AZ on confirmed non-prod (modify-db-instance --no-multi-az). Keep Multi-AZ for any DB that handles real customer load even in staging.",
-            impact_usd_monthly=-round(monthly, 2),
+            impact_usd_monthly=-round(monthly, 2) if monthly else 0,
             confidence="low",
             tags=["waste", "rds", "multi-az", "heuristic"],
+            savings_by_id=savings,
         )
     ]
 
@@ -647,15 +747,16 @@ def scan_rds_oversized_storage(
     # storage: it is billed under its own SKUs and replicated with the deployment, so the old
     # single ebs_volume_monthly rate understated the recoverable waste by 1.44x to 4.3x and
     # could leave a genuinely high-band finding reading medium or low.
-    monthly = sum(
-        pricing.rds_storage_monthly(
+    savings = {
+        c["id"]: pricing.rds_storage_monthly(
             c["allocated_gb"] * (c["free_pct"] - 0.3),
             region,
             multi_az=c["multi_az"],
             cluster_member=c["cluster_member"],
         )
         for c in candidates
-    )
+    }
+    monthly = sum(savings.values())
     sev = severity_from_active_waste(monthly)
     return [
         _candidate(
@@ -679,8 +780,23 @@ def scan_rds_oversized_storage(
             impact_usd_monthly=-round(monthly, 2),
             confidence="medium",
             tags=["waste", "rds", "storage"],
+            savings_by_id=savings,
         )
     ]
+
+
+def _rds_next_size_down(rds, engine: str, instance_class: str) -> str | None:
+    """The next smaller size of the same family that AWS sells for this engine in this region.
+
+    Asked rather than tabled, because engines differ: SQL Server Enterprise starts at xlarge where
+    PostgreSQL starts at large, and Aurora sells no burstable class below medium.
+    """
+    paginator = rds.get_paginator("describe_orderable_db_instance_options")
+    for smaller in pricing.rds_smaller_classes(instance_class):
+        pages = paginator.paginate(Engine=engine, DBInstanceClass=smaller)
+        if any(page["OrderableDBInstanceOptions"] for page in pages):
+            return smaller
+    return None
 
 
 def scan_rds_idle_cpu(
@@ -692,7 +808,11 @@ def scan_rds_idle_cpu(
     end = datetime.now(timezone.utc)
     start = end - timedelta(days=lookback_days)
     candidates = []
+    next_sizes: dict[tuple[str, str], str | None] = {}
     for db in instances:
+        instance_class = db["DBInstanceClass"]
+        if instance_class == "db.serverless":
+            continue  # It has no size to step down.
         try:
             resp = cloudwatch.get_metric_statistics(
                 Namespace="AWS/RDS",
@@ -712,18 +832,56 @@ def scan_rds_idle_cpu(
                 raise
             continue
         if max_cpu < cpu_threshold:
+            engine = db.get("Engine", "")
+            key = (engine, instance_class)
+            if key not in next_sizes:
+                next_sizes[key] = _rds_next_size_down(rds, engine, instance_class)
+            if next_sizes[key] is None and instance_class.startswith("db.t"):
+                continue  # The burstable families are the bottom of the range.
             candidates.append(
                 {
                     "id": db["DBInstanceIdentifier"],
-                    "class": db["DBInstanceClass"],
+                    "class": instance_class,
+                    "engine": engine,
+                    "multi_az": bool(db.get("MultiAZ")),
+                    "non_prod": _is_non_prod(db["DBInstanceIdentifier"], db.get("TagList") or []),
+                    "next_size_down": next_sizes[key],
                     "max_cpu_pct_14d": round(max_cpu, 2),
                     "avg_cpu_pct_14d": round(avg_cpu, 2),
                 }
             )
     if not candidates:
         return []
-    monthly = len(candidates) * 30.0
-    sev = severity_from_active_waste(monthly)
+    savings = {c["id"]: 0.0 for c in candidates}
+    unpriced, smallest, in_multiaz_finding = [], [], []
+    for c in candidates:
+        price = pricing.rds_instance_monthly(c["class"], c["engine"])
+        if price is None:
+            unpriced.append(c["id"])
+        elif c["next_size_down"] is None:
+            smallest.append(c["id"])
+        else:
+            step = price - pricing.rds_instance_monthly(c["next_size_down"], c["engine"])
+            if c["multi_az"] and c["non_prod"]:
+                # scan_rds_multiaz_nonprod already claims the second copy at today's size.
+                in_multiaz_finding.append(c["id"])
+            elif c["multi_az"]:
+                step *= 2
+            savings[c["id"]] = step
+    monthly = sum(savings.values())
+    sev = _severity_of_saving(monthly)
+    saving = f", and dropping one size would save ~${monthly:,.2f}/mo" if monthly > 0 else ""
+    notes = _rds_price_notes(region, [c["engine"] for c in candidates], monthly, len(unpriced))
+    if smallest:
+        notes += (
+            f" The smallest size of the family is already in use on {len(smallest)} of them, so going "
+            "smaller there means changing family, and nothing is counted for that."
+        )
+    if in_multiaz_finding:
+        notes += (
+            f" The non-prod Multi-AZ finding also covers {len(in_multiaz_finding)} of them, so only "
+            "the Single-AZ cost is counted here."
+        )
     return [
         _candidate(
             finding_id=f"cw-rds-idle-cpu-{region}",
@@ -731,8 +889,7 @@ def scan_rds_idle_cpu(
             title=f"{len(candidates)} RDS instances with low CPU (<{cpu_threshold}% max over {lookback_days}d)",
             description=(
                 f"{len(candidates)} RDS instances in {region} never exceeded {cpu_threshold}% CPU over the last "
-                f"{lookback_days}d. Strong candidate for downsizing one instance class. Rough estimated savings "
-                f"~$30/mo per instance (varies by class)."
+                f"{lookback_days}d. Strong candidate for a smaller instance class{saving}.{notes}"
             ),
             resource_type="aws:rds:db",
             resource_ids=[c["id"] for c in candidates],
@@ -740,15 +897,31 @@ def scan_rds_idle_cpu(
             evidence_query="rds.describe_db_instances + cloudwatch CPUUtilization 14d max < threshold",
             evidence_raw=candidates,
             rec_summary=(
-                "Downsize one instance class (modify-db-instance --db-instance-class) during a "
+                "Move to a smaller instance class (modify-db-instance --db-instance-class) during a "
                 "maintenance window."
             ),
             rec_warning=compute_optimizer_module.RESIZE_WARNINGS["rds"],
-            impact_usd_monthly=-round(monthly, 2),
+            impact_usd_monthly=-round(monthly, 2) if monthly else 0,
             confidence="medium",
             tags=["waste", "rds", "right-sizing"],
+            # Read by reconcile.py, so that a price Compute Optimizer has for one of these survives.
+            metadata={"no_saving_ids": unpriced + smallest} if unpriced or smallest else None,
+            savings_by_id=savings,
         )
     ]
+
+
+def _rds_snapshot_size_gb(snapshot: dict) -> float | None:
+    """What the snapshot holds in full, or None when AWS does not say.
+
+    AWS reports that for an instance snapshot. Otherwise the size of the disk is the most it can
+    hold, except that Aurora, DocumentDB and Neptune have no fixed disk and answer 0 or 1.
+    """
+    full = snapshot.get("FullSnapshotSizeInBytes")
+    if full:
+        return round(full / 1024**3, 2)
+    allocated = snapshot.get("AllocatedStorage") or 0
+    return allocated if allocated > 1 else None
 
 
 def scan_rds_old_manual_snapshots(region: str, rds, age_days: int = 90) -> list[Finding]:
@@ -761,7 +934,8 @@ def scan_rds_old_manual_snapshots(region: str, rds, age_days: int = 90) -> list[
                     {
                         "id": s["DBSnapshotIdentifier"],
                         "kind": "db-snapshot",
-                        "size_gb": s.get("AllocatedStorage", 0) or 0,
+                        "engine": s.get("Engine", ""),
+                        "size_gb": _rds_snapshot_size_gb(s),
                         "created": s["SnapshotCreateTime"].isoformat(),
                     }
                 )
@@ -777,27 +951,38 @@ def scan_rds_old_manual_snapshots(region: str, rds, age_days: int = 90) -> list[
                     {
                         "id": s["DBClusterSnapshotIdentifier"],
                         "kind": "db-cluster-snapshot",
-                        "size_gb": s.get("AllocatedStorage", 0) or 0,
+                        "engine": s.get("Engine", ""),
+                        "size_gb": _rds_snapshot_size_gb(s),
                         "created": s["SnapshotCreateTime"].isoformat(),
                     }
                 )
     if not old:
         return []
-    total_gb = sum(s["size_gb"] for s in old)
-    upper_bound = pricing.ebs_snapshot_monthly(total_gb, region) * 0.8
-    estimated = upper_bound * 0.5
-    sev = severity_from_active_waste(estimated)
+    sized = [s for s in old if s["size_gb"] is not None]
+    total_gb = sum(s["size_gb"] for s in sized)
+    ceiling = sum(pricing.rds_backup_monthly(s["size_gb"], s["engine"], region) for s in sized)
+    cost = ""
+    if sized:
+        cost = (
+            f" They hold up to {total_gb:,.1f} GB, which costs at most ~${ceiling:,.2f}/mo at "
+            "AWS's list price for backup storage. The real charge can be much lower, or nothing: "
+            "RDS snapshots of one database share their unchanged blocks, and RDS backup storage is "
+            "free up to the total size of the databases in the region."
+        )
+    if len(sized) < len(old):
+        cost += f" AWS reports no size for {len(old) - len(sized)} of them"
+        cost += ", so that figure leaves them out." if sized else "."
     ids = [s["id"] for s in old]
     return [
         _candidate(
             finding_id=f"cw-rds-old-snapshots-{region}",
-            severity_str=sev,
+            # Low by hand, since there is no amount to band: an info finding reads as a passed check.
+            severity_str="low",
             title=f"{len(old)} RDS manual snapshots older than {age_days} days",
             description=(
-                f"{len(old)} manual RDS DB instance and Aurora DB cluster snapshots in {region} older than "
-                f"{age_days} days, sourced from {total_gb} GB of allocated storage. Estimated "
-                f"~${estimated:,.2f}/mo (upper bound ${upper_bound:,.2f}/mo). Manual snapshots persist forever "
-                "unless explicitly deleted."
+                f"{len(old)} manual RDS DB instance and Aurora DB cluster snapshots in {region} are older "
+                f"than {age_days} days. Manual snapshots persist forever unless explicitly deleted.{cost} "
+                "AWS does not report how much deleting one would free, so no saving is counted."
             ),
             resource_type="aws:rds:snapshot",
             resource_ids=ids,
@@ -812,9 +997,16 @@ def scan_rds_old_manual_snapshots(region: str, rds, age_days: int = 90) -> list[
                 "snapshot you may need to restore from: an export to S3 is Parquet for analysis and "
                 "cannot be restored to a DB instance."
             ),
-            impact_usd_monthly=-round(estimated, 2),
+            rec_warning=(
+                "A deleted RDS snapshot cannot be recovered, because Recycle Bin does not cover RDS. "
+                "An old manual snapshot can be the only copy of a deleted database, or of data from "
+                "before the automated backups start, so check what it holds first."
+            ),
+            # Zero: what deleting them saves depends on shared blocks and the free allowance, and
+            # neither can be read.
+            impact_usd_monthly=0,
             confidence="low",
-            tags=["waste", "rds-snapshot", "long-tail", "estimate-upper-bound"],
+            tags=["waste", "rds-snapshot", "long-tail"],
         )
     ]
 
@@ -854,10 +1046,13 @@ def scan_dms_idle_replication_instances(region: str, dms) -> list[Finding]:
     idle = [r for r in instances if r["ReplicationInstanceArn"] not in busy_instance_arns]
     if not idle:
         return []
-    monthly = sum(
-        pricing.dms_replication_instance_monthly(r["ReplicationInstanceClass"], region)
+    savings = {
+        r["ReplicationInstanceIdentifier"]: pricing.dms_replication_instance_monthly(
+            r["ReplicationInstanceClass"], region
+        )
         for r in idle
-    )
+    }
+    monthly = sum(savings.values())
     sev = severity_from_active_waste(monthly)
     ids = [r["ReplicationInstanceIdentifier"] for r in idle]
     return [
@@ -891,6 +1086,7 @@ def scan_dms_idle_replication_instances(region: str, dms) -> list[Finding]:
             impact_usd_monthly=-round(monthly, 2),
             confidence="medium",
             tags=["waste", "dms"],
+            savings_by_id=savings,
         )
     ]
 
@@ -953,9 +1149,11 @@ def scan_transfer_family_idle(
             )
     if not idle:
         return []
-    monthly = sum(
-        pricing.transfer_family_monthly(max(1, len(s.get("Protocols", []))), region) for s in idle
-    )
+    savings = {
+        s["ServerId"]: pricing.transfer_family_monthly(max(1, len(s.get("Protocols", []))), region)
+        for s in idle
+    }
+    monthly = sum(savings.values())
     sev = severity_from_active_waste(monthly)
     ids = [s["ServerId"] for s in idle]
     return [
@@ -983,6 +1181,7 @@ def scan_transfer_family_idle(
             impact_usd_monthly=-round(monthly, 2),
             confidence="medium",
             tags=["waste", "transfer-family"],
+            savings_by_id=savings,
         )
     ]
 
@@ -1356,7 +1555,9 @@ def scan_ecs_empty_clusters(region: str, ecs) -> list[Finding]:
             evidence_query="ecs.list_clusters + describe_clusters (filter zero services/tasks/instances)",
             evidence_raw=[{"name": c["clusterName"], "tags": c.get("tags", [])} for c in empty],
             rec_summary="Audit each empty cluster for residual capacity providers, autoscaling groups, or log subscriptions, then delete via delete-cluster.",
-            impact_usd_monthly=-5.0 * len(empty),
+            # Zero: AWS does not bill for an empty cluster, and what may still bill beside it is not
+            # measured here.
+            impact_usd_monthly=0,
             confidence="medium",
             tags=["waste", "ecs", "hygiene"],
         )
@@ -1422,7 +1623,8 @@ def scan_ecs_idle_services(region: str, ecs, idle_days: int = 30) -> list[Findin
             evidence_query="ecs.list_services + describe_services (filter desired==running==0, age >30d)",
             evidence_raw=idle,
             rec_summary="Confirm each service is genuinely retired (no upcoming re-deploy plan), then delete via delete-service.",
-            impact_usd_monthly=-2.0 * len(idle),
+            # Zero: a service at zero tasks has no charge of its own, so deleting it saves nothing.
+            impact_usd_monthly=0,
             confidence="medium",
             tags=["waste", "ecs", "hygiene"],
         )
@@ -1484,7 +1686,9 @@ def scan_amplify_stale_apps(region: str, amplify, stale_days: int = 90) -> list[
             evidence_query="amplify.list_apps + list_branches (filter most-recent-branch-update > stale_days)",
             evidence_raw=stale,
             rec_summary="Confirm each app is genuinely retired, then delete via delete-app to clean up build artifacts and DNS.",
-            impact_usd_monthly=-3.0 * len(stale),
+            # Zero: Amplify does not charge for an app as such. It bills builds, storage, traffic and
+            # add-ons, which this scan does not read, so it has no saving to claim.
+            impact_usd_monthly=0,
             confidence="low",
             tags=["waste", "amplify", "hygiene"],
         )
@@ -1965,10 +2169,6 @@ def scan_compute_optimizer_rightsizing(region: str, compute_optimizer) -> list[F
         if not group:
             continue
         total = sum(r.estimated_monthly_savings for r in group)
-        savings_by_key = {
-            compute_optimizer_module.resource_key(r.resource_arn): r.estimated_monthly_savings
-            for r in group
-        }
         findings.append(
             _candidate(
                 finding_id=f"cw-co-rightsizing-{rtype}-{region}",
@@ -2007,7 +2207,7 @@ def scan_compute_optimizer_rightsizing(region: str, compute_optimizer) -> list[F
                     f"resource-type:{rtype}",
                     "direction:over",
                 ],
-                metadata={"co_savings_by_key": savings_by_key},
+                savings_by_id={r.resource_arn: r.estimated_monthly_savings for r in group},
             )
         )
     return findings

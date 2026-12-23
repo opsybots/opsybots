@@ -4,7 +4,9 @@
 The release role's signing is not emailed: a release signs about 70 times. Instead this pages
 ListSigningJobs in every home region (succeeded, unrevoked, 25 a page, no profile filter), keeps the
 jobs of the release profile, reads each one's requestedBy with DescribeSigningJob, and fails on any
-job not explained in one of three ways:
+job not explained in one of three ways. The regions are read at the same time, and a few jobs of each
+at once (READS_AT_ONCE); every read has succeeded before any job is judged, and one that fails stops
+the audit (exit 2). The three ways:
 
 - A record GitHub vouches for. A public or private release record names the job; the job was
   requested by the release role, in the account that owns the job, from that region's staging bucket
@@ -82,6 +84,7 @@ import os
 import re
 import sys
 import tempfile
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date
 from pathlib import Path
 
@@ -99,6 +102,10 @@ REPO = HERE.parents[1]
 PROFILES_FILE = REPO / ".github" / "release" / "signing-profiles.json"
 EXCEPTIONS_PATH = "tools/release/signing-exceptions.json"
 VOUCHED_PATH = "tools/release/signing-vouched.json"
+# How many signatures of one Region are read at once. Signer allows 6 DescribeSigningJob requests a second
+# in each Region, and each read is an AWS CLI process that takes half a second or more, so three at once
+# stay within that; one that is throttled anyway is made again (awscli.Aws).
+READS_AT_ONCE = 3
 COMMIT_SHA = re.compile(r"[0-9a-f]{40}")
 ISO_DATE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
 WORKFLOW = ".github/workflows/release.yml"
@@ -318,6 +325,32 @@ def listed_release_jobs(jobs_by_region: dict[str, list[dict]], profile_name: str
     }
 
 
+def read_at_once(read, items: list, at_once: int) -> list:
+    """read(item) for every item, at most `at_once` at a time: every answer, in the items' order, or the
+    error of the first item in that order whose read failed (whichever failed first), never the answers
+    without it. On an error the reads not yet started are cancelled and those in flight are waited for."""
+    with ThreadPoolExecutor(max_workers=max(1, at_once)) as pool:
+        return list(pool.map(read, items))
+
+
+def by_region(read, regions: list[str]) -> dict:
+    """{region: read(region)}, every Region at once (each has its own request limits)."""
+    return dict(zip(regions, read_at_once(read, regions, len(regions)), strict=True))
+
+
+def described_jobs(describe, named: list[tuple[str, str]]) -> dict[tuple[str, str], dict]:
+    """describe(region, job id) for every pair in `named`, READS_AT_ONCE at a time in each Region."""
+
+    def of_region(region: str) -> list[dict]:
+        return read_at_once(lambda job_id: describe(region, job_id), ids[region], READS_AT_ONCE)
+
+    ids: dict[str, list[str]] = {}
+    for region, job_id in named:
+        ids.setdefault(region, []).append(job_id)
+    answers = by_region(of_region, list(ids))
+    return {(region, job_id): desc for region in ids for job_id, desc in zip(ids[region], answers[region], strict=True)}
+
+
 def audit(
     *,
     jobs_by_region: dict[str, list[dict]],
@@ -337,7 +370,11 @@ def audit(
     GitHub shows a run released, read once per run GitHub still has and only once its facts vouch.
     `vouched` is signing-vouched.json's entries as they are on main (validate_vouched): consulted for a
     run only when GitHub answers 404 for it, and checked against GitHub while GitHub still has it. Two
-    records of one version, region and bucket raise AuditError (one_record_per_place)."""
+    records of one version, region and bucket raise AuditError (one_record_per_place).
+
+    `describe` is called from several threads at once (described_jobs), for every job a record names and
+    no exception explains. All of those reads are done before the first job is judged, and one that fails
+    raises, so the verdicts below are reached one after another, in the listing's order, on every answer."""
     one_record_per_place(records)
     by_job: dict[str, tuple[dict, dict]] = {}
     for rec in records:
@@ -346,79 +383,81 @@ def audit(
                 by_job[art["signingJobId"]] = (rec, art)
     excepted = {(e["jobId"], e["region"]) for e in exceptions}
     vouched_by_run = {e["runId"]: e for e in vouched}
-    problems, checked = [], 0
+    signed = [
+        (region, job["jobId"])
+        for region, jobs in sorted(jobs_by_region.items())
+        for job in jobs
+        if job.get("profileName") == profile_name and not job.get("isRevoked")
+    ]
+    described = described_jobs(describe, [(r, j) for r, j in signed if (j, r) not in excepted and j in by_job])
+    problems: list[str] = []
     runs: dict[int, dict | None] = {}
     proofs: dict[int, dict] = {}
     said: set[str] = set()  # a disagreement about a run is reported once, not once per job
-    for region, jobs in sorted(jobs_by_region.items()):
-        for job in jobs:
-            if job.get("profileName") != profile_name or job.get("isRevoked"):
+    for region, job_id in signed:
+        if (job_id, region) in excepted:
+            continue
+        hit = by_job.get(job_id)
+        if hit is None:
+            problems.append(f"{region} {job_id}: signed with {profile_name} but in no release record and no exception")
+            continue
+        rec, art = hit
+        desc = described[region, job_id]
+        source = desc.get("source", {}).get("s3", {})
+        requested_by = desc.get("requestedBy", "")
+        owner = desc.get("jobOwner")
+        if rec.get("region") != region:
+            problems.append(f"{region} {job_id}: the record that names it is {rec.get('region')}'s")
+        if role_of(requested_by) != release_role:
+            problems.append(f"{region} {job_id}: requested by {desc.get('requestedBy')}, not the release role")
+        if account_of(requested_by) != owner:
+            problems.append(f"{region} {job_id}: requested by account {account_of(requested_by)}, but the job's owner is {owner}")
+        if "jobInvoker" in desc and desc["jobInvoker"] != owner:
+            problems.append(f"{region} {job_id}: invoked by account {desc['jobInvoker']}, not the job's owner {owner}")
+        want_bucket = staging_bucket_of(resource_prefix, region)
+        if source.get("bucketName") != want_bucket:
+            problems.append(f"{region} {job_id}: signed from bucket {source.get('bucketName')}, not {want_bucket}")
+        if source.get("key") != staging_key_of(rec, art):
+            problems.append(f"{region} {job_id}: signed {source.get('key')}, not {staging_key_of(rec, art)}")
+        if "runId" not in rec:
+            problems.append(f"{region} {job_id}: {rec['version']}'s record has no run (a break-glass release needs an exception)")
+            continue
+        run_id = rec["runId"]
+        if run_id not in runs:
+            runs[run_id] = run_lookup(run_id)
+        run, entry = runs[run_id], vouched_by_run.get(run_id)
+        if run is None:
+            # GitHub no longer has the run (a 404, and only a 404): its entry on main is all that can
+            # still vouch for it, and only for what GitHub's record of the run would have.
+            if entry is None:
+                problems.append(
+                    f"{region} {job_id}: GitHub does not vouch for {rec['version']}: {vouches(None, rec, current_run_id, releaser_id)}, "
+                    f"and {VOUCHED_PATH} on main does not record it"
+                )
                 continue
-            checked += 1
-            job_id = job["jobId"]
-            if (job_id, region) in excepted:
-                continue
-            hit = by_job.get(job_id)
-            if hit is None:
-                problems.append(f"{region} {job_id}: signed with {profile_name} but in no release record and no exception")
-                continue
-            rec, art = hit
-            desc = describe(region, job_id)
-            source = desc.get("source", {}).get("s3", {})
-            requested_by = desc.get("requestedBy", "")
-            owner = desc.get("jobOwner")
-            if rec.get("region") != region:
-                problems.append(f"{region} {job_id}: the record that names it is {rec.get('region')}'s")
-            if role_of(requested_by) != release_role:
-                problems.append(f"{region} {job_id}: requested by {desc.get('requestedBy')}, not the release role")
-            if account_of(requested_by) != owner:
-                problems.append(f"{region} {job_id}: requested by account {account_of(requested_by)}, but the job's owner is {owner}")
-            if "jobInvoker" in desc and desc["jobInvoker"] != owner:
-                problems.append(f"{region} {job_id}: invoked by account {desc['jobInvoker']}, not the job's owner {owner}")
-            want_bucket = staging_bucket_of(resource_prefix, region)
-            if source.get("bucketName") != want_bucket:
-                problems.append(f"{region} {job_id}: signed from bucket {source.get('bucketName')}, not {want_bucket}")
-            if source.get("key") != staging_key_of(rec, art):
-                problems.append(f"{region} {job_id}: signed {source.get('key')}, not {staging_key_of(rec, art)}")
-            if "runId" not in rec:
-                problems.append(f"{region} {job_id}: {rec['version']}'s record has no run (a break-glass release needs an exception)")
-                continue
-            run_id = rec["runId"]
-            if run_id not in runs:
-                runs[run_id] = run_lookup(run_id)
-            run, entry = runs[run_id], vouched_by_run.get(run_id)
-            if run is None:
-                # GitHub no longer has the run (a 404, and only a 404): its entry on main is all that can
-                # still vouch for it, and only for what GitHub's record of the run would have.
-                if entry is None:
-                    problems.append(
-                        f"{region} {job_id}: GitHub does not vouch for {rec['version']}: {vouches(None, rec, current_run_id, releaser_id)}, "
-                        f"and {VOUCHED_PATH} on main does not record it"
-                    )
-                    continue
-                why = vouched_reason(entry, rec, region, job_id, current_run_id, releaser_id)
-                if why:
-                    problems.append(f"{region} {job_id}: GitHub has no run {run_id} and {VOUCHED_PATH} on main does not vouch for {rec['version']}: {why}")
-                continue
-            # GitHub still has the run, so GitHub decides; an entry for the run must agree with it.
-            why = vouches(run, rec, current_run_id, releaser_id)
-            if why is None:
-                if run_id not in proofs:
-                    proofs[run_id] = run_proof(run)
-                why = released_reason(run, rec, proofs[run_id])
+            why = vouched_reason(entry, rec, region, job_id, current_run_id, releaser_id)
             if why:
-                problems.append(f"{region} {job_id}: GitHub does not vouch for {rec['version']}: {why}")
-            if entry is not None:
-                for disagreement in vouched_disagreements(entry, run, rec):
-                    problem = f"run {run_id} ({rec['version']}): {VOUCHED_PATH} on main {disagreement}"
-                    if problem not in said:
-                        said.add(problem)
-                        problems.append(problem)
-                if (region, job_id) not in vouched_jobs(entry):
-                    problems.append(
-                        f"{region} {job_id}: named by {rec['version']}'s record of run {run_id}, "
-                        f"but its entry in {VOUCHED_PATH} on main does not list it"
-                    )
+                problems.append(f"{region} {job_id}: GitHub has no run {run_id} and {VOUCHED_PATH} on main does not vouch for {rec['version']}: {why}")
+            continue
+        # GitHub still has the run, so GitHub decides; an entry for the run must agree with it.
+        why = vouches(run, rec, current_run_id, releaser_id)
+        if why is None:
+            if run_id not in proofs:
+                proofs[run_id] = run_proof(run)
+            why = released_reason(run, rec, proofs[run_id])
+        if why:
+            problems.append(f"{region} {job_id}: GitHub does not vouch for {rec['version']}: {why}")
+        if entry is not None:
+            for disagreement in vouched_disagreements(entry, run, rec):
+                problem = f"run {run_id} ({rec['version']}): {VOUCHED_PATH} on main {disagreement}"
+                if problem not in said:
+                    said.add(problem)
+                    problems.append(problem)
+            if (region, job_id) not in vouched_jobs(entry):
+                problems.append(
+                    f"{region} {job_id}: named by {rec['version']}'s record of run {run_id}, "
+                    f"but its entry in {VOUCHED_PATH} on main does not list it"
+                )
     if current_run_id is not None:
         # The run performing the audit has just signed these jobs: a listing that lacks one (a page
         # missed, a job not yet visible) must not let the audit pass over it.
@@ -432,7 +471,7 @@ def audit(
                     problems.append(
                         f"{rec.get('region')} {job_id}: named by the current run's record but not listed as a succeeded, unrevoked job"
                     )
-    return problems, checked
+    return problems, len(signed)
 
 
 def stale_exceptions(jobs_by_region: dict[str, list[dict]], exceptions: list[dict], profile_name: str) -> list[str]:
@@ -753,10 +792,12 @@ def collect_records(aws_by_region: dict[str, Aws], artifacts_prefix: str, privat
     """Every release record in every region's public bucket and in the private release bucket, listed
     (not taken from releases/index.json), read with the caller's credentials, and each checked against
     the place it was read from (checked_record)."""
-    records = []
     with tempfile.TemporaryDirectory() as tmp:
-        for region, aws in sorted(aws_by_region.items()):
-            records += _records_in(aws, f"{artifacts_prefix}-{region}", Path(tmp) / region, region, "public")
+
+        def public(region: str) -> list[dict]:
+            return _records_in(aws_by_region[region], f"{artifacts_prefix}-{region}", Path(tmp) / region, region, "public")
+
+        records = [rec for found in by_region(public, sorted(aws_by_region)).values() for rec in found]
         records += _records_in(private_aws, private_bucket, Path(tmp) / "private", layout.PRIVATE_REGION, "private")
     return records
 
@@ -806,7 +847,7 @@ def main(argv: list[str] | None = None, *, make_aws=Aws, make_gh=GitHub, env=Non
         aws = {r: make_aws(r, args.profile) for r in regions}
         gh = make_gh(repository, token)
         exceptions, vouched = load_committed(gh)
-        jobs_by_region = {r: aws[r].list_jobs() for r in regions}
+        jobs_by_region = by_region(lambda r: aws[r].list_jobs(), regions)
         records = collect_records(aws, args.artifacts_prefix, aws["us-east-1"], f"release-signing-{args.resource_prefix}-private-releases")
         problems, checked = audit(
             jobs_by_region=jobs_by_region,

@@ -132,6 +132,51 @@ def test_describe_job_reads_the_job_document():
     assert cmd[cmd.index("--job-id") + 1] == "j-1"
 
 
+def throttled(operation):
+    """What the CLI prints once Signer has refused every attempt the CLI itself makes."""
+    text = f"An error occurred (TooManyRequestsException) when calling the {operation} operation (reached max retries: 2): Rate exceeded"
+    return (254, "", text)
+
+
+def test_a_throttled_describe_is_made_again_after_a_pause():
+    rec, pauses = Recorder([throttled("DescribeSigningJob"), throttled("DescribeSigningJob"), (0, json.dumps({"jobId": "j-1"}), "")]), []
+    assert Aws("us-east-1", run=rec, sleep=pauses.append).describe_job("j-1") == {"jobId": "j-1"}
+    assert rec.calls[0] == rec.calls[1] == rec.calls[2]
+    assert pauses == list(awscli.THROTTLE_PAUSES[:2])
+
+
+def test_a_describe_still_throttled_after_every_pause_raises():
+    attempts = len(awscli.THROTTLE_PAUSES) + 1
+    rec, pauses = Recorder([throttled("DescribeSigningJob")] * attempts), []
+    with pytest.raises(AwsError, match="TooManyRequestsException"):
+        Aws("us-east-1", run=rec, sleep=pauses.append).describe_job("j-1")
+    assert len(rec.calls) == attempts and pauses == list(awscli.THROTTLE_PAUSES)
+
+
+def test_a_throttled_page_of_the_listing_is_read_again_and_no_job_is_lost():
+    pages = [(0, json.dumps({"jobs": [{"jobId": "0"}], "nextToken": "t1"}), ""), throttled("ListSigningJobs"),
+             (0, json.dumps({"jobs": [{"jobId": "1"}]}), "")]
+    rec = Recorder(pages)
+    assert [j["jobId"] for j in Aws("us-east-1", run=rec, sleep=lambda s: None).list_jobs()] == ["0", "1"]
+    assert rec.calls[1] == rec.calls[2] and rec.calls[2][rec.calls[2].index("--next-token") + 1] == "t1"
+
+
+def test_a_read_that_fails_for_any_other_reason_is_not_made_again():
+    denied = (254, "", "An error occurred (AccessDeniedException) when calling the DescribeSigningJob operation: no")
+    rec, pauses = Recorder([denied]), []
+    with pytest.raises(AwsError, match="AccessDeniedException"):
+        Aws("us-east-1", run=rec, sleep=pauses.append).describe_job("j-1")
+    assert len(rec.calls) == 1 and pauses == []
+
+
+def test_a_throttled_signing_request_is_not_made_again():
+    """Only reads are repeated: a signature is made once, by the caller that asked for it."""
+    rec, pauses = Recorder([throttled("StartSigningJob")]), []
+    with pytest.raises(AwsError, match="TooManyRequestsException"):
+        Aws("us-east-1", run=rec, sleep=pauses.append).start_signing_job("p", "stage", "k", "v1", "stage", "signed/", "tok-1")
+    assert len(rec.calls) == 1 and pauses == []
+
+
 def test_get_profile_names_the_profile():
     rec = Recorder([(0, json.dumps({"profileName": "opsybots_release_1", "profileVersion": "v1"}), "")])
     assert Aws("us-east-1", run=rec).get_profile("opsybots_release_1")["profileVersion"] == "v1"

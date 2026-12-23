@@ -15,6 +15,10 @@ from .schema import Evidence, Finding, Recommendation, Resource
 
 log = logging.getLogger(__name__)
 
+# `metadata` key: what each listed resource saves, in dollars a month and always positive. Set on a
+# finding whose resources save different amounts, so that accepting one takes off exactly its own.
+SAVINGS_BY_ID_KEY = "savings_by_id"
+
 
 def s3_key_for(agent_id: str) -> str:
     return f"_config/{agent_id}/suppressions.json"
@@ -93,6 +97,21 @@ def save(bucket: str, agent_id: str, doc: SuppressionFile, s3=None) -> None:
     )
 
 
+def _impact_left(f: Finding, removed: list[str], share_left: float) -> tuple[float, str]:
+    """The $/mo of a finding once `removed` are accepted, and how it was worked out.
+
+    Subtracted from the total, never summed over what is still listed: a finding over more resources
+    than it can list has an amount only for the listed ones, and the total covers them all.
+    """
+    impact = f.recommendation.estimated_impact_usd_monthly or 0.0
+    savings = (f.metadata or {}).get(SAVINGS_BY_ID_KEY) or {}
+    if savings and all(i in savings for i in removed):
+        # A saving is a negative impact. Rounding must not leave a cost behind.
+        left = min(impact + sum(savings[i] for i in set(removed)), 0.0)
+        return round(left, 2), "per_resource"
+    return round(impact * share_left, 2), "linear"
+
+
 def apply(
     findings: list[Finding],
     doc: SuppressionFile,
@@ -108,10 +127,11 @@ def apply(
     nobody has accepted the rest, so such a finding keeps its severity with an empty id list and its
     full total_count. Only a whole-finding entry covers resources that are not listed.
 
-    rescale_impact: when True (Cost Watchdog), partial suppressions linearly rescale
-    estimated_impact_usd_monthly by remaining/original resource count, over every resource found and
-    not only the listed ones, because the impact covers them all. Default False
-    (IAM Auditor / Guardrail Auditor: findings have no $/mo).
+    rescale_impact: when True (Cost Watchdog, Commitment Scanner), a partial suppression also takes the
+    accepted resources out of estimated_impact_usd_monthly. A finding with an amount for each of them
+    (SAVINGS_BY_ID_KEY) loses exactly those. Any other is scaled by remaining/original resource count,
+    over every resource found and not only the listed ones, because the impact covers them all.
+    Default False (the other agents' findings have no $/mo).
     """
     today = _today()
     expired: list[Suppression] = []
@@ -159,10 +179,10 @@ def apply(
                 if rescale_impact:
                     impact = f.recommendation.estimated_impact_usd_monthly
                     if impact is not None:
-                        new_impact = impact * (remaining_count / original_count)
-                        rec_update["estimated_impact_usd_monthly"] = round(new_impact, 2)
+                        left, how = _impact_left(f, removed, remaining_count / original_count)
+                        rec_update["estimated_impact_usd_monthly"] = left
                         meta["suppression"]["original_impact_usd_monthly"] = impact
-                        meta["suppression"]["impact_rescaling"] = "linear"
+                        meta["suppression"]["impact_rescaling"] = how
                 final.append(
                     f.model_copy(
                         update={

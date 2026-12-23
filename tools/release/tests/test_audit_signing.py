@@ -2,9 +2,12 @@
 """audit_signing.audit on fakes (spec 6.1): every way a job is explained, and every way it is not."""
 
 import base64
+import collections
 import copy
 import io
 import json
+import subprocess
+import threading
 import urllib.error
 import urllib.request
 
@@ -13,7 +16,7 @@ import pytest
 import audit_signing
 import publish
 import repo_identity
-from awscli import AwsError
+from awscli import THROTTLE_PAUSES, Aws, AwsError
 from fake_aws import FakeAws
 from ghapi import GitHub, GitHubError
 from test_publish import PRIVATE, builds, fake, leg  # noqa: F401  (builds is a fixture)
@@ -1884,6 +1887,208 @@ def test_main_stops_with_exit_2_when_the_runs_manifest_cannot_be_read(set_up, sa
     assert audit_main(estate) == 2
     out = capsys.readouterr()
     assert said in out.err and "agents.manifest.json" in out.err and "audited" not in out.out
+
+
+# ---- several reads at once: the same verdict, and a read that fails is never passed over ----
+
+WAIT = 5  # seconds a test waits for reads that should be in flight together before it fails
+
+
+def many(region, count):
+    """`count` jobs of one region, and the record that names them all."""
+    rec = record(region=region)
+    rec["artifacts"] = [dict(rec["artifacts"][0], signingJobId=f"{region}-{i}") for i in range(count)]
+    return [job(a["signingJobId"]) for a in rec["artifacts"]], rec
+
+
+def audit_many(estate, describe):
+    """audit() over {region: many(region, ...)}."""
+    return audit_signing.audit(
+        jobs_by_region={region: jobs for region, (jobs, _) in estate.items()}, describe=describe,
+        records=[rec for _, rec in estate.values()], exceptions=[], run_lookup={RUN: run()}.get,
+        run_proof=proof_of({RUN: proof()}), profile_name=PROFILE, release_role=ROLE, releaser_id=RELEASER,
+    )
+
+
+def test_each_regions_signatures_are_read_a_few_at_once_and_never_more():
+    limit = audit_signing.READS_AT_ONCE
+    estate = {region: many(region, 3 * limit) for region in ("us-east-1", "eu-west-1")}
+    together = threading.Barrier(len(estate) * limit)  # opens only when every region has `limit` reads in flight
+    lock, now, most, read = threading.Lock(), collections.Counter(), collections.Counter(), []
+
+    def describe(region, job_id):
+        with lock:
+            read.append(job_id)
+            now[region] += 1
+            most[region] = max(most[region], now[region])
+        together.wait(timeout=WAIT)
+        with lock:
+            now[region] -= 1
+        return described(bucket=audit_signing.staging_bucket_of("opsybots", region))
+
+    assert audit_many(estate, describe) == ([], 6 * limit)
+    assert most == {region: limit for region in estate}
+    assert sorted(read) == sorted(j["jobId"] for jobs, _ in estate.values() for j in jobs)  # each one, once
+
+
+def test_a_bad_signature_among_many_is_the_one_reported():
+    estate = {region: many(region, 10) for region in ("us-east-1", "eu-west-1")}
+
+    def describe(region, job_id):
+        key = "staging/v0.36.0/agent/evil.zip" if job_id == "eu-west-1-7" else "staging/v0.36.0/agent/cost-watchdog.zip"
+        return described(key=key, bucket=audit_signing.staging_bucket_of("opsybots", region))
+
+    problems, checked = audit_many(estate, describe)
+    assert checked == 20
+    assert problems == ["eu-west-1 eu-west-1-7: signed staging/v0.36.0/agent/evil.zip, not staging/v0.36.0/agent/cost-watchdog.zip"]
+
+
+def test_problems_keep_the_listings_order_whichever_read_finishes_first():
+    jobs, rec = many("us-east-1", 2)
+    second_answered = threading.Event()
+
+    def describe(region, job_id):
+        if job_id == "us-east-1-0":
+            assert second_answered.wait(timeout=WAIT), "the second read never started while the first was in flight"
+        else:
+            second_answered.set()
+        return described(bucket="some-other-bucket")
+
+    problems, _ = audit_many({"us-east-1": ([jobs[0], job("rogue"), jobs[1]], rec)}, describe)
+    assert [p.split(":")[0] for p in problems] == ["us-east-1 us-east-1-0", "us-east-1 rogue", "us-east-1 us-east-1-1"]
+
+
+@pytest.mark.parametrize("failing", [0, 7, 19])
+def test_one_read_that_fails_among_many_stops_the_audit(failing):
+    estate = {"us-east-1": many("us-east-1", 20)}
+
+    def describe(region, job_id):
+        if job_id == f"us-east-1-{failing}":
+            raise AwsError(f"signer describe-signing-job: {job_id} could not be read")
+        return described()
+
+    with pytest.raises(AwsError, match=f"us-east-1-{failing} could not be read"):
+        audit_many(estate, describe)
+
+
+def test_the_failure_reported_is_the_listings_first_whichever_happens_first():
+    estate = {"us-east-1": many("us-east-1", 2)}
+    second_failed = threading.Event()
+
+    def describe(region, job_id):
+        if job_id == "us-east-1-0":
+            assert second_failed.wait(timeout=WAIT), "the second read never started while the first was in flight"
+        else:
+            second_failed.set()
+        raise AwsError(f"{job_id} could not be read")
+
+    with pytest.raises(AwsError, match="us-east-1-0 could not be read"):
+        audit_many(estate, describe)
+
+
+def test_every_regions_records_are_read_at_once_and_come_back_in_region_order(no_network):
+    together = threading.Barrier(len(REGIONS))
+
+    class Listed(FakeAws):
+        def list_keys(self, bucket, prefix):
+            if bucket != PRIVATE:
+                together.wait(timeout=WAIT)
+            return super().list_keys(bucket, prefix)
+
+    aws = {region: Listed() for region in REGIONS}
+    for region, a in aws.items():
+        put_record(a, f"opsybots-artifacts-{region}", record(region=region))
+    put_record(aws["us-east-1"], PRIVATE, record(bucket="private"))
+    records = audit_signing.collect_records(aws, "opsybots-artifacts", aws["us-east-1"], PRIVATE)
+    assert [(r["region"], r["bucket"]) for r in records] == [*((r, "public") for r in sorted(REGIONS)), ("us-east-1", "private")]
+
+
+def test_main_lists_every_regions_jobs_at_once(monkeypatch, capsys):
+    estate, together, real = Estate(), threading.Barrier(len(REGIONS)), FakeAws.list_jobs
+
+    def list_jobs(self):
+        together.wait(timeout=WAIT)
+        return real(self)
+
+    monkeypatch.setattr(FakeAws, "list_jobs", list_jobs)
+    assert audit_main(estate) == 0
+    assert f"audited 0 release-profile signatures in {len(REGIONS)} regions: 0 unexplained" in capsys.readouterr().out
+
+
+def test_main_stops_with_exit_2_when_one_regions_listing_fails(monkeypatch, capsys):
+    estate = Estate()
+    estate.publish(record())
+    estate.sign("job-1")
+
+    def refuse():
+        raise AwsError("signer list-signing-jobs: no answer")
+
+    monkeypatch.setattr(estate.aws["ap-southeast-2"], "list_jobs", refuse)
+    assert audit_main(estate) == 2
+    out = capsys.readouterr()
+    assert "signer list-signing-jobs: no answer" in out.err and "audited" not in out.out
+
+
+def signer_cli(fake, region, refusals):
+    """subprocess.run for awscli.Aws, answering the audit's four AWS reads from `fake` as the CLI does.
+    `refusals` counts, by job id, how many more times Signer throttles that job's description."""
+
+    def answer(cmd, capture_output, text):
+        def flag(name):
+            return cmd[cmd.index(name) + 1]
+
+        assert flag("--region") == region
+        op, body = cmd[2], ""
+        if op == "list-signing-jobs":
+            body = json.dumps({"jobs": fake.list_jobs()})
+        elif op == "describe-signing-job":
+            if refusals[flag("--job-id")] > 0:
+                refusals[flag("--job-id")] -= 1
+                refused = "An error occurred (TooManyRequestsException) when calling the DescribeSigningJob operation: Rate exceeded"
+                return subprocess.CompletedProcess(cmd, 254, "", refused)
+            body = json.dumps(fake.describe_job(flag("--job-id")))
+        elif op == "list-objects-v2":
+            body = json.dumps({"Contents": [{"Key": key} for key in fake.list_keys(flag("--bucket"), flag("--prefix"))]})
+        else:
+            assert op == "get-object", f"the audit only reads: {op}"
+            fake.get(flag("--bucket"), flag("--key"), cmd[cmd.index("--key") + 2])
+        return subprocess.CompletedProcess(cmd, 0, body, "")
+
+    return answer
+
+
+def audit_through_the_cli(refusals):
+    """main() over a release of eight signatures through awscli.Aws itself, so the wrapper's retries are
+    the real ones: (exit status, the pauses it made)."""
+    estate, pauses = Estate(vouched=[entry(jobs=[("us-east-1", f"us-east-1-{i}") for i in range(8)])]), []
+    jobs, rec = many("us-east-1", 8)
+    estate.publish(rec)
+    for j in jobs:
+        estate.sign(j["jobId"])
+    refusals = collections.Counter(refusals)
+
+    def make_aws(region, profile):
+        return Aws(region, profile, run=signer_cli(estate.aws[region], region, refusals), sleep=pauses.append)
+
+    env = {"GITHUB_REPOSITORY": repo_identity.load().repository, "GH_TOKEN": "tok"}
+    return audit_signing.main([], make_aws=make_aws, make_gh=estate.make_gh, env=env), pauses
+
+
+def test_main_reads_a_throttled_signature_again_and_still_checks_every_one(capsys):
+    status, pauses = audit_through_the_cli({"us-east-1-5": 2})
+    out = capsys.readouterr()
+    assert (status, out.err) == (0, "")
+    assert out.out.strip() == f"audited 8 release-profile signatures in {len(REGIONS)} regions: 0 unexplained"
+    assert pauses == list(THROTTLE_PAUSES[:2])
+
+
+def test_main_stops_with_exit_2_when_one_signature_stays_throttled(capsys):
+    status, pauses = audit_through_the_cli({"us-east-1-5": 1000})
+    out = capsys.readouterr()
+    assert status == 2
+    assert "ERROR the audit could not finish: signer describe-signing-job: " in out.err and "TooManyRequestsException" in out.err
+    assert "audited" not in out.out
+    assert pauses == list(THROTTLE_PAUSES)
 
 
 # ---- the whole path: a real publish leg, then the audit over what it left ----

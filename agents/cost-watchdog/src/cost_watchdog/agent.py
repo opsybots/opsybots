@@ -11,6 +11,7 @@ from opsybots_agents import inference
 from opsybots_agents.prompt import wrap_untrusted_input
 from opsybots_agents.config import org_context
 from opsybots_agents.schema import Finding, Scope, Severity
+from opsybots_agents.suppressions import SAVINGS_BY_ID_KEY
 
 
 # Few-shot narratives, kept as data rather than prose inside SYSTEM_PROMPT so
@@ -113,6 +114,10 @@ def _candidate_payload(candidates: list[Finding]) -> list[dict[str, Any]]:
         raw = ev.get("raw")
         if isinstance(raw, list) and len(raw) > 20:
             ev["raw"] = raw[:20] + [{"...": f"{len(raw) - 20} more rows truncated"}]
+        # Up to 200 dollar amounts, which the model has no use for: it never works out a figure.
+        if d.get("metadata"):
+            d["metadata"].pop(SAVINGS_BY_ID_KEY, None)
+            d["metadata"] = d["metadata"] or None
         out.append(d)
     return out
 

@@ -3,6 +3,7 @@
 end with a warning that says so."""
 
 import json
+from datetime import datetime, timedelta, timezone
 
 import boto3
 import pytest
@@ -19,9 +20,12 @@ from cost_watchdog.scanners import (
     scan_idle_nat_gateways,
     scan_log_groups_long_retention,
     scan_log_groups_no_retention,
+    scan_orphan_snapshots,
     scan_rds_idle_cpu,
+    scan_rds_old_manual_snapshots,
     scan_transfer_family_idle,
     scan_unassociated_eips,
+    scan_unattached_ebs_volumes,
 )
 
 _REGION = "us-east-1"
@@ -117,6 +121,15 @@ _RELEASED_ADDRESS = "A released Elastic IP address may not come back, so check t
 _RDS_RESIZE = "The DB instance is unavailable while its class changes; a Multi-AZ instance, or an Aurora writer with a replica, fails over instead with a brief interruption."
 
 WARNINGS = {
+    f"cw-ebs-unattached-{_REGION}": (
+        "A deleted volume cannot be recovered unless a Recycle Bin retention rule keeps it, and then for 7 days at most. Take a snapshot first of any volume whose data may still be needed."
+    ),
+    f"cw-ebs-old-snapshots-{_REGION}": (
+        "A deleted snapshot cannot be recovered unless a Recycle Bin retention rule keeps it, and then only until the rule's retention period ends. An old snapshot can be the only copy of a volume that no longer exists, so check what it holds first."
+    ),
+    f"cw-rds-old-snapshots-{_REGION}": (
+        "A deleted RDS snapshot cannot be recovered, because Recycle Bin does not cover RDS. An old manual snapshot can be the only copy of a deleted database, or of data from before the automated backups start, so check what it holds first."
+    ),
     f"cw-natgw-idle-{_REGION}": _RELEASED_ADDRESS,
     f"cw-eip-unassociated-{_REGION}": (_RELEASED_ADDRESS),
     f"cw-ga-no-endpoints-{_REGION}": (
@@ -141,6 +154,63 @@ class _Paginator:
 
     def paginate(self, **kwargs):
         return iter([self._page])
+
+
+_OLD = datetime.now(timezone.utc) - timedelta(days=800)
+
+
+class _Volumes:
+    def get_paginator(self, name):
+        assert name == "describe_volumes"
+        volume = {
+            "VolumeId": "vol-0a1b2c3d4e5f67890",
+            "Size": 500,
+            "VolumeType": "gp3",
+            "CreateTime": _OLD,
+        }
+        return _Paginator("Volumes", [volume])
+
+
+class _Snapshots:
+    """One snapshot in each storage tier, which share one finding."""
+
+    def get_paginator(self, name):
+        assert name == "describe_snapshots"
+        return _Paginator(
+            "Snapshots",
+            [
+                {
+                    "SnapshotId": f"snap-{tier}",
+                    "VolumeSize": 500,
+                    "FullSnapshotSizeInBytes": 200 * 1024**3,
+                    "StorageTier": tier,
+                    "StartTime": _OLD,
+                }
+                for tier in ("standard", "archive")
+            ],
+        )
+
+
+class _RDSSnapshots:
+    """One instance snapshot and one Aurora cluster snapshot, which share one finding."""
+
+    def get_paginator(self, name):
+        if name == "describe_db_snapshots":
+            snapshot = {
+                "DBSnapshotIdentifier": "orders-db-final",
+                "Engine": "postgres",
+                "AllocatedStorage": 100,
+                "SnapshotCreateTime": _OLD,
+            }
+            return _Paginator("DBSnapshots", [snapshot])
+        assert name == "describe_db_cluster_snapshots"
+        snapshot = {
+            "DBClusterSnapshotIdentifier": "billing-cluster-final",
+            "Engine": "aurora-postgresql",
+            "AllocatedStorage": 1,
+            "SnapshotCreateTime": _OLD,
+        }
+        return _Paginator("DBClusterSnapshots", [snapshot])
 
 
 class _EC2:
@@ -205,6 +275,8 @@ class _Logs:
 
 class _RDS:
     def get_paginator(self, name):
+        if name == "describe_orderable_db_instance_options":
+            return _Paginator("OrderableDBInstanceOptions", [{"DBInstanceClass": "db.r6g.large"}])
         assert name == "describe_db_instances"
         return _Paginator(
             "DBInstances",
@@ -242,6 +314,9 @@ def resize_candidate(kind: str) -> Finding:
 
 def warned_candidates() -> dict[str, Finding]:
     findings = [
+        *scan_unattached_ebs_volumes(_REGION, _Volumes()),
+        *scan_orphan_snapshots(_REGION, _Snapshots()),
+        *scan_rds_old_manual_snapshots(_REGION, _RDSSnapshots()),
         *scan_unassociated_eips(_REGION, _EC2()),
         *scan_idle_nat_gateways(_REGION, _NatEC2(), _NoTraffic()),
         *scan_global_accelerator_no_endpoints(_REGION, _GlobalAccelerator()),

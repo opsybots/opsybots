@@ -20,11 +20,48 @@ _EBS_GP2_GB_MO = {
     "sa-east-1": 0.135,
 }
 
+# EBS snapshot storage, USD per GB-month, as (standard tier, archive tier).
+# Source: AWS Pricing API, AmazonEC2, productFamily=Storage Snapshot (EBS:SnapshotUsage and
+# EBS:SnapshotArchiveStorage), queried 2026-12-22 (rates effective 2026-12-01).
 _EBS_SNAPSHOT_GB_MO = {
-    "us-east-1": 0.05,
-    "us-east-2": 0.05,
-    "sa-east-1": 0.0688,
+    "af-south-1": (0.0595, 0.0148),
+    "ap-east-1": (0.055, 0.01375),
+    "ap-east-2": (0.045, 0.01125),
+    "ap-northeast-1": (0.05, 0.0125),
+    "ap-northeast-2": (0.05, 0.0125),
+    "ap-northeast-3": (0.05, 0.0125),
+    "ap-south-1": (0.05, 0.0125),
+    "ap-south-2": (0.05, 0.0125),
+    "ap-southeast-1": (0.05, 0.0125),
+    "ap-southeast-2": (0.055, 0.01375),
+    "ap-southeast-3": (0.05, 0.0125),
+    "ap-southeast-4": (0.055, 0.01375),
+    "ap-southeast-5": (0.045, 0.0113),
+    "ap-southeast-6": (0.0577, 0.0144),
+    "ap-southeast-7": (0.045, 0.0113),
+    "ca-central-1": (0.055, 0.01375),
+    "ca-west-1": (0.055, 0.01375),
+    "eu-central-1": (0.054, 0.0135),
+    "eu-central-2": (0.059, 0.01475),
+    "eu-north-1": (0.0475, 0.011875),
+    "eu-south-1": (0.0525, 0.013125),
+    "eu-south-2": (0.05, 0.0125),
+    "eu-west-1": (0.05, 0.0125),
+    "eu-west-2": (0.053, 0.01325),
+    "eu-west-3": (0.053, 0.01325),
+    "il-central-1": (0.06, 0.015),
+    "me-central-1": (0.055, 0.01375),
+    "me-south-1": (0.055, 0.01375),
+    "mx-central-1": (0.053, 0.0131),
+    "sa-east-1": (0.068, 0.017),
+    "sa-west-1": (0.055, 0.0137),
+    "us-east-1": (0.05, 0.0125),
+    "us-east-2": (0.05, 0.0125),
+    "us-west-1": (0.055, 0.01375),
+    "us-west-2": (0.05, 0.0125),
 }
+# The highest standard rate listed anywhere: snapshots kept in the Athens Local Zone.
+_EBS_SNAPSHOT_HIGHEST_GB_MO = 0.081
 
 _EIP_IDLE_HOUR = {
     "us-east-1": 0.005,
@@ -98,6 +135,122 @@ _RDS_GP3_GB_MO = {
     "multi_az_cluster": {"us-east-1": 0.345},
 }
 
+# RDS On-Demand Single-AZ instance rates: USD per hour for the `large` size of each family, as
+# (MySQL and MariaDB, PostgreSQL, Aurora).
+# Source: AWS Pricing API, AmazonRDS, us-east-1, queried 2026-12-22 (rates effective 2026-12-01).
+# Aurora is the Standard configuration. A family AWS sells no `large` in (m2 and x2iedn, and
+# Aurora's r6gd, r6id, r8gd and t2) is scaled from the nearest size it does sell.
+#
+# One row covers a family because AWS prices a size by its normalization factor: against every size
+# listed, `large` scaled by _RDS_SIZE_UNITS is within 1%, or 4.6% for the previous-generation m1, m3
+# and r3. Multi-AZ costs twice Single-AZ, so turning it off saves the Single-AZ rate.
+#
+# Regional variation is not modelled. Against 31 other regions, us-east-1 was the cheapest or level
+# for every class but four in eu-south-1 (up to 4% cheaper there), so elsewhere this UNDER-reports:
+# the typical rate is 1.2 times this one in eu-central-1 and 1.6 times in sa-east-1.
+#
+# Every other engine uses the first column, the cheapest. Oracle, SQL Server and Db2 cost at least
+# 93% of it before a license and up to several times it with one, so that nearly always under-reports
+# too. A family with no row has no price here, and the findings say it is not counted.
+RDS_RATES_AS_OF = "December 2026"  # Quoted in the findings, so move it with the rates.
+_RDS_LARGE_HOUR: dict[str, tuple[float, float, float | None]] = {
+    "m1": (0.23, 0.245, None),
+    "m2": (0.165, 0.1725, None),
+    "m3": (0.185, 0.195, None),
+    "m4": (0.175, 0.182, None),
+    "m5": (0.171, 0.178, None),
+    "m5d": (0.21, 0.21, None),
+    "m6g": (0.152, 0.159, None),
+    "m6gd": (0.187, 0.187, None),
+    "m6i": (0.171, 0.178, None),
+    "m6id": (0.224, 0.224, None),
+    "m6idn": (0.295, 0.295, None),
+    "m6in": (0.258, 0.258, None),
+    "m7g": (0.168, 0.168, None),
+    "m7i": (0.178, 0.178, None),
+    "m8a": (0.2149, 0.2149, None),
+    "m8g": (0.168, 0.168, None),
+    "m8gd": (0.1976, 0.1976, None),
+    "m9g": (0.183, 0.183, None),
+    "r3": (0.24, 0.25, 0.29),
+    "r4": (0.24, 0.25, 0.29),
+    "r5": (0.24, 0.25, 0.29),
+    "r5b": (0.296, 0.296, None),
+    "r5d": (0.286, 0.286, None),
+    "r6g": (0.215, 0.225, 0.26),
+    "r6gd": (0.257, 0.257, 0.312),
+    "r6i": (0.24, 0.25, 0.29),
+    "r6id": (0.298, 0.298, 0.348),
+    "r6idn": (0.388, 0.388, None),
+    "r6in": (0.346, 0.346, None),
+    "r7g": (0.239, 0.239, 0.276),
+    "r7i": (0.25, 0.25, 0.29),
+    "r8a": (0.3019, 0.3019, 0.3502),
+    "r8g": (0.239, 0.239, 0.276),
+    "r8gd": (0.273, 0.273, 0.312),
+    "r9g": (0.2402, 0.2402, 0.2774),
+    "t2": (0.136, 0.145, 0.164),
+    "t3": (0.136, 0.145, 0.164),
+    "t4g": (0.129, 0.129, 0.146),
+    "x2g": (0.326, 0.326, 0.377),
+    "x2iedn": (0.951, 0.951, None),
+}
+
+# RDS normalization factors, as in the size-flexible reserved instance table.
+# Source: https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/USER_WorkingWithReservedDBInstances.html
+# Smallest first. Not every family sells every size.
+_RDS_SIZE_UNITS = {
+    "micro": 0.5,
+    "small": 1,
+    "medium": 2,
+    "large": 4,
+    "xlarge": 8,
+    **{f"{n}xlarge": 8 * n for n in (2, 4, 8, 10, 12, 16, 24, 32, 48)},
+}
+
+# Backup storage beyond the free allowance, USD per GB-month, as (RDS, Aurora).
+# Source: AWS Pricing API, AmazonRDS, productFamily=Storage Snapshot (ChargedBackupUsage and
+# Aurora:BackupUsage), queried 2026-12-22 (rates effective 2026-12-01).
+# Listed per region, unlike the instance rates, because it is only ever quoted as "at most": a
+# us-east-1 fallback would come out too low, so an unlisted region takes the highest rate instead.
+_RDS_BACKUP_GB_MO = {
+    "af-south-1": (0.113, 0.025),
+    "ap-east-1": (0.095, 0.023),
+    "ap-east-2": (0.086, 0.021),
+    "ap-northeast-1": (0.095, 0.023),
+    "ap-northeast-2": (0.095, 0.023),
+    "ap-northeast-3": (0.095, 0.023),
+    "ap-south-1": (0.095, 0.023),
+    "ap-south-2": (0.095, 0.023),
+    "ap-southeast-1": (0.095, 0.023),
+    "ap-southeast-2": (0.095, 0.023),
+    "ap-southeast-3": (0.095, 0.023),
+    "ap-southeast-4": (0.095, 0.023),
+    "ap-southeast-5": (0.086, 0.021),
+    "ap-southeast-6": (0.1, 0.024),
+    "ap-southeast-7": (0.086, 0.021),
+    "ca-central-1": (0.105, 0.023),
+    "ca-west-1": (0.105, 0.023),
+    "eu-central-1": (0.103, 0.023),
+    "eu-central-2": (0.1133, 0.0253),
+    "eu-north-1": (0.09, 0.02),
+    "eu-south-1": (0.1, 0.022),
+    "eu-south-2": (0.095, 0.021),
+    "eu-west-1": (0.095, 0.021),
+    "eu-west-2": (0.1, 0.022),
+    "eu-west-3": (0.1, 0.022),
+    "il-central-1": (0.105, 0.024),
+    "me-central-1": (0.1045, 0.0231),
+    "me-south-1": (0.1045, 0.0231),
+    "mx-central-1": (0.1, 0.022),
+    "sa-east-1": (0.095, 0.037),
+    "sa-west-1": (0.1045, 0.0231),
+    "us-east-1": (0.095, 0.021),
+    "us-east-2": (0.095, 0.021),
+    "us-west-1": (0.095, 0.024),
+    "us-west-2": (0.095, 0.021),
+}
+
 _GLOBAL_ACCELERATOR_HOUR = 0.025
 # ACM Private CA monthly cost by UsageMode. ListCertificateAuthorities already returns
 # UsageMode, so this needs no extra call.
@@ -121,8 +274,24 @@ def ebs_volume_monthly(size_gb: int, volume_type: str, region: str) -> float:
     return size_gb * _per_region(_EBS_GP3_GB_MO, region)
 
 
-def ebs_snapshot_monthly(size_gb: int, region: str) -> float:
-    return size_gb * _per_region(_EBS_SNAPSHOT_GB_MO, region)
+def ebs_snapshot_monthly(size_gb: float, place: str) -> float:
+    """The most a standard snapshot can cost a month: its whole size, sharing nothing.
+
+    `place` is the Region or Local Zone that stores it. One with no rate here takes the highest,
+    because the figure is quoted as "at most".
+    """
+    listed = _EBS_SNAPSHOT_GB_MO.get(place)
+    return size_gb * (listed[0] if listed else _EBS_SNAPSHOT_HIGHEST_GB_MO)
+
+
+def ebs_snapshot_archive_monthly(size_gb: float, region: str) -> float:
+    """Monthly cost of an archived snapshot, which AWS bills in full.
+
+    A Region with no rate here takes the lowest, because the figure is booked as a saving.
+    """
+    lowest = min(archive for _, archive in _EBS_SNAPSHOT_GB_MO.values())
+    listed = _EBS_SNAPSHOT_GB_MO.get(region)
+    return size_gb * (listed[1] if listed else lowest)
 
 
 # gp3 includes 3,000 IOPS and 125 MiB/s; beyond that AWS bills $0.005 per provisioned
@@ -214,6 +383,56 @@ def rds_storage_monthly(
     else:
         table = _RDS_GP3_GB_MO["single_az"]
     return size_gb * _per_region(table, region)
+
+
+def _rds_family_and_size(instance_class: str) -> tuple[str, str] | None:
+    """The family and size of a class like `db.r6g.2xlarge`, or None for any other shape.
+
+    `db.serverless`, the metal classes and Oracle's `db.r5.2xlarge.tpc2.mem8x` have no size here.
+    """
+    parts = instance_class.split(".")
+    if len(parts) != 3 or parts[2] not in _RDS_SIZE_UNITS:
+        return None
+    return parts[1], parts[2]
+
+
+def rds_instance_monthly(instance_class: str, engine: str) -> float | None:
+    """Monthly Single-AZ cost of one RDS instance at us-east-1 rates, or None without a rate.
+
+    None and not a fallback rate, so the finding can say the instance is not counted.
+    """
+    parsed = _rds_family_and_size(instance_class)
+    if parsed is None or parsed[0] not in _RDS_LARGE_HOUR:
+        return None
+    family, size = parsed
+    mysql, postgres, aurora = _RDS_LARGE_HOUR[family]
+    if engine.startswith("aurora"):
+        hourly = aurora
+    elif engine == "postgres":
+        hourly = postgres
+    else:
+        hourly = mysql
+    if hourly is None:
+        return None
+    return hourly * _RDS_SIZE_UNITS[size] / _RDS_SIZE_UNITS["large"] * HOURS_PER_MONTH
+
+
+def rds_smaller_classes(instance_class: str) -> list[str]:
+    """Every smaller size of the same family, largest first, whether or not AWS sells it."""
+    parsed = _rds_family_and_size(instance_class)
+    if parsed is None:
+        return []
+    family, size = parsed
+    sizes = list(_RDS_SIZE_UNITS)
+    return [f"db.{family}.{s}" for s in reversed(sizes[: sizes.index(size)])]
+
+
+def rds_backup_monthly(size_gb: float, engine: str, region: str) -> float:
+    """Monthly cost of RDS or Aurora backup storage, before the free allowance."""
+    column = 1 if engine.startswith("aurora") else 0
+    highest = max(rates[column] for rates in _RDS_BACKUP_GB_MO.values())
+    rate = _RDS_BACKUP_GB_MO[region][column] if region in _RDS_BACKUP_GB_MO else highest
+    return size_gb * rate
 
 
 def global_accelerator_monthly() -> float:

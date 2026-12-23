@@ -10,9 +10,15 @@ pass an in-memory fake instead (tests/fake_aws.py).
 from __future__ import annotations
 
 import json
+import re
 import subprocess
 import time
 from pathlib import Path
+
+# What the CLI prints when Signer refuses a request for the account's rate in that Region (6 a second
+# for each read), after the CLI's own retries; and the seconds slept before each further attempt.
+THROTTLED = re.compile(r"\((?:TooManyRequests|Throttling)Exception\)")
+THROTTLE_PAUSES = (2, 4, 8)
 
 
 class AwsError(Exception):
@@ -20,10 +26,11 @@ class AwsError(Exception):
 
 
 class Aws:
-    def __init__(self, region: str, profile: str | None = None, run=subprocess.run):
+    def __init__(self, region: str, profile: str | None = None, run=subprocess.run, sleep=time.sleep):
         self.region = region
         self.profile = profile
         self.run = run
+        self.sleep = sleep
 
     def _cli(self, *args: str, parse: bool = True):
         cmd = ["aws", *args, "--region", self.region, "--output", "json"]
@@ -70,6 +77,18 @@ class Aws:
         return sorted(o["Key"] for o in (out or {}).get("Contents", []))
 
     # ---- Signer ----
+    def _signer_read(self, *args: str):
+        """A Signer read, made again after a pause while Signer throttles it. A throttle that outlasts the
+        pauses raises, and any other failure raises at once. Reads only: start_signing_job is never
+        repeated here."""
+        for pause in (*THROTTLE_PAUSES, None):
+            try:
+                return self._cli("signer", *args)
+            except AwsError as e:
+                if pause is None or not THROTTLED.search(str(e)):
+                    raise
+                self.sleep(pause)
+
     def get_profile(self, name: str) -> dict:
         return self._cli("signer", "get-signing-profile", "--profile-name", name)
 
@@ -83,7 +102,7 @@ class Aws:
         return out["jobId"]
 
     def describe_job(self, job_id: str) -> dict:
-        return self._cli("signer", "describe-signing-job", "--job-id", job_id)
+        return self._signer_read("describe-signing-job", "--job-id", job_id)
 
     def wait_job(self, job_id: str, timeout: int = 600, every: int = 5) -> dict:
         deadline = time.monotonic() + timeout
@@ -100,11 +119,11 @@ class Aws:
         jobs, token = [], None
         while True:
             # --no-paginate: this loop pages itself, 25 jobs at a time (the API's maximum).
-            args = ["signer", "list-signing-jobs", "--status", "Succeeded", "--no-is-revoked",
+            args = ["list-signing-jobs", "--status", "Succeeded", "--no-is-revoked",
                     "--max-results", "25", "--no-paginate"]
             if token:
                 args += ["--next-token", token]
-            out = self._cli(*args)
+            out = self._signer_read(*args)
             jobs.extend(out.get("jobs", []))
             token = out.get("nextToken")
             if not token:

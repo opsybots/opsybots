@@ -438,7 +438,8 @@ def _collect_client_bindings(tree: ast.Module, into: dict[str, set[str]]) -> Non
 #
 # RESOURCE_ID_CAP in the shared schema is deliberately absent: it caps how many ids a finding
 # CARRIES, not how much was read, and Resource.capped already records the pre-cap total on every
-# finding so the dashboard renders "showing N of M" (#226). Different problem, already solved.
+# finding so the dashboard says "The first N of M are listed." (#226). Different problem, already
+# solved.
 _DECLARED_CAPS = {
     (
         "agents/threat-scanner/src/threat_scanner/agent.py",
