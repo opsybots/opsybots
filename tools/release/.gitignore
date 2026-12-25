@@ -1,0 +1,4 @@
+# The SBOM test reads a miniature pnpm store laid out as a real one, node_modules and all. The
+# repository's node_modules/ rule would leave those fixtures out of every commit without a word.
+!tests/fixtures/sbom/dashboard/node_modules/
+!tests/fixtures/sbom/dashboard/node_modules/.pnpm/*/node_modules/

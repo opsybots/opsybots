@@ -1,0 +1,291 @@
+{
+  "account": "console-users",
+  "region": "us-east-1",
+  "checks": [
+    "password_policy",
+    "users_no_mfa",
+    "cross_account_trust_no_extid",
+    "inline_wildcard_admin"
+  ],
+  "why": "A standalone account (not in an organization) run by a small team that signs in as IAM users rather than through IAM Identity Center. Three console users: release-manager administers the account through the admins group and has a virtual MFA device; support-lead and support-agent read CloudWatch through the support group, sign in every few days, and have no MFA (the active-human side of the MFA rule). The password policy was set once and left weak: 8 characters, no symbols required, reuse prevention of 5. partner-cost-reporting lets a cost-reporting partner in account 444455556666 assume it with no sts:ExternalId condition; it can only read Cost Explorer, so it is not admin-equivalent and the trust drafts on the non-privileged side. deploy-pipeline, a CodeBuild service role, carries an inline policy allowing every action on every resource; no user or group carries one, so that finding drafts on the role-only side. Root is protected (a password with a security key as MFA, which ListVirtualMFADevices does not list; last used in April 2025, no access key), the account summary agrees, and IAM Access Analyzer was never turned on.",
+  "responses": {
+    "iam": {
+      "get_account_authorization_details": {
+        "pages": [
+          {
+            "UserDetailList": [
+              {
+                "Path": "/",
+                "UserName": "release-manager",
+                "UserId": "AIDATBODCVQAFEVCAFIEZ",
+                "Arn": "arn:aws:iam::111122223333:user/release-manager",
+                "CreateDate": "2021-06-07T13:05:44Z",
+                "UserPolicyList": [],
+                "GroupList": [
+                  "admins"
+                ],
+                "AttachedManagedPolicies": []
+              },
+              {
+                "Path": "/",
+                "UserName": "support-agent",
+                "UserId": "AIDA2DQPTF4SZBJL7B4MG",
+                "Arn": "arn:aws:iam::111122223333:user/support-agent",
+                "CreateDate": "2024-05-20T08:47:19Z",
+                "UserPolicyList": [],
+                "GroupList": [
+                  "support"
+                ],
+                "AttachedManagedPolicies": []
+              },
+              {
+                "Path": "/",
+                "UserName": "support-lead",
+                "UserId": "AIDAHDCMDP5M3QW56DGNR",
+                "Arn": "arn:aws:iam::111122223333:user/support-lead",
+                "CreateDate": "2022-01-10T15:22:37Z",
+                "UserPolicyList": [],
+                "GroupList": [
+                  "support"
+                ],
+                "AttachedManagedPolicies": []
+              }
+            ],
+            "GroupDetailList": [
+              {
+                "Path": "/",
+                "GroupName": "admins",
+                "GroupId": "AGPAP2S3DZ2VO2J4VVVZJ",
+                "Arn": "arn:aws:iam::111122223333:group/admins",
+                "CreateDate": "2021-06-07T13:02:10Z",
+                "GroupPolicyList": [],
+                "AttachedManagedPolicies": [
+                  {
+                    "PolicyName": "AdministratorAccess",
+                    "PolicyArn": "arn:aws:iam::aws:policy/AdministratorAccess"
+                  }
+                ]
+              },
+              {
+                "Path": "/",
+                "GroupName": "support",
+                "GroupId": "AGPAKNXLZ7SYVCXJLM7CC",
+                "Arn": "arn:aws:iam::111122223333:group/support",
+                "CreateDate": "2022-01-10T15:11:48Z",
+                "GroupPolicyList": [],
+                "AttachedManagedPolicies": [
+                  {
+                    "PolicyName": "support-read",
+                    "PolicyArn": "arn:aws:iam::111122223333:policy/support-read"
+                  }
+                ]
+              }
+            ],
+            "RoleDetailList": [
+              {
+                "Path": "/service-role/",
+                "RoleName": "deploy-pipeline",
+                "RoleId": "AROA3ZFKYCKSULULBLYBM",
+                "Arn": "arn:aws:iam::111122223333:role/service-role/deploy-pipeline",
+                "CreateDate": "2023-03-02T10:18:33Z",
+                "AssumeRolePolicyDocument": "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Principal\":{\"Service\":\"codebuild.amazonaws.com\"},\"Action\":\"sts:AssumeRole\"}]}",
+                "InstanceProfileList": [],
+                "RolePolicyList": [
+                  {
+                    "PolicyName": "deploy-all",
+                    "PolicyDocument": "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Action\":\"*\",\"Resource\":\"*\"}]}"
+                  }
+                ],
+                "AttachedManagedPolicies": [],
+                "RoleLastUsed": {
+                  "LastUsedDate": "2026-11-30T21:14:55Z",
+                  "Region": "us-east-1"
+                }
+              },
+              {
+                "Path": "/",
+                "RoleName": "partner-cost-reporting",
+                "RoleId": "AROAV5K7HZH5OGN6H5ZOO",
+                "Arn": "arn:aws:iam::111122223333:role/partner-cost-reporting",
+                "CreateDate": "2024-09-16T11:42:05Z",
+                "AssumeRolePolicyDocument": "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Principal\":{\"AWS\":\"arn:aws:iam::444455556666:root\"},\"Action\":\"sts:AssumeRole\"}]}",
+                "InstanceProfileList": [],
+                "RolePolicyList": [],
+                "AttachedManagedPolicies": [
+                  {
+                    "PolicyName": "partner-cost-read",
+                    "PolicyArn": "arn:aws:iam::111122223333:policy/partner-cost-read"
+                  }
+                ],
+                "RoleLastUsed": {
+                  "LastUsedDate": "2026-11-30T06:00:12Z",
+                  "Region": "us-east-1"
+                }
+              }
+            ],
+            "Policies": [
+              {
+                "PolicyName": "AdministratorAccess",
+                "PolicyId": "ANPAIWMBCKSKIEE64ZLYK",
+                "Arn": "arn:aws:iam::aws:policy/AdministratorAccess",
+                "Path": "/",
+                "DefaultVersionId": "v1",
+                "AttachmentCount": 1,
+                "PermissionsBoundaryUsageCount": 0,
+                "IsAttachable": true,
+                "CreateDate": "2015-02-06T18:39:46Z",
+                "UpdateDate": "2015-02-06T18:39:46Z",
+                "PolicyVersionList": [
+                  {
+                    "Document": "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Action\":\"*\",\"Resource\":\"*\"}]}",
+                    "VersionId": "v1",
+                    "IsDefaultVersion": true,
+                    "CreateDate": "2015-02-06T18:39:46Z"
+                  }
+                ]
+              },
+              {
+                "PolicyName": "partner-cost-read",
+                "PolicyId": "ANPASR3UWFSNEBYWTOHHA",
+                "Arn": "arn:aws:iam::111122223333:policy/partner-cost-read",
+                "Path": "/",
+                "DefaultVersionId": "v1",
+                "AttachmentCount": 1,
+                "PermissionsBoundaryUsageCount": 0,
+                "IsAttachable": true,
+                "CreateDate": "2024-09-16T11:40:27Z",
+                "UpdateDate": "2024-09-16T11:40:27Z",
+                "PolicyVersionList": [
+                  {
+                    "Document": "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Action\":[\"ce:Get*\",\"ce:Describe*\",\"ce:List*\",\"cur:DescribeReportDefinitions\"],\"Resource\":\"*\"}]}",
+                    "VersionId": "v1",
+                    "IsDefaultVersion": true,
+                    "CreateDate": "2024-09-16T11:40:27Z"
+                  }
+                ]
+              },
+              {
+                "PolicyName": "support-read",
+                "PolicyId": "ANPATRO4L3CPZEEBGCKVC",
+                "Arn": "arn:aws:iam::111122223333:policy/support-read",
+                "Path": "/",
+                "DefaultVersionId": "v1",
+                "AttachmentCount": 1,
+                "PermissionsBoundaryUsageCount": 0,
+                "IsAttachable": true,
+                "CreateDate": "2022-01-10T15:10:02Z",
+                "UpdateDate": "2022-01-10T15:10:02Z",
+                "PolicyVersionList": [
+                  {
+                    "Document": "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Action\":[\"cloudwatch:Describe*\",\"cloudwatch:Get*\",\"cloudwatch:List*\",\"logs:Describe*\",\"logs:Get*\",\"logs:FilterLogEvents\",\"logs:StartQuery\"],\"Resource\":\"*\"}]}",
+                    "VersionId": "v1",
+                    "IsDefaultVersion": true,
+                    "CreateDate": "2022-01-10T15:10:02Z"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "get_credential_report": {
+        "response": {
+          "Content": "user,arn,user_creation_time,password_enabled,password_last_used,password_last_changed,password_next_rotation,mfa_active,access_key_1_active,access_key_1_last_rotated,access_key_1_last_used_date,access_key_1_last_used_region,access_key_1_last_used_service,access_key_2_active,access_key_2_last_rotated,access_key_2_last_used_date,access_key_2_last_used_region,access_key_2_last_used_service,cert_1_active,cert_1_last_rotated,cert_2_active,cert_2_last_rotated\n<root_account>,arn:aws:iam::111122223333:root,2021-06-07T12:30:18+00:00,true,2025-04-17T08:11:52+00:00,2021-06-07T12:30:18+00:00,not_supported,true,false,N/A,N/A,N/A,N/A,false,N/A,N/A,N/A,N/A,false,N/A,false,N/A\nrelease-manager,arn:aws:iam::111122223333:user/release-manager,2021-06-07T13:05:44+00:00,true,2026-11-30T17:48:03+00:00,2026-08-19T09:14:26+00:00,N/A,true,false,N/A,N/A,N/A,N/A,false,N/A,N/A,N/A,N/A,false,N/A,false,N/A\nsupport-agent,arn:aws:iam::111122223333:user/support-agent,2024-05-20T08:47:19+00:00,true,2026-11-27T11:02:09+00:00,2024-05-20T09:01:33+00:00,N/A,false,false,N/A,N/A,N/A,N/A,false,N/A,N/A,N/A,N/A,false,N/A,false,N/A\nsupport-lead,arn:aws:iam::111122223333:user/support-lead,2022-01-10T15:22:37+00:00,true,2026-11-30T15:20:44+00:00,2025-11-03T10:02:51+00:00,N/A,false,false,N/A,N/A,N/A,N/A,false,N/A,N/A,N/A,N/A,false,N/A,false,N/A",
+          "ReportFormat": "text/csv",
+          "GeneratedTime": "2026-11-30T22:47:09Z"
+        }
+      },
+      "list_virtual_mfa_devices": {
+        "pages": [
+          {
+            "VirtualMFADevices": [
+              {
+                "SerialNumber": "arn:aws:iam::111122223333:mfa/release-manager",
+                "User": {
+                  "Path": "/",
+                  "UserName": "release-manager",
+                  "UserId": "AIDATBODCVQAFEVCAFIEZ",
+                  "Arn": "arn:aws:iam::111122223333:user/release-manager",
+                  "CreateDate": "2021-06-07T13:05:44Z",
+                  "PasswordLastUsed": "2026-11-30T17:48:03Z"
+                },
+                "EnableDate": "2021-06-07T13:11:20Z"
+              }
+            ]
+          }
+        ]
+      },
+      "get_account_summary": {
+        "response": {
+          "SummaryMap": {
+            "Users": 3,
+            "Groups": 2,
+            "Roles": 2,
+            "Policies": 2,
+            "PolicyVersionsInUse": 3,
+            "InstanceProfiles": 0,
+            "Providers": 0,
+            "ServerCertificates": 0,
+            "MFADevices": 1,
+            "MFADevicesInUse": 1,
+            "AccountMFAEnabled": 1,
+            "AccountAccessKeysPresent": 0,
+            "AccountPasswordPresent": 1,
+            "AccountSigningCertificatesPresent": 0,
+            "UsersQuota": 5000,
+            "GroupsQuota": 300,
+            "RolesQuota": 1000,
+            "PoliciesQuota": 1500,
+            "InstanceProfilesQuota": 1000,
+            "ServerCertificatesQuota": 20,
+            "UserPolicySizeQuota": 2048,
+            "GroupPolicySizeQuota": 5120,
+            "RolePolicySizeQuota": 10240,
+            "AssumeRolePolicySizeQuota": 2048,
+            "PolicySizeQuota": 6144,
+            "GroupsPerUserQuota": 10,
+            "SigningCertificatesPerUserQuota": 2,
+            "AccessKeysPerUserQuota": 2,
+            "AttachedPoliciesPerUserQuota": 10,
+            "AttachedPoliciesPerGroupQuota": 10,
+            "AttachedPoliciesPerRoleQuota": 10,
+            "VersionsPerPolicyQuota": 5,
+            "PolicyVersionsInUseQuota": 10000,
+            "GlobalEndpointTokenVersion": 1
+          }
+        }
+      },
+      "get_account_password_policy": {
+        "response": {
+          "PasswordPolicy": {
+            "MinimumPasswordLength": 8,
+            "RequireSymbols": false,
+            "RequireNumbers": true,
+            "RequireUppercaseCharacters": true,
+            "RequireLowercaseCharacters": true,
+            "AllowUsersToChangePassword": true,
+            "ExpirePasswords": false,
+            "PasswordReusePrevention": 5
+          }
+        }
+      }
+    },
+    "organizations": {
+      "describe_organization": {
+        "error": {
+          "Code": "AWSOrganizationsNotInUseException",
+          "Message": "Your account is not a member of an organization."
+        }
+      }
+    },
+    "accessanalyzer": {
+      "list_analyzers": {
+        "pages": [
+          {
+            "analyzers": []
+          }
+        ]
+      }
+    }
+  }
+}

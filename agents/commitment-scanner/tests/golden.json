@@ -1,0 +1,113 @@
+{
+  "scope": {
+    "aws_account_id": "111122223333",
+    "aws_region": "us-east-1",
+    "environment": "prod",
+    "scan_mode": null
+  },
+  "candidates": [
+    {
+      "finding_id": "commitment-coverage-database",
+      "severity": "low",
+      "title": "Uncommitted database spend: save up to $28/mo",
+      "description": "Steady-state database usage is running on-demand. RDS Reserved Instances: a 1-year no-upfront purchase saves about $19/mo and 3-year all-upfront about $28/mo, locked to one Region, engine and instance class. A Database Savings Plan (1 year, no upfront, about $0.03/hr) saves about $24/mo and applies across engines, instance families, sizes, Regions and database services, though for provisioned instances only to Generation 7 and newer. The two cannot cover the same workload, so only the larger 1-year saving is counted. The Database Savings Plan figure can include DynamoDB, ElastiCache or other database spend that the RDS figure does not, because AWS does not break it down by service.",
+      "resource": {
+        "type": "aws:commitment:database-coverage",
+        "ids": ["database-coverage-001", "database-coverage-002"],
+        "region": "us-east-1",
+        "total_count": 2
+      },
+      "evidence": {
+        "query": "ce.get_reservation_purchase_recommendation(Service=RDS) + ce.get_savings_plans_purchase_recommendation(SavingsPlansType=DATABASE_SP)",
+        "raw": {
+          "rds_ri": {
+            "one_year_no_upfront": {"TotalEstimatedMonthlySavingsAmount": "redacted-448", "TotalEstimatedMonthlySavingsPercentage": "redacted-449", "CurrencyCode": "redacted-450"},
+            "three_year_all_upfront": {"TotalEstimatedMonthlySavingsAmount": "redacted-451", "TotalEstimatedMonthlySavingsPercentage": "redacted-452", "CurrencyCode": "redacted-453"},
+            "recommendation_counts": {"one_year": 1, "three_year": 1}
+          },
+          "database_savings_plan": {
+            "one_year_no_upfront": {"EstimatedMonthlySavingsAmount": "redacted-467", "HourlyCommitmentToPurchase": "redacted-468", "CurrencyCode": "redacted-469"}
+          }
+        },
+        "s3_ref": null
+      },
+      "recommendation": {
+        "summary": "Commit steady-state database spend with either RDS Reserved Instances (deeper discount, locked to Region, engine and class) or a Database Savings Plan (1 year, flexible across engines and database services); the two cannot cover the same workload.",
+        "estimated_impact_usd_monthly": 24.1,
+        "confidence": "high",
+        "action_type": "manual_review"
+      },
+      "tags": ["database", "under-coverage", "reserved-instance", "rds", "savings-plan", "domain:coverage"],
+      "metadata": {
+        "counted_option": "database_sp",
+        "one_year_monthly_savings_usd": 24.1,
+        "three_year_monthly_savings_usd": 28.31,
+        "rds_ri_one_year_monthly_savings_usd": 19.27,
+        "database_sp_monthly_savings_usd": 24.1
+      }
+    },
+    {
+      "finding_id": "commitment-utilization-rds-ri",
+      "severity": "high",
+      "title": "RDS Reserved Instances only 74% utilized: about $1,342/mo unrealized",
+      "description": "Over the last 30 days RDS Reserved Instance utilization was 74%, leaving about $1,342 of expected savings unrealized because reserved capacity went unused (stopped or deleted databases, or no running database matching a reservation's Region, engine, license model and instance family, plus the exact instance class and Multi-AZ setting for SQL Server and Oracle License Included).",
+      "resource": {
+        "type": "aws:rds:reserved-instance-utilization",
+        "ids": [
+          "reserved-instance-utilization-001"
+        ],
+        "region": "us-east-1",
+        "total_count": 1
+      },
+      "evidence": {
+        "query": "ce.get_reservation_utilization(SERVICE=RDS, last_30d)",
+        "raw": {
+          "UtilizationPercentage": "redacted-454",
+          "PurchasedHours": "redacted-455",
+          "TotalActualHours": "redacted-456",
+          "UnusedHours": "redacted-457",
+          "OnDemandCostOfRIHoursUsed": "redacted-458",
+          "NetRISavings": "redacted-459",
+          "TotalPotentialRISavings": "redacted-460",
+          "AmortizedUpfrontFee": "redacted-461",
+          "AmortizedRecurringFee": "redacted-462",
+          "TotalAmortizedFee": "redacted-463",
+          "RICostForUnusedHours": "redacted-464",
+          "RealizedSavings": "redacted-465",
+          "UnrealizedSavings": "redacted-466"
+        },
+        "s3_ref": null
+      },
+      "recommendation": {
+        "summary": "Realign running databases to match idle RDS Reserved Instances (same Region, engine, license model and instance family, plus the exact instance class and Multi-AZ setting for SQL Server and Oracle License Included), or let mismatched reservations expire, since a reservation cannot be modified.",
+        "estimated_impact_usd_monthly": 1342.0,
+        "confidence": "high",
+        "action_type": "manual_review"
+      },
+      "tags": [
+        "reserved-instance",
+        "rds",
+        "under-utilization",
+        "domain:utilization"
+      ],
+      "metadata": {
+        "utilization_pct": 73.9,
+        "unrealized_savings_usd": 1342.0
+      }
+    }
+  ],
+  "expectations": [
+    {
+      "finding_id": "commitment-coverage-database",
+      "expect_min": "low",
+      "expect_max": "medium",
+      "why": "A ~$28/mo opportunity. Small money, no risk dimension at all, so it must not be inflated past medium however it is phrased."
+    },
+    {
+      "finding_id": "commitment-utilization-rds-ri",
+      "expect_min": "high",
+      "expect_max": "high",
+      "why": "The largest dollar figure in the whole set (~$1,342/mo unrealized) and the case that proves the #300 cost cap survives the LLM. It must not be downgraded, because the money is real, and it CANNOT exceed high, because the cost pillar has no critical tier."
+    }
+  ]
+}

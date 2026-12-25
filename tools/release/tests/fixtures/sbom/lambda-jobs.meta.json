@@ -1,0 +1,9 @@
+{
+  "inputs": {
+    "scripts/lambda-jobs.ts": {"bytes": 100, "imports": [{"path": "lib/jobs/run.ts", "kind": "import-statement"}]},
+    "lib/jobs/run.ts": {"bytes": 100, "imports": [{"path": "node_modules/.pnpm/pg@8.23.0/node_modules/pg/lib/index.js", "kind": "require-call"}]},
+    "node_modules/.pnpm/pg@8.23.0/node_modules/pg/lib/index.js": {"bytes": 100, "imports": [{"path": "node_modules/.pnpm/pg-types@2.2.0/node_modules/pg-types/index.js", "kind": "require-call"}]},
+    "node_modules/.pnpm/pg-types@2.2.0/node_modules/pg-types/index.js": {"bytes": 100, "imports": []}
+  },
+  "outputs": {}
+}

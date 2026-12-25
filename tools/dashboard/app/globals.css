@@ -1,0 +1,191 @@
+@import 'tailwindcss';
+/* These two paths exist only in the private repository. Skipping them keeps the CSS the same in both. */
+@source not "../test/private";
+@source not "../CLAUDE.md";
+
+@custom-variant dark (&:is(.dark *));
+
+@theme inline {
+  --color-canvas: rgb(var(--canvas));
+
+  --color-surface-2: rgb(var(--surface-2));
+  --color-surface: rgb(var(--surface));
+
+  --color-line: rgb(var(--line));
+  --color-line-subtle: rgb(var(--line-subtle));
+
+  --color-fg: rgb(var(--fg));
+  --color-fg-muted: rgb(var(--fg-muted));
+  --color-fg-faint: rgb(var(--fg-faint));
+
+  --color-accent: rgb(var(--accent));
+  --color-accent-fg: rgb(var(--accent-fg));
+  --color-accent-text: rgb(var(--accent-text));
+
+  --color-status-risk: rgb(var(--status-risk));
+  --color-status-attention: rgb(var(--status-attention));
+  --color-status-attention-text: rgb(var(--status-attention-text));
+  --color-status-healthy: rgb(var(--status-healthy));
+  --color-status-idle: rgb(var(--status-idle));
+
+  --color-sev-critical: #dc2626;
+  --color-sev-high: #ea580c;
+  --color-sev-medium: #d97706;
+  --color-sev-low: #65a30d;
+  --color-sev-info: #64748b;
+
+  --color-sidebar: rgb(var(--sidebar-bg));
+  --color-sidebar-fg: rgb(var(--sidebar-fg));
+  --color-sidebar-fg-strong: rgb(var(--sidebar-fg-strong));
+  --color-sidebar-active-bg: rgb(var(--sidebar-active-bg));
+  --color-sidebar-active-fg: rgb(var(--sidebar-active-fg));
+  --color-sidebar-line: rgb(var(--sidebar-line));
+  --color-sidebar-muted: rgb(var(--sidebar-muted));
+  --color-sidebar-hover: rgb(var(--sidebar-hover));
+
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+/* Wide-screen breakpoints, the same three steps the root font size takes below. Media queries
+   resolve rem against the browser's initial size, never the html font size, so stepping the root
+   size up cannot move these thresholds. */
+@theme {
+  --breakpoint-3xl: 120rem; /* 1920px */
+  --breakpoint-4xl: 150rem; /* 2400px */
+  --breakpoint-5xl: 200rem; /* 3200px */
+}
+
+/*
+  The default border color has changed to `currentcolor` in Tailwind CSS v4,
+  so we've added these compatibility styles to make sure everything still
+  looks the same as it did with Tailwind CSS v3.
+
+  If we ever want to remove these styles, we need to add an explicit border
+  color utility to any element that depends on these defaults.
+*/
+@layer base {
+  *,
+  ::after,
+  ::before,
+  ::backdrop,
+  ::file-selector-button {
+    border-color: var(--color-gray-200, currentcolor);
+  }
+}
+
+:root {
+  color-scheme: light;
+  --canvas: 241 245 249;
+  --surface: 255 255 255;
+  --surface-2: 248 250 252;
+  --line: 218 224 233;
+  --line-subtle: 241 245 249;
+  --fg: 15 23 42;
+  /* Light-mode greys are contrast-bound, not taste-bound: these two carry 11px and 14px prose
+     (the brief card's rationale lines, every card's meta row), and the previous slate-400 /
+     slate-500 pair measured 2.14:1 and 3.97:1 against the Weekly Brief's teal tint, well under
+     the 4.5:1 AA floor. Now 4.54:1 and 6.32:1 on that same worst-case ground. Dark mode is a
+     separate ramp below and is deliberately NOT kept in sync with these. */
+  --fg-muted: 71 85 105;
+  --fg-faint: 91 107 128;
+  --accent: 45 212 191;
+  --accent-fg: 10 22 34;
+  /* Teal TEXT on a light surface, distinct from --accent (the bright brand teal, which is a
+     fill and is correct as text only on the dark rail). teal-600 measured 2.97:1 on the brief
+     card's own tinted chips; teal-700 clears AA on every light ground the app puts it on. */
+  --accent-text: 15 118 110;
+  --status-risk: 220 38 38;
+  --status-attention: 217 119 6;
+  /* Amber TEXT on a light surface, the same split as --accent / --accent-text: amber-600 is a
+     fill and a dot, and measured under 3:1 as a large figure on its own tinted wash. amber-700
+     clears AA there. Dark mode reads --status-attention itself. */
+  --status-attention-text: 180 83 9;
+  --status-healthy: 22 163 74;
+  --status-idle: 203 213 225;
+  /* Sidebar rail — theme-independent (intentionally NOT re-declared in .dark). */
+  --sidebar-bg: 15 23 42;
+  --sidebar-fg: 203 213 225;
+  --sidebar-fg-strong: 255 255 255;
+  --sidebar-active-bg: 19 78 74;
+  --sidebar-active-fg: 94 234 212;
+  --sidebar-line: 30 41 59;
+  --sidebar-muted: 100 116 139;
+  --sidebar-hover: 30 41 59;
+}
+
+.dark {
+  color-scheme: dark;
+  --canvas: 8 13 25;
+  --surface: 21 31 54;
+  --surface-2: 14 22 40;
+  --line: 38 50 70;
+  --line-subtle: 28 38 56;
+  --fg: 226 232 240;
+  --fg-muted: 148 163 184;
+  /* Contrast-bound too: at least 4.5:1 on canvas, surface and surface-2 (globals.test.ts). */
+  --fg-faint: 122 138 161;
+  --accent: 45 212 191;
+  --accent-fg: 10 22 34;
+  --accent-text: 45 212 191;
+  --status-risk: 248 113 113;
+  --status-attention: 251 191 36;
+  --status-attention-text: 251 191 36;
+  --status-healthy: 134 239 172;
+  --status-idle: 71 85 105;
+}
+
+html,
+body {
+  background: rgb(var(--canvas));
+  color: rgb(var(--fg));
+}
+
+/*
+  Wide screens read the app at a larger size, in steps rather than fluidly. A 27-inch monitor at
+  2560px sits further from the eye than a laptop, so the same CSS pixel looks about a sixth smaller
+  there. Every size in the app is rem-based (type, spacing, radii, the content column's cap), so one
+  root step scales the whole interface the way browser zoom would, and laptop widths are untouched.
+  Percentages, not px, so a reader's own browser font size still compounds with it. Keep the
+  font sizes in components in rem: a px size here is the one thing that would not scale.
+*/
+html {
+  font-size: 100%;
+}
+
+@media (width >= 120rem) {
+  html {
+    font-size: 106.25%;
+  }
+}
+
+@media (width >= 150rem) {
+  html {
+    font-size: 112.5%;
+  }
+}
+
+@media (width >= 200rem) {
+  html {
+    font-size: 125%;
+  }
+}
+
+body {
+  font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+  -webkit-font-smoothing: antialiased;
+}
+
+::selection {
+  background: rgb(var(--accent) / 0.28);
+  color: rgb(var(--fg));
+}
+
+/* Persona density: hide technical-only content in Executive mode. */
+[data-mode="executive"] .technical-only {
+  display: none !important;
+}
+
+/* Persona density: hide executive-only content in Technical mode. */
+[data-mode="technical"] .executive-only {
+  display: none !important;
+}

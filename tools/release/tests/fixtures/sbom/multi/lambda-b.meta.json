@@ -1,0 +1,9 @@
+{
+  "inputs": {
+    "scripts/lambda-b.ts": {"bytes": 100, "imports": [{"path": "node_modules/.pnpm/pg-cursor@2.0.0_pg@8.23.0/node_modules/pg-cursor/index.js", "kind": "require-call"}, {"path": "node_modules/.pnpm/pg-types@3.0.0/node_modules/pg-types/index.js", "kind": "require-call"}]},
+    "node_modules/.pnpm/pg-cursor@2.0.0_pg@8.23.0/node_modules/pg-cursor/index.js": {"bytes": 100, "imports": []},
+    "node_modules/.pnpm/pg-cursor@2.0.0_pg@8.24.0/node_modules/pg-cursor/index.js": {"bytes": 100, "imports": []},
+    "node_modules/.pnpm/pg-types@3.0.0/node_modules/pg-types/index.js": {"bytes": 100, "imports": []}
+  },
+  "outputs": {}
+}

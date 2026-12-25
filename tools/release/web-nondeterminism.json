@@ -1,0 +1,36 @@
+{
+  "schema": 1,
+  "_comment": "The only fields two customer builds of one commit may differ in (customer-edition release engineering spec 4.8). compare_web.py blanks exactly these before comparing two web.zip files; any other difference fails. Adding an entry needs a reason a reviewer can check against the Next or OpenNext source.",
+  "fields": [
+    {
+      "file": ".next/prerender-manifest.json",
+      "pointer": "/preview/previewModeId",
+      "reason": "Next 16.3.4 draws the preview-mode id at random for each build (build/preview-key-utils.js) unless a cached .next/cache/.previewinfo exists; seeding that private cache file was rejected (decision 9)."
+    },
+    {
+      "file": ".next/prerender-manifest.json",
+      "pointer": "/preview/previewModeSigningKey",
+      "reason": "Drawn at random with the preview-mode id, in the same function."
+    },
+    {
+      "file": ".next/prerender-manifest.json",
+      "pointer": "/preview/previewModeEncryptionKey",
+      "reason": "Drawn at random with the preview-mode id, in the same function."
+    },
+    {
+      "file": ".next/server/preview-props.json",
+      "pointer": "/previewModeId",
+      "reason": "Next 16.4.0 also writes the build's preview-mode keys to .next/server/preview-props.json (build/index.js, writeManifest of PREVIEW_PROPS_MANIFEST, named in shared/lib/constants.js): the same previewProps object, from the same random draw, as prerender-manifest.json's /preview fields. The file holds exactly previewModeId, previewModeSigningKey and previewModeEncryptionKey."
+    },
+    {
+      "file": ".next/server/preview-props.json",
+      "pointer": "/previewModeSigningKey",
+      "reason": "The same draw as /previewModeId in this file (generatePreviewKeys, build/preview-key-utils.js)."
+    },
+    {
+      "file": ".next/server/preview-props.json",
+      "pointer": "/previewModeEncryptionKey",
+      "reason": "The same draw as /previewModeId in this file (generatePreviewKeys, build/preview-key-utils.js)."
+    }
+  ]
+}

@@ -1,0 +1,41 @@
+name: Bug report
+description: Something an agent or the dashboard did wrong, or an install that failed.
+labels: ["bug"]
+body:
+  - type: dropdown
+    id: where
+    attributes:
+      label: Where is the problem?
+      options:
+        - An agent or its findings
+        - The dashboard
+        - Installing or updating
+        - Something else
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: The dashboard shows it under Settings, Updates. For an agents stack, it is the ArtifactVersion parameter.
+      placeholder: v2.0.0
+    validations:
+      required: true
+  - type: input
+    id: region
+    attributes:
+      label: Region
+      placeholder: us-east-1
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: Include the finding or the error text. Take out account numbers, ARNs and other private details first.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected instead
+    validations:
+      required: true

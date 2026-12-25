@@ -1,0 +1,11 @@
+{
+  "schema": 1,
+  "recordedBy": "probe 1 (release engineering plan, Task 15)",
+  "recordedOn": "2026-10-07",
+  "signatureEntries": [
+    "^META_INF/$",
+    "^META_INF/aws_signer_signature_v1\\.0\\.SF$"
+  ],
+  "commentCarriesSignature": false,
+  "modesPreserved": true
+}

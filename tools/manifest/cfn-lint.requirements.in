@@ -1,0 +1,2 @@
+# SPDX-License-Identifier: Apache-2.0
+cfn-lint==1.63.0

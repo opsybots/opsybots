@@ -1,0 +1,9 @@
+/* components/report-print.css - print styles for ReportView (used by /reports/[date]) */
+@media print {
+  /* Ink-friendly: flip to a light layout and drop chrome. */
+  :root { color-scheme: light; }
+  body { background: #fff !important; color: #111 !important; }
+  nav, aside, header, .no-print { display: none !important; }
+  .report-root { border: none !important; box-shadow: none !important; }
+  .report-section { break-inside: avoid; }
+}

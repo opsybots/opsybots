@@ -1,0 +1,13 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: opsybots
+      POSTGRES_PASSWORD: opsybots
+      POSTGRES_DB: opsybots
+    ports:
+      - "${OPSYBOTS_DB_PORT:-5432}:5432"
+    volumes:
+      - opsybots_pg:/var/lib/postgresql/data
+volumes:
+  opsybots_pg:

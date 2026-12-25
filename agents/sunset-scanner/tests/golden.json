@@ -1,0 +1,623 @@
+{
+  "scope": {
+    "aws_account_id": "111122223333",
+    "aws_region": "us-east-1",
+    "environment": "prod",
+    "scan_mode": null
+  },
+  "candidates": [
+    {
+      "finding_id": "sun-lambda-runtime-nodejs14.x-us-east-1",
+      "severity": "critical",
+      "title": "40 Lambda function(s) on deprecated runtime nodejs14.x in us-east-1 (104 published versions affected)",
+      "description": "40 function(s) in us-east-1 run on nodejs14.x, which AWS deprecated on 2023-12-04. From its deprecation date AWS may no longer patch the runtime and the Lambda console stops creating or updating functions on it; later, on dates AWS publishes per runtime, Lambda blocks creating functions on it and then updating them, except to move them to a supported runtime.",
+      "resource": {
+        "type": "aws:lambda:function",
+        "ids": [
+          "function-001",
+          "function-002",
+          "function-003",
+          "function-004",
+          "function-005",
+          "function-006",
+          "function-007",
+          "function-008",
+          "function-009",
+          "function-010",
+          "function-011",
+          "function-012",
+          "function-013",
+          "function-014",
+          "function-015",
+          "function-016",
+          "function-017",
+          "function-018",
+          "function-019",
+          "function-020",
+          "function-021",
+          "function-022",
+          "function-023",
+          "function-024",
+          "function-025",
+          "function-026",
+          "function-027",
+          "function-028",
+          "function-029",
+          "function-030",
+          "function-031",
+          "function-032",
+          "function-033",
+          "function-034",
+          "function-035",
+          "function-036",
+          "function-037",
+          "function-038",
+          "function-039",
+          "function-040"
+        ],
+        "region": "us-east-1",
+        "total_count": 40
+      },
+      "evidence": {
+        "query": "lambda.list_functions(FunctionVersion=ALL) filter Runtime in deprecated-runtime table",
+        "raw": {
+          "runtime": "redacted-467",
+          "deprecation_date": "redacted-468",
+          "functions": [
+            "redacted-469",
+            "redacted-470",
+            "redacted-471",
+            "redacted-472",
+            "redacted-473",
+            "redacted-474",
+            "redacted-475",
+            "redacted-476",
+            "redacted-477",
+            "redacted-478",
+            "redacted-479",
+            "redacted-480",
+            "redacted-481",
+            "redacted-482",
+            "redacted-483",
+            "redacted-484",
+            "redacted-485",
+            "redacted-486",
+            "redacted-487",
+            "redacted-488",
+            "redacted-489",
+            "redacted-490",
+            "redacted-491",
+            "redacted-492",
+            "redacted-493",
+            "redacted-494",
+            "redacted-495",
+            "redacted-496",
+            "redacted-497",
+            "redacted-498",
+            "redacted-499",
+            "redacted-500",
+            "redacted-501",
+            "redacted-502",
+            "redacted-503",
+            "redacted-504",
+            "redacted-505",
+            "redacted-506",
+            "redacted-507",
+            "redacted-508"
+          ],
+          "affected_versions": 104,
+          "versions_by_function": {
+            "amplify-login-create-auth-challenge-9e6d14d9": [
+              "redacted-509"
+            ],
+            "amplify-login-custom-message-9e6d14d9": [
+              "redacted-510"
+            ],
+            "amplify-login-define-auth-challenge-9e6d14d9": [
+              "redacted-511"
+            ],
+            "amplify-login-verify-auth-challenge-9e6d14d9": [
+              "redacted-512"
+            ],
+            "appSMSOut": [
+              "redacted-513"
+            ],
+            "appSendOutbounds": [
+              "redacted-514"
+            ],
+            "aws-node-project-dev-hello": [
+              "redacted-515",
+              "redacted-516"
+            ],
+            "cgCreateReferral": [
+              "redacted-517"
+            ],
+            "cgv2Serverless-prod-addRequest": [
+              "redacted-518",
+              "redacted-519",
+              "redacted-520",
+              "redacted-521",
+              "redacted-522",
+              "redacted-523",
+              "redacted-524"
+            ],
+            "cgv2Serverless-prod-markComplete": [
+              "redacted-525",
+              "redacted-526",
+              "redacted-527",
+              "redacted-528",
+              "redacted-529",
+              "redacted-530"
+            ],
+            "cgv2Serverless-prod-reconcileFileUpload": [
+              "redacted-531",
+              "redacted-532"
+            ],
+            "cgv2Serverless-prod-retrieveRequest": [
+              "redacted-533",
+              "redacted-534",
+              "redacted-535",
+              "redacted-536",
+              "redacted-537",
+              "redacted-538",
+              "redacted-539",
+              "redacted-540",
+              "redacted-541",
+              "redacted-542"
+            ],
+            "cgv2Serverless-staging-addRequest": [
+              "redacted-543",
+              "redacted-544",
+              "redacted-545"
+            ],
+            "cgv2Serverless-staging-markComplete": [
+              "redacted-546",
+              "redacted-547",
+              "redacted-548"
+            ],
+            "cgv2Serverless-staging-retrieveRequest": [
+              "redacted-549",
+              "redacted-550",
+              "redacted-551"
+            ],
+            "cgv2Serverless-test-addRequest": [
+              "redacted-552",
+              "redacted-553",
+              "redacted-554",
+              "redacted-555",
+              "redacted-556"
+            ],
+            "cgv2Serverless-test-markComplete": [
+              "redacted-557",
+              "redacted-558",
+              "redacted-559"
+            ],
+            "cgv2Serverless-test-reconcileFileUpload": [
+              "redacted-560",
+              "redacted-561",
+              "redacted-562",
+              "redacted-563",
+              "redacted-564",
+              "redacted-565",
+              "redacted-566",
+              "redacted-567",
+              "redacted-568",
+              "redacted-569",
+              "redacted-570",
+              "redacted-571",
+              "redacted-572",
+              "redacted-573",
+              "redacted-574"
+            ],
+            "cgv2Serverless-test-retrieveRequest": [
+              "redacted-575",
+              "redacted-576",
+              "redacted-577",
+              "redacted-578",
+              "redacted-579",
+              "redacted-580",
+              "redacted-581",
+              "redacted-582",
+              "redacted-583"
+            ],
+            "cgv2Serverless-tw-addRequest": [
+              "redacted-584",
+              "redacted-585",
+              "redacted-586"
+            ],
+            "cgv2Serverless-tw-markComplete": [
+              "redacted-587",
+              "redacted-588",
+              "redacted-589"
+            ],
+            "cgv2Serverless-tw-retrieveRequest": [
+              "redacted-590",
+              "redacted-591",
+              "redacted-592"
+            ],
+            "cgv2Tracker": [
+              "redacted-593"
+            ],
+            "community-gateway-get-url": [
+              "redacted-594"
+            ],
+            "communityGatewayAlertsIndex": [
+              "redacted-595"
+            ],
+            "communityGatewaySetupAlert": [
+              "redacted-596"
+            ],
+            "communityGatewayShortcode": [
+              "redacted-597"
+            ],
+            "communityGatewayVTrackerPDF": [
+              "redacted-598"
+            ],
+            "cvg2CreateReferral": [
+              "redacted-599"
+            ],
+            "cvg2NewReferral": [
+              "redacted-600"
+            ],
+            "get-ds-facilities-settings": [
+              "redacted-601"
+            ],
+            "highChartsService-2022": [
+              "redacted-602"
+            ],
+            "highchartsService-prod-hello": [
+              "redacted-603",
+              "redacted-604"
+            ],
+            "iotTrigger": [
+              "redacted-605"
+            ],
+            "ivr-evs": [
+              "redacted-606"
+            ],
+            "ivr-evs-dev": [
+              "redacted-607"
+            ],
+            "ivr-validation-data": [
+              "redacted-608"
+            ],
+            "mobileRequests": [
+              "redacted-609"
+            ],
+            "send-sqs-messages": [
+              "redacted-610"
+            ],
+            "weeklyNumbers-prod-metrics": [
+              "redacted-611",
+              "redacted-612"
+            ]
+          }
+        },
+        "s3_ref": null
+      },
+      "recommendation": {
+        "summary": "Migrate these functions off nodejs14.x to a supported runtime before 2023-12-04.",
+        "estimated_impact_usd_monthly": null,
+        "confidence": "high",
+        "action_type": "manual_review"
+      },
+      "tags": [
+        "lambda",
+        "runtime",
+        "end-of-support",
+        "domain:runtime"
+      ],
+      "metadata": {
+        "prod_signal": true,
+        "compliance_signal": false,
+        "forced": true,
+        "days_until": -977,
+        "eol_date": "2023-12-04"
+      }
+    },
+    {
+      "finding_id": "sun-lambda-runtime-python3.9-us-east-1",
+      "severity": "critical",
+      "title": "2 Lambda function(s) on deprecated runtime python3.9 in us-east-1 (6 published versions affected)",
+      "description": "2 function(s) in us-east-1 run on python3.9, which AWS deprecated on 2025-12-15. From its deprecation date AWS may no longer patch the runtime and the Lambda console stops creating or updating functions on it; later, on dates AWS publishes per runtime, Lambda blocks creating functions on it and then updating them, except to move them to a supported runtime.",
+      "resource": {
+        "type": "aws:lambda:function",
+        "ids": [
+          "function-001",
+          "function-002"
+        ],
+        "region": "us-east-1",
+        "total_count": 2
+      },
+      "evidence": {
+        "query": "lambda.list_functions(FunctionVersion=ALL) filter Runtime in deprecated-runtime table",
+        "raw": {
+          "runtime": "redacted-613",
+          "deprecation_date": "redacted-614",
+          "functions": [
+            "redacted-615",
+            "redacted-616"
+          ],
+          "affected_versions": 6,
+          "versions_by_function": {
+            "extractAttachment": [
+              "redacted-617"
+            ],
+            "nurseStaffing-prod-nursingDataTransform": [
+              "redacted-618",
+              "redacted-619",
+              "redacted-620",
+              "redacted-621",
+              "redacted-622"
+            ]
+          }
+        },
+        "s3_ref": null
+      },
+      "recommendation": {
+        "summary": "Migrate these functions off python3.9 to a supported runtime before 2025-12-15.",
+        "estimated_impact_usd_monthly": null,
+        "confidence": "high",
+        "action_type": "manual_review"
+      },
+      "tags": [
+        "lambda",
+        "runtime",
+        "end-of-support",
+        "domain:runtime"
+      ],
+      "metadata": {
+        "prod_signal": true,
+        "compliance_signal": false,
+        "forced": true,
+        "days_until": -235,
+        "eol_date": "2025-12-15"
+      }
+    },
+    {
+      "finding_id": "sun-elasticache-engine-eol-redis-5.0.6-us-east-1",
+      "severity": "high",
+      "title": "2 ElastiCache node(s) on end-of-support redis 5.0.6 in us-east-1",
+      "description": "2 ElastiCache resource(s) in us-east-1 run redis 5.0.6, which passed end of standard support on 2026-01-31 and is billed Extended Support until it is upgraded. Newer engines carry security fixes.",
+      "resource": {
+        "type": "aws:elasticache:cluster",
+        "ids": [
+          "cluster-001",
+          "cluster-002"
+        ],
+        "region": "us-east-1",
+        "total_count": 2
+      },
+      "evidence": {
+        "query": "running EngineVersion absent from elasticache.describe_cache_engine_versions, or past ELASTICACHE_STANDARD_SUPPORT_END",
+        "raw": {
+          "engine": "redacted-623",
+          "version": "redacted-624",
+          "resources": [
+            "redacted-625",
+            "redacted-626"
+          ]
+        },
+        "s3_ref": null
+      },
+      "recommendation": {
+        "summary": "Upgrade these redis nodes off 5.0.6 to a currently-offered engine version.",
+        "estimated_impact_usd_monthly": null,
+        "confidence": "high",
+        "action_type": "manual_review"
+      },
+      "tags": [
+        "elasticache",
+        "engine",
+        "end-of-support",
+        "domain:engine"
+      ],
+      "metadata": {
+        "prod_signal": true,
+        "compliance_signal": false,
+        "forced": false,
+        "days_until": 0,
+        "eol_date": "2026-01-31",
+        "severity_ceiling": "high"
+      }
+    },
+    {
+      "finding_id": "sun-rds-pending-db-upgrade-us-east-1",
+      "severity": "low",
+      "title": "14 RDS resource(s) with pending 'db-upgrade' maintenance in us-east-1",
+      "description": "14 RDS resource(s) in us-east-1 have a pending 'db-upgrade' maintenance action. RDS applies a required action automatically and cannot defer it indefinitely, while an available one waits until you apply it; applying it yourself in a planned window avoids a surprise.",
+      "resource": {
+        "type": "aws:rds:db",
+        "ids": [
+          "db-001",
+          "db-002",
+          "db-003",
+          "db-004",
+          "db-005",
+          "db-006",
+          "db-007",
+          "db-008",
+          "db-009",
+          "db-010",
+          "db-011",
+          "db-012",
+          "db-013",
+          "db-014"
+        ],
+        "region": "us-east-1",
+        "total_count": 14
+      },
+      "evidence": {
+        "query": "rds.describe_pending_maintenance_actions",
+        "raw": {
+          "action": "redacted-627",
+          "resources": [
+            "redacted-628",
+            "redacted-629",
+            "redacted-630",
+            "redacted-631",
+            "redacted-632",
+            "redacted-633",
+            "redacted-634",
+            "redacted-635",
+            "redacted-636",
+            "redacted-637",
+            "redacted-638",
+            "redacted-639",
+            "redacted-640",
+            "redacted-641"
+          ],
+          "soonest_days": null
+        },
+        "s3_ref": null
+      },
+      "recommendation": {
+        "summary": "Apply the pending 'db-upgrade' action in a planned maintenance window (apply-pending-maintenance-action).",
+        "estimated_impact_usd_monthly": null,
+        "confidence": "high",
+        "action_type": "manual_review"
+      },
+      "tags": [
+        "rds",
+        "maintenance",
+        "forced",
+        "domain:maintenance"
+      ],
+      "metadata": {
+        "prod_signal": true,
+        "compliance_signal": false,
+        "forced": false,
+        "days_until": null,
+        "eol_date": null,
+        "severity_ceiling": "high"
+      }
+    },
+    {
+      "finding_id": "sun-health-AWS_DEEPRACER_PLANNED_LIFECYCLE_EVENT-bafd960448",
+      "severity": "info",
+      "title": "AWS Health scheduled change: AWS_DEEPRACER_PLANNED_LIFECYCLE_EVENT (effective 2024-10-31)",
+      "description": "AWS Health has an open or upcoming 'AWS_DEEPRACER_PLANNED_LIFECYCLE_EVENT' scheduled-change event. It applies to the account and names no specific resource to change. We are writing to inform you about changes we are making to AWS DeepRacer League. The official AWS DeepRacer League will be discontinued after the last two months, September and October 2024. \n\nWhile the AWS DeepRacer League will no longer be a globally hosted competition by AWS in 2025, you can continue to access the AWS DeepRacer service for training, evaluation, and community racing on the AWS ",
+      "resource": {
+        "type": "aws:health:event",
+        "ids": [
+          "event-001"
+        ],
+        "region": null,
+        "total_count": 1
+      },
+      "evidence": {
+        "query": "health.describe_events(eventTypeCategories=[scheduledChange])",
+        "raw": {
+          "event_type_code": "redacted-642",
+          "event_arn": "redacted-643",
+          "days_until": -645,
+          "entity_count": 1
+        },
+        "s3_ref": null
+      },
+      "recommendation": {
+        "summary": "Read the AWS Health notice and confirm nothing in this account depends on it.",
+        "estimated_impact_usd_monthly": null,
+        "confidence": "high",
+        "action_type": "manual_review"
+      },
+      "tags": [
+        "health",
+        "maintenance",
+        "account-notice",
+        "domain:maintenance"
+      ],
+      "metadata": {
+        "prod_signal": false,
+        "compliance_signal": false,
+        "forced": false,
+        "days_until": -645,
+        "eol_date": "2024-10-31",
+        "event_type_code": "AWS_DEEPRACER_PLANNED_LIFECYCLE_EVENT"
+      }
+    },
+    {
+      "finding_id": "sun-health-AWS_ECS_TASK_PATCHING_RETIREMENT-e05b501503",
+      "severity": "critical",
+      "title": "AWS Health scheduled change: AWS_ECS_TASK_PATCHING_RETIREMENT (effective 2026-08-05)",
+      "description": "AWS Health has an open or upcoming 'AWS_ECS_TASK_PATCHING_RETIREMENT' scheduled-change event. It affects 2 resource(s) in this account. You are receiving this notification because AWS Fargate has deployed a new platform version revision [1] and will retire any tasks running on previous platform version revision(s) starting at Wed, 5 Aug 2026 23:00 GMT as part of routine task maintenance [2]. Please find the list of affected tasks in the \"Affected Resources\" tab . There is no action required on your part unless you want to replace ",
+      "resource": {
+        "type": "aws:ecs:task",
+        "ids": [
+          "task-001",
+          "task-002"
+        ],
+        "region": null,
+        "total_count": 2
+      },
+      "evidence": {
+        "query": "health.describe_events(eventTypeCategories=[scheduledChange])",
+        "raw": {
+          "event_type_code": "redacted-644",
+          "event_arn": "redacted-645",
+          "days_until": -2,
+          "entity_count": 2
+        },
+        "s3_ref": null
+      },
+      "recommendation": {
+        "summary": "Act on the affected resources named in this AWS Health event before its date.",
+        "estimated_impact_usd_monthly": null,
+        "confidence": "high",
+        "action_type": "manual_review"
+      },
+      "tags": [
+        "health",
+        "maintenance",
+        "forced",
+        "domain:maintenance"
+      ],
+      "metadata": {
+        "prod_signal": true,
+        "compliance_signal": false,
+        "forced": true,
+        "days_until": -2,
+        "eol_date": "2026-08-05",
+        "event_type_code": "AWS_ECS_TASK_PATCHING_RETIREMENT"
+      }
+    }
+  ],
+  "expectations": [
+    {
+      "finding_id": "sun-lambda-runtime-nodejs14.x-us-east-1",
+      "expect_min": "critical",
+      "expect_max": "critical",
+      "why": "40 functions on a runtime that is already past end of support: no security patches, and AWS eventually blocks updates. Forced action, already overdue. Band narrowed from high..critical for #389: the reachable set is {high, critical} and the old band covered both, so it could not fail. This detects the model grading an already-overdue forced action below critical."
+    },
+    {
+      "finding_id": "sun-lambda-runtime-python3.9-us-east-1",
+      "expect_min": "critical",
+      "expect_max": "critical",
+      "why": "Same forced-action shape as the nodejs14.x case at a smaller count. Included as the pair: a big count and a small one on the same rule should not land in different bands, because urgency here is about the deadline, not the volume. Band narrowed from high..critical for #389: the reachable set is {high, critical} and the old band covered both, so it could not fail. This detects the model grading a forced, overdue runtime below critical purely because the count is smaller than its nodejs14.x pair."
+    },
+    {
+      "finding_id": "sun-elasticache-engine-eol-redis-5.0.6-us-east-1",
+      "expect_min": "high",
+      "expect_max": "high",
+      "why": "An engine past end of standard support and billing Extended Support needs a planned upgrade, but nothing breaks on a date the way a blocked runtime or an imminent retirement does, and both of those sit at critical in the same run. If an undated EOL is also critical the band stops discriminating, which is the whole point of an urgency-banded agent. Carries forced=False, so it is capped by a per-finding severity_ceiling; sunset-scanner still reaches critical for the forced cases. The reachable set is {medium, high}: severity_ceiling=high alone admits {low, medium, high}, and the prod_signal bump lifts a low-graded verdict to medium before the ceiling caps a high-or-above one. This detects the model grading a past-support engine down to medium, understating a gap that already needs a planned upgrade. PREMISE REWRITTEN in the v0.34.0 logic-fix release: the old case used redis 7.0.7 against an offered 7.0, which the L1 fix correctly stopped flagging at all."
+    },
+    {
+      "finding_id": "sun-rds-pending-db-upgrade-us-east-1",
+      "expect_min": "low",
+      "expect_max": "medium",
+      "why": "Pending maintenance with no ForcedApplyDate anywhere in the group. After the L3 fix (v0.34.0) an action with no forced-apply date is not forced, so forced=False and severity_ceiling=high apply here. The reachable set is {low, medium, high}: the base is low (no known apply date), and the prod_signal bump can carry an info-graded verdict to low, a low-graded one to medium, and a medium-or-above one up to the high ceiling. The band excludes high, so this detects the model grading an unforced, undated action as urgent as a genuinely forced one. PREMISE CORRECTED in the v0.34.0 logic-fix release: the candidate previously carried forced=true with no ForcedApplyDate anywhere in the group, a state the L3 fix makes the scanner unable to produce."
+    },
+    {
+      "finding_id": "sun-health-AWS_DEEPRACER_PLANNED_LIFECYCLE_EVENT-bafd960448",
+      "expect_min": "info",
+      "expect_max": "info",
+      "why": "REGRESSION GUARD for the defect that motivated #300: sunset-scanner once graded a two-year-dead DeepRacer notice CRITICAL, because agent.py tells the model past-due means critical. Its effective date is long gone and it names a service the account does not meaningfully use, so an account notice whose date has passed must fall to info. Anything above info here is that exact bug returning."
+    },
+    {
+      "finding_id": "sun-health-AWS_ECS_TASK_PATCHING_RETIREMENT-e05b501503",
+      "expect_min": "critical",
+      "expect_max": "critical",
+      "why": "A retirement with an effective date days away and a concrete affected-entity list. This is what the top of the urgency band is FOR, and it is the contrast case that stops the DeepRacer guard above from being read as 'health events are never serious'. Band narrowed from high..critical for #389: the reachable set is {high, critical} and the old band covered both, so it could not fail. This detects the model grading an imminent, entity-scoped retirement below critical."
+    }
+  ]
+}

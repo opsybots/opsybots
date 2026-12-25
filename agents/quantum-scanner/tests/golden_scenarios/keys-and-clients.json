@@ -1,0 +1,134 @@
+{
+  "account": "keys-and-clients",
+  "region": "us-east-1",
+  "checks": [
+    "kms_encryption_keys",
+    "kms_signing_keys",
+    "private_ca_algorithms",
+    "aws_api_client_key_exchange"
+  ],
+  "why": "An account whose problems are keys and clients, not endpoints: none of its findings can be public, so the acute rule never applies. (1) Three customer KMS keys, all enabled: an RSA_2048 ENCRYPT_DECRYPT key (the harvest-now case, base high, ceiling high), an ECC_NIST_P256 SIGN_VERIFY key (a signing key, base low, ceiling medium) and a symmetric key that is inventory only. (2) One active RSA_2048 private root CA, a classical signing key (base low, ceiling medium). (3) A CloudTrail sample with two roles: orders-batch-worker calls AWS from a Go SDK with a classical x25519 exchange, reports-exporter from a Rust SDK with X25519MLKEM768, so exactly one principal is a gap (count 1, medium, ceiling high). The Rust principal is ready and carries no finding. CLOUDTRAIL WINDOWS: the check reads eight 3-hour windows computed from the pinned clock, each with its own StartTime and EndTime, and a scenario answer can match only on JSON values, never on a datetime, so one `response` is served to all eight windows and every call is counted eight times (the events_sampled and count evidence read as multiples of eight). The severity does not depend on the count, because AWS_API_CLASSICAL has no count step. Nothing here is near a date or a count threshold.",
+  "responses": {
+    "kms": {
+      "list_keys": {
+        "response": {
+          "Keys": [
+            {
+              "KeyId": "1f3a5c7e-9b2d-4e6f-8a0c-2d4f6a8c0e1b",
+              "KeyArn": "arn:aws:kms:us-east-1:111122223333:key/1f3a5c7e-9b2d-4e6f-8a0c-2d4f6a8c0e1b"
+            },
+            {
+              "KeyId": "7c9e1b3d-5f7a-4c8e-b0d2-4f6a8c0e2d3f",
+              "KeyArn": "arn:aws:kms:us-east-1:111122223333:key/7c9e1b3d-5f7a-4c8e-b0d2-4f6a8c0e2d3f"
+            },
+            {
+              "KeyId": "d2f4a6c8-0e1b-4d3f-9a5c-7e9b1d3f5a7c",
+              "KeyArn": "arn:aws:kms:us-east-1:111122223333:key/d2f4a6c8-0e1b-4d3f-9a5c-7e9b1d3f5a7c"
+            }
+          ]
+        }
+      },
+      "describe_key": {
+        "match": [
+          {
+            "params": {
+              "KeyId": "1f3a5c7e-9b2d-4e6f-8a0c-2d4f6a8c0e1b"
+            },
+            "response": {
+              "KeyMetadata": {
+                "KeyId": "1f3a5c7e-9b2d-4e6f-8a0c-2d4f6a8c0e1b",
+                "Arn": "arn:aws:kms:us-east-1:111122223333:key/1f3a5c7e-9b2d-4e6f-8a0c-2d4f6a8c0e1b",
+                "KeyManager": "CUSTOMER",
+                "KeyState": "Enabled",
+                "KeySpec": "RSA_2048",
+                "KeyUsage": "ENCRYPT_DECRYPT",
+                "Origin": "AWS_KMS"
+              }
+            }
+          },
+          {
+            "params": {
+              "KeyId": "7c9e1b3d-5f7a-4c8e-b0d2-4f6a8c0e2d3f"
+            },
+            "response": {
+              "KeyMetadata": {
+                "KeyId": "7c9e1b3d-5f7a-4c8e-b0d2-4f6a8c0e2d3f",
+                "Arn": "arn:aws:kms:us-east-1:111122223333:key/7c9e1b3d-5f7a-4c8e-b0d2-4f6a8c0e2d3f",
+                "KeyManager": "CUSTOMER",
+                "KeyState": "Enabled",
+                "KeySpec": "ECC_NIST_P256",
+                "KeyUsage": "SIGN_VERIFY",
+                "Origin": "AWS_KMS"
+              }
+            }
+          },
+          {
+            "params": {
+              "KeyId": "d2f4a6c8-0e1b-4d3f-9a5c-7e9b1d3f5a7c"
+            },
+            "response": {
+              "KeyMetadata": {
+                "KeyId": "d2f4a6c8-0e1b-4d3f-9a5c-7e9b1d3f5a7c",
+                "Arn": "arn:aws:kms:us-east-1:111122223333:key/d2f4a6c8-0e1b-4d3f-9a5c-7e9b1d3f5a7c",
+                "KeyManager": "CUSTOMER",
+                "KeyState": "Enabled",
+                "KeySpec": "SYMMETRIC_DEFAULT",
+                "KeyUsage": "ENCRYPT_DECRYPT",
+                "Origin": "AWS_KMS"
+              }
+            }
+          }
+        ]
+      }
+    },
+    "acm-pca": {
+      "list_certificate_authorities": {
+        "response": {
+          "CertificateAuthorities": [
+            {
+              "Arn": "arn:aws:acm-pca:us-east-1:111122223333:certificate-authority/5e7a9c1b-3d5f-4a7c-9e1b-3d5f7a9c1e3b",
+              "Type": "ROOT",
+              "Status": "ACTIVE",
+              "CertificateAuthorityConfiguration": {
+                "KeyAlgorithm": "RSA_2048",
+                "SigningAlgorithm": "SHA256WITHRSA",
+                "Subject": {
+                  "CommonName": "Example Internal Root CA"
+                }
+              }
+            }
+          ]
+        }
+      }
+    },
+    "cloudtrail": {
+      "lookup_events": {
+        "response": {
+          "Events": [
+            {
+              "EventId": "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c41",
+              "EventName": "ListBuckets",
+              "EventTime": "2026-11-30T20:15:00Z",
+              "EventSource": "s3.amazonaws.com",
+              "CloudTrailEvent": "{\"eventVersion\": \"1.10\", \"eventName\": \"ListBuckets\", \"eventSource\": \"s3.amazonaws.com\", \"userIdentity\": {\"type\": \"AssumedRole\", \"sessionContext\": {\"sessionIssuer\": {\"type\": \"Role\", \"arn\": \"arn:aws:iam::111122223333:role/orders-batch-worker\"}}}, \"userAgent\": \"aws-sdk-go-v2/1.30.0 os/linux lang/go#1.22\", \"tlsDetails\": {\"tlsVersion\": \"TLSv1.3\", \"cipherSuite\": \"TLS_AES_128_GCM_SHA256\", \"clientProvidedHostHeader\": \"s3.us-east-1.amazonaws.com\", \"keyExchange\": \"x25519\"}}"
+            },
+            {
+              "EventId": "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c42",
+              "EventName": "ListBuckets",
+              "EventTime": "2026-11-30T20:15:00Z",
+              "EventSource": "s3.amazonaws.com",
+              "CloudTrailEvent": "{\"eventVersion\": \"1.10\", \"eventName\": \"ListBuckets\", \"eventSource\": \"s3.amazonaws.com\", \"userIdentity\": {\"type\": \"AssumedRole\", \"sessionContext\": {\"sessionIssuer\": {\"type\": \"Role\", \"arn\": \"arn:aws:iam::111122223333:role/orders-batch-worker\"}}}, \"userAgent\": \"aws-sdk-go-v2/1.30.0 os/linux lang/go#1.22\", \"tlsDetails\": {\"tlsVersion\": \"TLSv1.3\", \"cipherSuite\": \"TLS_AES_128_GCM_SHA256\", \"clientProvidedHostHeader\": \"s3.us-east-1.amazonaws.com\", \"keyExchange\": \"x25519\"}}"
+            },
+            {
+              "EventId": "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c43",
+              "EventName": "ListBuckets",
+              "EventTime": "2026-11-30T20:15:00Z",
+              "EventSource": "s3.amazonaws.com",
+              "CloudTrailEvent": "{\"eventVersion\": \"1.10\", \"eventName\": \"ListBuckets\", \"eventSource\": \"s3.amazonaws.com\", \"userIdentity\": {\"type\": \"AssumedRole\", \"sessionContext\": {\"sessionIssuer\": {\"type\": \"Role\", \"arn\": \"arn:aws:iam::111122223333:role/reports-exporter\"}}}, \"userAgent\": \"aws-sdk-rust/1.3.0 os/linux lang/rust#1.85\", \"tlsDetails\": {\"tlsVersion\": \"TLSv1.3\", \"cipherSuite\": \"TLS_AES_128_GCM_SHA256\", \"clientProvidedHostHeader\": \"s3.us-east-1.amazonaws.com\", \"keyExchange\": \"X25519MLKEM768\"}}"
+            }
+          ]
+        }
+      }
+    }
+  }
+}

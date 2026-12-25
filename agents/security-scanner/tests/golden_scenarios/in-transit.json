@@ -1,0 +1,460 @@
+{
+  "account": "in-transit",
+  "region": "us-east-1",
+  "checks": [
+    "apigateway_tls_policy",
+    "elasticache_transit_encryption"
+  ],
+  "why": "A production account whose caches and APIs were set up at different times. ElastiCache: patient-sessions, a Redis OSS 7.1 replication group created in 2024 with in-transit encryption off, whose PHI-adjacent name carries the PHI path (two bands with compliance_signal, so the base medium lands critical); web-cache, a Valkey group requiring TLS, the clean control; and catalog-memcached, a standalone Memcached 1.6.22 cluster without TLS and with a neutral name, so compliance_signal alone moves it (medium to high). Only the two flagged caches have their tags read, and neither tag names regulated data. API Gateway: orders, an edge-optimized REST API from 2019 still on TLS_1_0; partners on TLS_1_2 (clean); billing on TLS_1_0 with its default endpoint disabled, so it is judged through billing.example.com, which is on TLS_1_2 (clean); internal-admin, a PRIVATE API on TLS_1_0, skipped as the ELB check skips internal load balancers; and api.example.com, a Regional custom domain on TLS_1_0. Both TLS findings mirror sec-elb-deprecated-tls: base medium, compliance_signal, no PHI path.",
+  "responses": {
+    "elasticache": {
+      "describe_cache_clusters": {
+        "pages": [
+          {
+            "CacheClusters": [
+              {
+                "CacheClusterId": "patient-sessions-001",
+                "ClientDownloadLandingPage": "https://console.aws.amazon.com/elasticache/home#client-download:",
+                "CacheNodeType": "cache.r7g.large",
+                "Engine": "redis",
+                "EngineVersion": "7.1.0",
+                "CacheClusterStatus": "available",
+                "NumCacheNodes": 1,
+                "PreferredAvailabilityZone": "us-east-1a",
+                "CacheClusterCreateTime": "2024-03-11T14:22:05Z",
+                "PreferredMaintenanceWindow": "sun:05:00-sun:06:00",
+                "PendingModifiedValues": {},
+                "CacheSecurityGroups": [],
+                "CacheParameterGroup": {
+                  "CacheParameterGroupName": "default.redis7",
+                  "ParameterApplyStatus": "in-sync",
+                  "CacheNodeIdsToReboot": []
+                },
+                "CacheSubnetGroupName": "app-private",
+                "AutoMinorVersionUpgrade": true,
+                "SecurityGroups": [
+                  {
+                    "SecurityGroupId": "sg-0c4e6a8b0d2f4a6c8",
+                    "Status": "active"
+                  }
+                ],
+                "ReplicationGroupId": "patient-sessions",
+                "SnapshotRetentionLimit": 1,
+                "SnapshotWindow": "03:00-04:00",
+                "AuthTokenEnabled": false,
+                "TransitEncryptionEnabled": false,
+                "AtRestEncryptionEnabled": true,
+                "ARN": "arn:aws:elasticache:us-east-1:111122223333:cluster:patient-sessions-001",
+                "ReplicationGroupLogDeliveryEnabled": false,
+                "LogDeliveryConfigurations": [],
+                "NetworkType": "ipv4",
+                "IpDiscovery": "ipv4"
+              },
+              {
+                "CacheClusterId": "patient-sessions-002",
+                "ClientDownloadLandingPage": "https://console.aws.amazon.com/elasticache/home#client-download:",
+                "CacheNodeType": "cache.r7g.large",
+                "Engine": "redis",
+                "EngineVersion": "7.1.0",
+                "CacheClusterStatus": "available",
+                "NumCacheNodes": 1,
+                "PreferredAvailabilityZone": "us-east-1b",
+                "CacheClusterCreateTime": "2024-03-11T14:22:05Z",
+                "PreferredMaintenanceWindow": "sun:05:00-sun:06:00",
+                "PendingModifiedValues": {},
+                "CacheSecurityGroups": [],
+                "CacheParameterGroup": {
+                  "CacheParameterGroupName": "default.redis7",
+                  "ParameterApplyStatus": "in-sync",
+                  "CacheNodeIdsToReboot": []
+                },
+                "CacheSubnetGroupName": "app-private",
+                "AutoMinorVersionUpgrade": true,
+                "SecurityGroups": [
+                  {
+                    "SecurityGroupId": "sg-0c4e6a8b0d2f4a6c8",
+                    "Status": "active"
+                  }
+                ],
+                "ReplicationGroupId": "patient-sessions",
+                "SnapshotRetentionLimit": 1,
+                "SnapshotWindow": "03:00-04:00",
+                "AuthTokenEnabled": false,
+                "TransitEncryptionEnabled": false,
+                "AtRestEncryptionEnabled": true,
+                "ARN": "arn:aws:elasticache:us-east-1:111122223333:cluster:patient-sessions-002",
+                "ReplicationGroupLogDeliveryEnabled": false,
+                "LogDeliveryConfigurations": [],
+                "NetworkType": "ipv4",
+                "IpDiscovery": "ipv4"
+              },
+              {
+                "CacheClusterId": "web-cache-001",
+                "ClientDownloadLandingPage": "https://console.aws.amazon.com/elasticache/home#client-download:",
+                "CacheNodeType": "cache.r7g.large",
+                "Engine": "valkey",
+                "EngineVersion": "8.0.1",
+                "CacheClusterStatus": "available",
+                "NumCacheNodes": 1,
+                "PreferredAvailabilityZone": "us-east-1a",
+                "CacheClusterCreateTime": "2025-06-02T09:41:17Z",
+                "PreferredMaintenanceWindow": "sun:05:00-sun:06:00",
+                "PendingModifiedValues": {},
+                "CacheSecurityGroups": [],
+                "CacheParameterGroup": {
+                  "CacheParameterGroupName": "default.valkey8",
+                  "ParameterApplyStatus": "in-sync",
+                  "CacheNodeIdsToReboot": []
+                },
+                "CacheSubnetGroupName": "app-private",
+                "AutoMinorVersionUpgrade": true,
+                "SecurityGroups": [
+                  {
+                    "SecurityGroupId": "sg-0c4e6a8b0d2f4a6c8",
+                    "Status": "active"
+                  }
+                ],
+                "ReplicationGroupId": "web-cache",
+                "SnapshotRetentionLimit": 1,
+                "SnapshotWindow": "03:00-04:00",
+                "AuthTokenEnabled": false,
+                "TransitEncryptionEnabled": true,
+                "AtRestEncryptionEnabled": true,
+                "ARN": "arn:aws:elasticache:us-east-1:111122223333:cluster:web-cache-001",
+                "ReplicationGroupLogDeliveryEnabled": false,
+                "LogDeliveryConfigurations": [],
+                "NetworkType": "ipv4",
+                "IpDiscovery": "ipv4",
+                "TransitEncryptionMode": "required"
+              },
+              {
+                "CacheClusterId": "catalog-memcached",
+                "ConfigurationEndpoint": {
+                  "Address": "catalog-memcached.x1y2z3.cfg.use1.cache.amazonaws.com",
+                  "Port": 11211
+                },
+                "ClientDownloadLandingPage": "https://console.aws.amazon.com/elasticache/home#client-download:",
+                "CacheNodeType": "cache.m7g.large",
+                "Engine": "memcached",
+                "EngineVersion": "1.6.22",
+                "CacheClusterStatus": "available",
+                "NumCacheNodes": 2,
+                "PreferredAvailabilityZone": "Multiple",
+                "CacheClusterCreateTime": "2023-09-18T17:05:52Z",
+                "PreferredMaintenanceWindow": "sat:07:00-sat:08:00",
+                "PendingModifiedValues": {},
+                "CacheSecurityGroups": [],
+                "CacheParameterGroup": {
+                  "CacheParameterGroupName": "default.memcached1.6",
+                  "ParameterApplyStatus": "in-sync",
+                  "CacheNodeIdsToReboot": []
+                },
+                "CacheSubnetGroupName": "app-private",
+                "AutoMinorVersionUpgrade": true,
+                "SecurityGroups": [
+                  {
+                    "SecurityGroupId": "sg-0d5f7b9c1e3a5c7e9",
+                    "Status": "active"
+                  }
+                ],
+                "AuthTokenEnabled": false,
+                "TransitEncryptionEnabled": false,
+                "AtRestEncryptionEnabled": false,
+                "ARN": "arn:aws:elasticache:us-east-1:111122223333:cluster:catalog-memcached",
+                "ReplicationGroupLogDeliveryEnabled": false,
+                "LogDeliveryConfigurations": [],
+                "NetworkType": "ipv4",
+                "IpDiscovery": "ipv4"
+              }
+            ]
+          }
+        ]
+      },
+      "describe_replication_groups": {
+        "pages": [
+          {
+            "ReplicationGroups": [
+              {
+                "ReplicationGroupId": "patient-sessions",
+                "Description": "Session store for the patient portal",
+                "GlobalReplicationGroupInfo": {},
+                "Status": "available",
+                "PendingModifiedValues": {},
+                "MemberClusters": [
+                  "patient-sessions-001",
+                  "patient-sessions-002"
+                ],
+                "NodeGroups": [
+                  {
+                    "NodeGroupId": "0001",
+                    "Status": "available",
+                    "PrimaryEndpoint": {
+                      "Address": "master.patient-sessions.x1y2z3.use1.cache.amazonaws.com",
+                      "Port": 6379
+                    },
+                    "ReaderEndpoint": {
+                      "Address": "replica.patient-sessions.x1y2z3.use1.cache.amazonaws.com",
+                      "Port": 6379
+                    },
+                    "NodeGroupMembers": [
+                      {
+                        "CacheClusterId": "patient-sessions-001",
+                        "CacheNodeId": "0001",
+                        "ReadEndpoint": {
+                          "Address": "patient-sessions-001.patient-sessions.x1y2z3.use1.cache.amazonaws.com",
+                          "Port": 6379
+                        },
+                        "PreferredAvailabilityZone": "us-east-1a",
+                        "CurrentRole": "primary"
+                      },
+                      {
+                        "CacheClusterId": "patient-sessions-002",
+                        "CacheNodeId": "0001",
+                        "ReadEndpoint": {
+                          "Address": "patient-sessions-002.patient-sessions.x1y2z3.use1.cache.amazonaws.com",
+                          "Port": 6379
+                        },
+                        "PreferredAvailabilityZone": "us-east-1b",
+                        "CurrentRole": "replica"
+                      }
+                    ]
+                  }
+                ],
+                "AutomaticFailover": "enabled",
+                "MultiAZ": "enabled",
+                "SnapshotRetentionLimit": 1,
+                "SnapshotWindow": "03:00-04:00",
+                "ClusterEnabled": false,
+                "CacheNodeType": "cache.r7g.large",
+                "AuthTokenEnabled": false,
+                "TransitEncryptionEnabled": false,
+                "AtRestEncryptionEnabled": true,
+                "ARN": "arn:aws:elasticache:us-east-1:111122223333:replicationgroup:patient-sessions",
+                "LogDeliveryConfigurations": [],
+                "ReplicationGroupCreateTime": "2024-03-11T14:22:05Z",
+                "DataTiering": "disabled",
+                "AutoMinorVersionUpgrade": true,
+                "NetworkType": "ipv4",
+                "IpDiscovery": "ipv4",
+                "ClusterMode": "disabled",
+                "Engine": "redis"
+              },
+              {
+                "ReplicationGroupId": "web-cache",
+                "Description": "Page fragment cache",
+                "GlobalReplicationGroupInfo": {},
+                "Status": "available",
+                "PendingModifiedValues": {},
+                "MemberClusters": [
+                  "web-cache-001"
+                ],
+                "NodeGroups": [
+                  {
+                    "NodeGroupId": "0001",
+                    "Status": "available",
+                    "PrimaryEndpoint": {
+                      "Address": "master.web-cache.x1y2z3.use1.cache.amazonaws.com",
+                      "Port": 6379
+                    },
+                    "ReaderEndpoint": {
+                      "Address": "replica.web-cache.x1y2z3.use1.cache.amazonaws.com",
+                      "Port": 6379
+                    },
+                    "NodeGroupMembers": [
+                      {
+                        "CacheClusterId": "web-cache-001",
+                        "CacheNodeId": "0001",
+                        "ReadEndpoint": {
+                          "Address": "web-cache-001.web-cache.x1y2z3.use1.cache.amazonaws.com",
+                          "Port": 6379
+                        },
+                        "PreferredAvailabilityZone": "us-east-1a",
+                        "CurrentRole": "primary"
+                      }
+                    ]
+                  }
+                ],
+                "AutomaticFailover": "disabled",
+                "MultiAZ": "disabled",
+                "SnapshotRetentionLimit": 1,
+                "SnapshotWindow": "03:00-04:00",
+                "ClusterEnabled": false,
+                "CacheNodeType": "cache.r7g.large",
+                "AuthTokenEnabled": false,
+                "TransitEncryptionEnabled": true,
+                "AtRestEncryptionEnabled": true,
+                "ARN": "arn:aws:elasticache:us-east-1:111122223333:replicationgroup:web-cache",
+                "LogDeliveryConfigurations": [],
+                "ReplicationGroupCreateTime": "2025-06-02T09:41:17Z",
+                "DataTiering": "disabled",
+                "AutoMinorVersionUpgrade": true,
+                "NetworkType": "ipv4",
+                "IpDiscovery": "ipv4",
+                "ClusterMode": "disabled",
+                "Engine": "valkey",
+                "TransitEncryptionMode": "required"
+              }
+            ]
+          }
+        ]
+      },
+      "list_tags_for_resource": {
+        "match": [
+          {
+            "params": {
+              "ResourceName": "arn:aws:elasticache:us-east-1:111122223333:replicationgroup:patient-sessions"
+            },
+            "response": {
+              "TagList": [
+                {
+                  "Key": "Environment",
+                  "Value": "prod"
+                }
+              ]
+            }
+          },
+          {
+            "params": {
+              "ResourceName": "arn:aws:elasticache:us-east-1:111122223333:cluster:catalog-memcached"
+            },
+            "response": {
+              "TagList": [
+                {
+                  "Key": "Environment",
+                  "Value": "prod"
+                },
+                {
+                  "Key": "Team",
+                  "Value": "storefront"
+                }
+              ]
+            }
+          }
+        ]
+      }
+    },
+    "apigateway": {
+      "get_rest_apis": {
+        "pages": [
+          {
+            "items": [
+              {
+                "id": "k3m9x2p7qa",
+                "name": "orders",
+                "description": "Order intake",
+                "createdDate": "2019-05-14T18:30:11Z",
+                "apiKeySource": "HEADER",
+                "endpointConfiguration": {
+                  "types": [
+                    "EDGE"
+                  ],
+                  "ipAddressType": "ipv4"
+                },
+                "tags": {},
+                "disableExecuteApiEndpoint": false,
+                "rootResourceId": "a1b2c3d4e5",
+                "securityPolicy": "TLS_1_0"
+              },
+              {
+                "id": "t5v8w1y4zb",
+                "name": "partners",
+                "description": "Partner webhooks",
+                "createdDate": "2025-02-04T11:47:06Z",
+                "apiKeySource": "HEADER",
+                "endpointConfiguration": {
+                  "types": [
+                    "REGIONAL"
+                  ],
+                  "ipAddressType": "dualstack"
+                },
+                "tags": {},
+                "disableExecuteApiEndpoint": false,
+                "rootResourceId": "f6g7h8i9j0",
+                "securityPolicy": "TLS_1_2"
+              },
+              {
+                "id": "n2q6r0s4uc",
+                "name": "billing",
+                "description": "Billing API, served only through its custom domain",
+                "createdDate": "2021-10-27T08:15:42Z",
+                "apiKeySource": "HEADER",
+                "endpointConfiguration": {
+                  "types": [
+                    "REGIONAL"
+                  ],
+                  "ipAddressType": "ipv4"
+                },
+                "tags": {},
+                "disableExecuteApiEndpoint": true,
+                "rootResourceId": "k1l2m3n4o5",
+                "securityPolicy": "TLS_1_0"
+              },
+              {
+                "id": "p8d3f7h1jd",
+                "name": "internal-admin",
+                "description": "Admin API, reachable only through the VPC endpoint",
+                "createdDate": "2022-04-09T13:02:58Z",
+                "apiKeySource": "HEADER",
+                "endpointConfiguration": {
+                  "types": [
+                    "PRIVATE"
+                  ],
+                  "ipAddressType": "ipv4",
+                  "vpcEndpointIds": [
+                    "vpce-0e2a4c6e8a0c2e4a6"
+                  ]
+                },
+                "tags": {},
+                "disableExecuteApiEndpoint": false,
+                "rootResourceId": "p6q7r8s9t0",
+                "securityPolicy": "TLS_1_0"
+              }
+            ]
+          }
+        ]
+      },
+      "get_domain_names": {
+        "pages": [
+          {
+            "items": [
+              {
+                "domainName": "api.example.com",
+                "domainNameArn": "arn:aws:apigateway:us-east-1::/domainnames/api.example.com",
+                "certificateUploadDate": "2021-10-27T08:20:03Z",
+                "regionalDomainName": "d-4k7m1p9q3s.execute-api.us-east-1.amazonaws.com",
+                "regionalHostedZoneId": "Z1UJRXOUMOOFQ8",
+                "regionalCertificateArn": "arn:aws:acm:us-east-1:111122223333:certificate/7c9e1a3c-5e7a-4c9e-8a1c-3e5a7c9e1a3c",
+                "endpointConfiguration": {
+                  "types": [
+                    "REGIONAL"
+                  ],
+                  "ipAddressType": "ipv4"
+                },
+                "domainNameStatus": "AVAILABLE",
+                "securityPolicy": "TLS_1_0",
+                "tags": {}
+              },
+              {
+                "domainName": "billing.example.com",
+                "domainNameArn": "arn:aws:apigateway:us-east-1::/domainnames/billing.example.com",
+                "certificateUploadDate": "2023-02-15T10:44:29Z",
+                "regionalDomainName": "d-8b2d6f0h4j.execute-api.us-east-1.amazonaws.com",
+                "regionalHostedZoneId": "Z1UJRXOUMOOFQ8",
+                "regionalCertificateArn": "arn:aws:acm:us-east-1:111122223333:certificate/2b4d6f8b-0d2f-4b6d-8f0b-2d4f6b8d0f2b",
+                "endpointConfiguration": {
+                  "types": [
+                    "REGIONAL"
+                  ],
+                  "ipAddressType": "ipv4"
+                },
+                "domainNameStatus": "AVAILABLE",
+                "securityPolicy": "TLS_1_2",
+                "tags": {}
+              }
+            ]
+          }
+        ]
+      }
+    }
+  }
+}

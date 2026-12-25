@@ -1,0 +1,61 @@
+{
+  "account": "rds-short-retention",
+  "region": "us-east-1",
+  "checks": [
+    "rds_security_posture"
+  ],
+  "why": "A production account with one PostgreSQL database, orders-prod: encrypted with a customer key and private, but created from the console's Dev/Test template, which leaves deletion protection off, and promoted to production without changing it; its backup retention was lowered to 3 days to cut backup storage. So it has backups, for less than the scanner's 7 days, which is the rubric's medium line for a retention of 1 to 6 days, and no deletion protection, its medium line too. The name and its one tag (Environment=prod) are neutral, so neither finding carries a signal.",
+  "responses": {
+    "rds": {
+      "describe_db_instances": {
+        "pages": [
+          {
+            "DBInstances": [
+              {
+                "DBInstanceIdentifier": "orders-prod",
+                "DBInstanceClass": "db.r6g.large",
+                "Engine": "postgres",
+                "DBInstanceStatus": "available",
+                "MasterUsername": "postgres",
+                "Endpoint": {
+                  "Address": "orders-prod.c7exampleab4.us-east-1.rds.amazonaws.com",
+                  "Port": 5432,
+                  "HostedZoneId": "Z2R2ITUGPM61AM"
+                },
+                "AllocatedStorage": 100,
+                "InstanceCreateTime": "2025-02-10T09:18:47Z",
+                "PreferredBackupWindow": "04:00-04:30",
+                "BackupRetentionPeriod": 3,
+                "VpcSecurityGroups": [
+                  {
+                    "VpcSecurityGroupId": "sg-0d5f7b9d1f3b5d7f9",
+                    "Status": "active"
+                  }
+                ],
+                "AvailabilityZone": "us-east-1b",
+                "PreferredMaintenanceWindow": "sun:05:00-sun:05:30",
+                "MultiAZ": false,
+                "EngineVersion": "16.4",
+                "AutoMinorVersionUpgrade": true,
+                "PubliclyAccessible": false,
+                "StorageType": "gp3",
+                "DbInstancePort": 0,
+                "StorageEncrypted": true,
+                "KmsKeyId": "arn:aws:kms:us-east-1:111122223333:key/3b8e1d2c-7a4f-4e6b-9c0d-5e6f7a8b9c1d",
+                "DbiResourceId": "db-P8OEXAMPLEORDERSDB2MXV5T",
+                "DBInstanceArn": "arn:aws:rds:us-east-1:111122223333:db:orders-prod",
+                "DeletionProtection": false,
+                "TagList": [
+                  {
+                    "Key": "Environment",
+                    "Value": "prod"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    }
+  }
+}

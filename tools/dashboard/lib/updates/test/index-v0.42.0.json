@@ -1,0 +1,99 @@
+{
+  "schema": 1,
+  "updatedAt": "2026-10-19T02:18:26Z",
+  "lines": [
+    {
+      "line": "0.42",
+      "lts": false,
+      "firstReleasedOn": "2026-10-19",
+      "latest": "v0.42.0"
+    },
+    {
+      "line": "0.41",
+      "lts": false,
+      "firstReleasedOn": "2026-10-17",
+      "latest": "v0.41.0"
+    },
+    {
+      "line": "0.40",
+      "lts": false,
+      "firstReleasedOn": "2026-10-17",
+      "latest": "v0.40.0"
+    },
+    {
+      "line": "0.39",
+      "lts": false,
+      "firstReleasedOn": "2026-10-15",
+      "latest": "v0.39.0"
+    },
+    {
+      "line": "0.38",
+      "lts": false,
+      "firstReleasedOn": "2026-10-15",
+      "latest": "v0.38.0"
+    },
+    {
+      "line": "0.37",
+      "lts": false,
+      "firstReleasedOn": "2026-10-12",
+      "latest": "v0.37.0"
+    },
+    {
+      "line": "0.36",
+      "lts": false,
+      "firstReleasedOn": "2026-10-09",
+      "latest": "v0.36.0"
+    }
+  ],
+  "releases": [
+    {
+      "version": "v0.42.0",
+      "line": "0.42",
+      "releasedOn": "2026-10-19",
+      "kind": "feature",
+      "advisories": []
+    },
+    {
+      "version": "v0.41.0",
+      "line": "0.41",
+      "releasedOn": "2026-10-17",
+      "kind": "feature",
+      "advisories": []
+    },
+    {
+      "version": "v0.40.0",
+      "line": "0.40",
+      "releasedOn": "2026-10-17",
+      "kind": "feature",
+      "advisories": []
+    },
+    {
+      "version": "v0.39.0",
+      "line": "0.39",
+      "releasedOn": "2026-10-15",
+      "kind": "feature",
+      "advisories": []
+    },
+    {
+      "version": "v0.38.0",
+      "line": "0.38",
+      "releasedOn": "2026-10-15",
+      "kind": "feature",
+      "advisories": []
+    },
+    {
+      "version": "v0.37.0",
+      "line": "0.37",
+      "releasedOn": "2026-10-12",
+      "kind": "feature",
+      "advisories": []
+    },
+    {
+      "version": "v0.36.0",
+      "line": "0.36",
+      "releasedOn": "2026-10-09",
+      "kind": "feature",
+      "advisories": []
+    }
+  ]
+}

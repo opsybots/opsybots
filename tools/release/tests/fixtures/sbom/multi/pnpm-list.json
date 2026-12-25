@@ -1,0 +1,28 @@
+[
+  {
+    "name": "opsybots-dashboard",
+    "version": "0.1.0",
+    "path": "PATH_IMPORTER",
+    "private": true,
+    "dependencies": {
+      "pg-cursor": {
+        "from": "pg-cursor",
+        "version": "2.0.0",
+        "path": "PATH_PG_CURSOR",
+        "dependencies": {
+          "pg": {"from": "pg", "version": "8.23.0", "deduped": true, "dedupedDependenciesCount": 1},
+          "pg-types": {"from": "pg-types", "version": "3.0.0", "path": "PATH_PG_TYPES_3"}
+        }
+      },
+      "pg": {
+        "from": "pg",
+        "version": "8.23.0",
+        "path": "PATH_PG",
+        "dependencies": {
+          "pg-types": {"from": "pg-types", "version": "2.2.0", "path": "PATH_PG_TYPES_2"}
+        }
+      },
+      "shared": {"from": "shared", "version": "link:../shared", "path": "PATH_SHARED"}
+    }
+  }
+]

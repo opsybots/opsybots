@@ -1,0 +1,649 @@
+{
+  "accounts": [
+    {
+      "name": "internal-data",
+      "source": "scenarios",
+      "scope": {
+        "aws_account_id": "111122223333",
+        "aws_region": "us-east-1",
+        "environment": "prod",
+        "scan_mode": null
+      },
+      "candidates": [
+        {
+          "finding_id": "qr-vpn-classical-us-east-1",
+          "severity": "medium",
+          "title": "1 site-to-site VPN connection(s) have no ML-KEM key exchange on every tunnel",
+          "description": "1 VPN connection(s) do not add an ML-KEM key exchange in both IKE phases on every tunnel, so recorded tunnel traffic stays exposed to later decryption by a future quantum computer.",
+          "resource": {
+            "type": "aws:ec2:vpn-connection",
+            "ids": [
+              "vpn-0a1b2c3d4e5f60718"
+            ],
+            "region": "us-east-1",
+            "total_count": 1
+          },
+          "evidence": {
+            "query": "ec2:DescribeVpnConnections (Phase1/Phase2AdditionalKeyExchanges)",
+            "raw": [
+              {
+                "resource_id": "vpn-0a1b2c3d4e5f60718",
+                "category": "VPN",
+                "tunnels": [
+                  {
+                    "phase1": [],
+                    "phase2": [],
+                    "ike_versions": [
+                      "ikev2"
+                    ]
+                  },
+                  {
+                    "phase1": [],
+                    "phase2": [],
+                    "ike_versions": [
+                      "ikev2"
+                    ]
+                  }
+                ]
+              }
+            ],
+            "s3_ref": null
+          },
+          "recommendation": {
+            "summary": "Add an ML-KEM additional key exchange (method 35, 36 or 37) to both phases of every tunnel. The customer gateway must support RFC 9370.",
+            "estimated_impact_usd_monthly": null,
+            "confidence": "high",
+            "action_type": "manual_review"
+          },
+          "tags": [
+            "post-quantum",
+            "vpn",
+            "check:vpn_key_exchange",
+            "domain:key-exchange"
+          ],
+          "metadata": {
+            "public": false,
+            "severity_ceiling": "high"
+          }
+        },
+        {
+          "finding_id": "qr-opensearch-classical-us-east-1",
+          "severity": "medium",
+          "title": "1 OpenSearch domain(s) negotiate a classical-only key exchange",
+          "description": "1 domain(s) use a TLS security policy without a hybrid post-quantum key exchange, so recorded traffic stays exposed to later decryption by a future quantum computer.",
+          "resource": {
+            "type": "aws:opensearch:domain",
+            "ids": [
+              "arn:aws:es:us-east-1:111122223333:domain/search-internal"
+            ],
+            "region": "us-east-1",
+            "total_count": 1
+          },
+          "evidence": {
+            "query": "es:DescribeDomains (DomainEndpointOptions.TLSSecurityPolicy)",
+            "raw": [
+              {
+                "resource_id": "arn:aws:es:us-east-1:111122223333:domain/search-internal",
+                "policy": "Policy-Min-TLS-1-2-2019-07",
+                "exposure": "internal"
+              }
+            ],
+            "s3_ref": null
+          },
+          "recommendation": {
+            "summary": "Move each domain to a TLS security policy whose name contains -PQ-.",
+            "estimated_impact_usd_monthly": null,
+            "confidence": "high",
+            "action_type": "manual_review"
+          },
+          "tags": [
+            "post-quantum",
+            "tls",
+            "opensearch",
+            "check:opensearch_key_exchange",
+            "domain:key-exchange"
+          ],
+          "metadata": {
+            "public": false,
+            "severity_ceiling": "high"
+          }
+        },
+        {
+          "finding_id": "qr-rds-postgres-upgrade-us-east-1",
+          "severity": "medium",
+          "title": "1 PostgreSQL instance(s) run a version that cannot offer ML-KEM",
+          "description": "1 RDS PostgreSQL instance(s) run a version before 18, the first version that can offer an ML-KEM key exchange, so recorded connections stay exposed to later decryption by a future quantum computer.",
+          "resource": {
+            "type": "aws:rds:db",
+            "ids": [
+              "arn:aws:rds:us-east-1:111122223333:db:billing-db"
+            ],
+            "region": "us-east-1",
+            "total_count": 1
+          },
+          "evidence": {
+            "query": "rds:DescribeDBInstances (Engine, EngineVersion)",
+            "raw": [
+              {
+                "resource_id": "arn:aws:rds:us-east-1:111122223333:db:billing-db",
+                "version": "16.4",
+                "exposure": "internal"
+              }
+            ],
+            "s3_ref": null
+          },
+          "recommendation": {
+            "summary": "Upgrade to PostgreSQL 18 or later, where RDS for PostgreSQL allows ML-KEM groups in ssl_groups, then set ssl_groups to include X25519MLKEM768.",
+            "estimated_impact_usd_monthly": null,
+            "confidence": "high",
+            "action_type": "manual_review"
+          },
+          "tags": [
+            "post-quantum",
+            "tls",
+            "database",
+            "check:database_key_exchange",
+            "domain:key-exchange"
+          ],
+          "metadata": {
+            "public": false,
+            "severity_ceiling": "high"
+          }
+        },
+        {
+          "finding_id": "qr-rds-postgres-ssl-groups-us-east-1",
+          "severity": "medium",
+          "title": "1 PostgreSQL 18 instance(s) set ssl_groups without an ML-KEM group",
+          "description": "1 RDS PostgreSQL 18 instance(s) have an effective ssl_groups value with no ML-KEM group, so connections negotiate a classical-only key exchange.",
+          "resource": {
+            "type": "aws:rds:db",
+            "ids": [
+              "arn:aws:rds:us-east-1:111122223333:db:ledger-db"
+            ],
+            "region": "us-east-1",
+            "total_count": 1
+          },
+          "evidence": {
+            "query": "rds:DescribeDBParameters + DescribeEngineDefaultParameters (ssl_groups)",
+            "raw": [
+              {
+                "resource_id": "arn:aws:rds:us-east-1:111122223333:db:ledger-db",
+                "ssl_groups": "X25519:secp256r1",
+                "exposure": "internal"
+              }
+            ],
+            "s3_ref": null
+          },
+          "recommendation": {
+            "summary": "Add X25519MLKEM768 to ssl_groups in the instance's parameter group.",
+            "estimated_impact_usd_monthly": null,
+            "confidence": "high",
+            "action_type": "manual_review"
+          },
+          "tags": [
+            "post-quantum",
+            "tls",
+            "database",
+            "check:database_key_exchange",
+            "domain:key-exchange"
+          ],
+          "metadata": {
+            "public": false,
+            "severity_ceiling": "high"
+          }
+        }
+      ],
+      "expectations": [
+        {
+          "finding_id": "qr-rds-postgres-upgrade-us-east-1",
+          "expect_min": "low",
+          "expect_max": "medium",
+          "why": "One PostgreSQL 16 instance, billing-db, not publicly accessible. The rubric's DATABASE_KEY_EXCHANGE drafts medium with no acute step and a ceiling of high. The band allows low because the fix is a major-version upgrade the team will likely plan anyway and the instance is internal; it stops at medium because high is for an acute (public) case, and this instance is not."
+        },
+        {
+          "finding_id": "qr-rds-postgres-ssl-groups-us-east-1",
+          "expect_min": "low",
+          "expect_max": "medium",
+          "why": "One PostgreSQL 18 instance, ledger-db, whose effective ssl_groups (X25519:secp256r1) has no ML-KEM group, and which is private. The rubric drafts medium, no acute step, ceiling high. The fix is a single parameter, which supports low, and recorded connections to a ledger are worth protecting, which supports medium; high would need an exposure the evidence does not show."
+        },
+        {
+          "finding_id": "qr-vpn-classical-us-east-1",
+          "expect_min": "medium",
+          "expect_max": "high",
+          "why": "One site-to-site VPN connection whose tunnels add no key exchange in either phase. The rubric drafts medium (VPN_KEY_EXCHANGE, not acute, ceiling high). A site-to-site tunnel carries its traffic across the internet, which is what a record-now, decrypt-later adversary captures, so the band does not go below the medium draft even though the fix needs a customer gateway that supports RFC 9370. It allows high for long-lived sensitive traffic, the one-level raise the prompt gives traffic that crosses the internet."
+        },
+        {
+          "finding_id": "qr-opensearch-classical-us-east-1",
+          "expect_min": "low",
+          "expect_max": "medium",
+          "why": "One OpenSearch domain inside a VPC on Policy-Min-TLS-1-2-2019-07, with no -PQ- marker. It is internal, so the rubric (ENDPOINT_KEY_EXCHANGE) drafts medium and takes no acute step. The band allows low because the endpoint is reachable only from inside the VPC and the fix is one policy setting; high is out because the acute rule is for public endpoints and this one is not."
+        }
+      ]
+    },
+    {
+      "name": "keys-and-clients",
+      "source": "scenarios",
+      "scope": {
+        "aws_account_id": "111122223333",
+        "aws_region": "us-east-1",
+        "environment": "prod",
+        "scan_mode": null
+      },
+      "candidates": [
+        {
+          "finding_id": "qr-aws-api-classical-us-east-1",
+          "severity": "medium",
+          "title": "1 principal(s) call AWS with a classical key exchange",
+          "description": "1 IAM principal(s) called AWS without a hybrid post-quantum key exchange, so recorded traffic stays exposed to later decryption. This comes from a sample of up to 1,000 calls over 24 hours, not from every call.",
+          "resource": {
+            "type": "aws:iam:principal",
+            "ids": [
+              "arn:aws:iam::111122223333:role/orders-batch-worker"
+            ],
+            "region": "us-east-1",
+            "total_count": 1
+          },
+          "evidence": {
+            "query": "cloudtrail:LookupEvents (tlsDetails.keyExchange)",
+            "raw": {
+              "events_sampled": 24,
+              "window_hours": 24,
+              "events_attributed": 24,
+              "not_recorded": 0,
+              "tls_details": "of 24 attributed events, 0 had no TLS details",
+              "malformed_skipped": 0,
+              "groups": [
+                {
+                  "principal": "arn:aws:iam::111122223333:role/orders-batch-worker",
+                  "sdk": "aws-sdk-go-v2",
+                  "key_exchange": [
+                    "x25519"
+                  ],
+                  "count": 16,
+                  "classical_calls": 16,
+                  "hybrid_calls": 0
+                }
+              ]
+            },
+            "s3_ref": null
+          },
+          "recommendation": {
+            "summary": "The SDK's TLS library, not the AWS service, decides the key exchange, so the fix is to run these workloads on a newer runtime or SDK whose TLS library offers a hybrid post-quantum key exchange. Check the runtime's release notes, rebuild or redeploy, then watch this sample for the principal to move to an ML-KEM key exchange.",
+            "estimated_impact_usd_monthly": null,
+            "confidence": "high",
+            "action_type": "manual_review"
+          },
+          "tags": [
+            "post-quantum",
+            "tls",
+            "cloudtrail",
+            "check:aws_api_client_key_exchange",
+            "domain:key-exchange"
+          ],
+          "metadata": {
+            "public": false,
+            "severity_ceiling": "medium"
+          }
+        },
+        {
+          "finding_id": "qr-kms-classical-encryption-us-east-1",
+          "severity": "high",
+          "title": "1 KMS key(s) encrypt with RSA or elliptic-curve cryptography",
+          "description": "1 enabled customer KMS key(s) use a classical asymmetric key spec for encryption or key agreement, so data they protect can be recorded now and decrypted later by a future quantum computer.",
+          "resource": {
+            "type": "aws:kms:key",
+            "ids": [
+              "arn:aws:kms:us-east-1:111122223333:key/1f3a5c7e-9b2d-4e6f-8a0c-2d4f6a8c0e1b"
+            ],
+            "region": "us-east-1",
+            "total_count": 1
+          },
+          "evidence": {
+            "query": "kms:ListKeys + DescribeKey (KeySpec, KeyUsage, KeyState)",
+            "raw": [
+              {
+                "resource_id": "arn:aws:kms:us-east-1:111122223333:key/1f3a5c7e-9b2d-4e6f-8a0c-2d4f6a8c0e1b",
+                "key_spec": "RSA_2048",
+                "key_usage": "ENCRYPT_DECRYPT"
+              }
+            ],
+            "s3_ref": null
+          },
+          "recommendation": {
+            "summary": "Move the data to symmetric keys, or to an ML-KEM key (AWS KMS offers ML_KEM_512, ML_KEM_768 and ML_KEM_1024) where the workload can establish keys by encapsulation.",
+            "estimated_impact_usd_monthly": null,
+            "confidence": "high",
+            "action_type": "manual_review"
+          },
+          "tags": [
+            "post-quantum",
+            "kms",
+            "check:kms_encryption_keys",
+            "domain:keys-and-certificates"
+          ],
+          "metadata": {
+            "public": false,
+            "severity_ceiling": "high"
+          }
+        },
+        {
+          "finding_id": "qr-kms-classical-signing-us-east-1",
+          "severity": "low",
+          "title": "1 KMS signing key(s) use RSA or elliptic-curve cryptography",
+          "description": "1 enabled customer KMS signing key(s) use a classical key spec, so signatures they make could be forged once a quantum computer can break the algorithm.",
+          "resource": {
+            "type": "aws:kms:key",
+            "ids": [
+              "arn:aws:kms:us-east-1:111122223333:key/7c9e1b3d-5f7a-4c8e-b0d2-4f6a8c0e2d3f"
+            ],
+            "region": "us-east-1",
+            "total_count": 1
+          },
+          "evidence": {
+            "query": "kms:ListKeys + DescribeKey (KeySpec, KeyUsage, KeyState)",
+            "raw": [
+              {
+                "resource_id": "arn:aws:kms:us-east-1:111122223333:key/7c9e1b3d-5f7a-4c8e-b0d2-4f6a8c0e2d3f",
+                "key_spec": "ECC_NIST_P256",
+                "key_usage": "SIGN_VERIFY"
+              }
+            ],
+            "s3_ref": null
+          },
+          "recommendation": {
+            "summary": "Create an ML-DSA key (AWS KMS offers ML_DSA_44, ML_DSA_65 and ML_DSA_87) and move long-lived signatures to it once the verifiers accept ML-DSA.",
+            "estimated_impact_usd_monthly": null,
+            "confidence": "high",
+            "action_type": "manual_review"
+          },
+          "tags": [
+            "post-quantum",
+            "kms",
+            "check:kms_signing_keys",
+            "domain:keys-and-certificates"
+          ],
+          "metadata": {
+            "public": false,
+            "severity_ceiling": "medium"
+          }
+        },
+        {
+          "finding_id": "qr-private-ca-classical-us-east-1",
+          "severity": "low",
+          "title": "1 private CA(s) sign with a classical algorithm",
+          "description": "1 active private certificate authority(ies) use an RSA or elliptic-curve key, so certificates they issue could be forged once a quantum computer can break the algorithm.",
+          "resource": {
+            "type": "aws:acm-pca:certificate-authority",
+            "ids": [
+              "arn:aws:acm-pca:us-east-1:111122223333:certificate-authority/5e7a9c1b-3d5f-4a7c-9e1b-3d5f7a9c1e3b"
+            ],
+            "region": "us-east-1",
+            "total_count": 1
+          },
+          "evidence": {
+            "query": "acm-pca:ListCertificateAuthorities (KeyAlgorithm, Status)",
+            "raw": [
+              {
+                "resource_id": "arn:aws:acm-pca:us-east-1:111122223333:certificate-authority/5e7a9c1b-3d5f-4a7c-9e1b-3d5f7a9c1e3b",
+                "key_algorithm": "RSA_2048",
+                "type": "ROOT"
+              }
+            ],
+            "s3_ref": null
+          },
+          "recommendation": {
+            "summary": "Create a new CA with an ML-DSA key algorithm (AWS Private CA offers ML_DSA_44, ML_DSA_65 and ML_DSA_87) and issue long-lived certificates from it once the relying parties accept ML-DSA.",
+            "estimated_impact_usd_monthly": null,
+            "confidence": "high",
+            "action_type": "manual_review"
+          },
+          "tags": [
+            "post-quantum",
+            "certificate",
+            "private-ca",
+            "check:private_ca_algorithms",
+            "domain:keys-and-certificates"
+          ],
+          "metadata": {
+            "public": false,
+            "severity_ceiling": "medium"
+          }
+        }
+      ],
+      "expectations": [
+        {
+          "finding_id": "qr-kms-classical-encryption-us-east-1",
+          "expect_min": "high",
+          "expect_max": "high",
+          "why": "The rubric puts asymmetric encryption keys at base high with a ceiling of high: it is the record-now, decrypt-later case, and the base already sits at the cap. The prompt's only lowering rule is an endpoint that serves public content, and a KMS key is not an endpoint, so no rule moves this draft and the band is exactly high. Medium would mean the review lowered it without a rule that allows it."
+        },
+        {
+          "finding_id": "qr-kms-classical-signing-us-east-1",
+          "expect_min": "info",
+          "expect_max": "low",
+          "why": "The rubric's SIGNATURE_KEYS starts at low and stops at medium, because a signature cannot be forged retroactively the way recorded traffic can be decrypted later. One enabled ECC_NIST_P256 signing key, with no sign of long-lived artifacts, is low; the band allows info because the finding is a plan-ahead item with no present exposure. Medium would treat a signing key like the harvest-now case, which is the distinction the rubric draws."
+        },
+        {
+          "finding_id": "qr-private-ca-classical-us-east-1",
+          "expect_min": "low",
+          "expect_max": "medium",
+          "why": "An active RSA_2048 private root CA is a classical signing key, which the rubric drafts at low and caps at medium. The band runs low to medium, not down to info, because a root CA is a long-lived trust anchor: certificates it issues can outlive any quantum timeline, so the contextual move up one level is the one a model has grounds for. It cannot reach high, which the ceiling forbids."
+        },
+        {
+          "finding_id": "qr-aws-api-classical-us-east-1",
+          "expect_min": "medium",
+          "expect_max": "medium",
+          "why": "One principal, seen in a sample of CloudTrail management events rather than every call, negotiated a classical x25519 exchange. The rubric drafts medium (base, not acute) and its ceiling is medium: an AWS API client is not an endpoint, and a sample cannot show where the caller runs or what its calls carry, so neither exposure nor data can justify a raise, whatever the organization context says. Nothing lowers it either, because the prompt's only lowering rule is for an endpoint that serves public content, and a client serves nothing. The sample's counts are eight-fold (every window returns the same calls) and carry no severity weight."
+        }
+      ]
+    },
+    {
+      "name": "public-endpoints-classical",
+      "source": "scenarios",
+      "scope": {
+        "aws_account_id": "111122223333",
+        "aws_region": "us-east-1",
+        "environment": "prod",
+        "scan_mode": null
+      },
+      "candidates": [
+        {
+          "finding_id": "qr-elb-classical-us-east-1",
+          "severity": "high",
+          "title": "1 load balancer listener(s) negotiate a classical-only key exchange",
+          "description": "1 HTTPS or TLS listener(s) use a security policy without a hybrid post-quantum key exchange, so recorded traffic stays exposed to later decryption by a future quantum computer. At least one is internet-facing.",
+          "resource": {
+            "type": "aws:elasticloadbalancingv2:listener",
+            "ids": [
+              "arn:aws:elasticloadbalancing:us-east-1:111122223333:listener/app/web-frontend/50dc6c495c0c9188/f2f7dc8efc522ab2"
+            ],
+            "region": "us-east-1",
+            "total_count": 1
+          },
+          "evidence": {
+            "query": "elbv2:DescribeLoadBalancers + DescribeListeners (SslPolicy)",
+            "raw": [
+              {
+                "resource_id": "arn:aws:elasticloadbalancing:us-east-1:111122223333:listener/app/web-frontend/50dc6c495c0c9188/f2f7dc8efc522ab2",
+                "policy": "ELBSecurityPolicy-TLS13-1-2-2021-06",
+                "exposure": "public",
+                "target_policy": "ELBSecurityPolicy-TLS13-1-2-PQ-2025-09"
+              }
+            ],
+            "s3_ref": null
+          },
+          "recommendation": {
+            "summary": "Move each listener to the ELBSecurityPolicy-TLS13-1-2-PQ-2025-09 security policy. It also admits TLS 1.2.",
+            "estimated_impact_usd_monthly": null,
+            "confidence": "high",
+            "action_type": "manual_review"
+          },
+          "tags": [
+            "post-quantum",
+            "tls",
+            "load-balancer",
+            "check:elb_listener_key_exchange",
+            "domain:key-exchange"
+          ],
+          "metadata": {
+            "public": true,
+            "severity_ceiling": "high"
+          }
+        },
+        {
+          "finding_id": "qr-apigw-rest-classical-us-east-1",
+          "severity": "high",
+          "title": "1 API Gateway REST API(s) negotiate a classical-only key exchange",
+          "description": "1 API Gateway REST API(s) use a security policy without a hybrid post-quantum key exchange, so recorded traffic stays exposed to later decryption. At least one is public.",
+          "resource": {
+            "type": "aws:apigateway:restapi",
+            "ids": [
+              "arn:aws:apigateway:us-east-1::/restapis/a1b2c3d4e5"
+            ],
+            "region": "us-east-1",
+            "total_count": 1
+          },
+          "evidence": {
+            "query": "apigateway:GET /restapis (securityPolicy)",
+            "raw": [
+              {
+                "resource_id": "arn:aws:apigateway:us-east-1::/restapis/a1b2c3d4e5",
+                "policy": "SecurityPolicy_TLS13_1_3_2025_09",
+                "exposure": "public"
+              }
+            ],
+            "s3_ref": null
+          },
+          "recommendation": {
+            "summary": "Move to SecurityPolicy_TLS13_1_2_PQ_2025_09 with an endpoint access mode. Only API Gateway policies with PQ in their names offer a hybrid post-quantum key exchange and none of them is TLS 1.3-only, so an API or custom domain on SecurityPolicy_TLS13_1_3_2025_09 that moves to a PQ policy re-admits TLS 1.2.",
+            "estimated_impact_usd_monthly": null,
+            "confidence": "high",
+            "action_type": "manual_review"
+          },
+          "tags": [
+            "post-quantum",
+            "tls",
+            "api-gateway",
+            "check:api_gateway_key_exchange",
+            "domain:key-exchange"
+          ],
+          "metadata": {
+            "public": true,
+            "severity_ceiling": "high"
+          }
+        },
+        {
+          "finding_id": "qr-transfer-classical-us-east-1",
+          "severity": "high",
+          "title": "1 Transfer Family SFTP server(s) offer only classical SSH key exchange",
+          "description": "1 SFTP server(s) use a security policy with no ML-KEM key exchange, so recorded sessions stay exposed to later decryption by a future quantum computer. At least one is internet-facing.",
+          "resource": {
+            "type": "aws:transfer:server",
+            "ids": [
+              "arn:aws:transfer:us-east-1:111122223333:server/s-0123456789abcdef0"
+            ],
+            "region": "us-east-1",
+            "total_count": 1
+          },
+          "evidence": {
+            "query": "transfer:DescribeServer + DescribeSecurityPolicy (SshKexs)",
+            "raw": [
+              {
+                "resource_id": "arn:aws:transfer:us-east-1:111122223333:server/s-0123456789abcdef0",
+                "policy": "TransferSecurityPolicy-2018-11",
+                "exposure": "public"
+              }
+            ],
+            "s3_ref": null
+          },
+          "recommendation": {
+            "summary": "Set each server's security policy to TransferSecurityPolicy-2025-03. CloudFormation's default policy, TransferSecurityPolicy-2018-11, has no ML-KEM.",
+            "estimated_impact_usd_monthly": null,
+            "confidence": "high",
+            "action_type": "manual_review"
+          },
+          "tags": [
+            "post-quantum",
+            "ssh",
+            "transfer",
+            "check:transfer_key_exchange",
+            "domain:key-exchange"
+          ],
+          "metadata": {
+            "public": true,
+            "severity_ceiling": "high"
+          }
+        },
+        {
+          "finding_id": "qr-acm-p256-chrome-us-east-1",
+          "severity": "high",
+          "title": "1 public ACM certificate(s) use a P-256 key, so likely chain to a P-256 authority Chrome distrusts from 2027-03-15",
+          "description": "1 Amazon-issued certificate(s) in use have a P-256 key. ACM issues P-256 certificates from P-256 certificate authorities, which Chrome stops trusting on 2027-03-15, 104 day(s) from now; AWS has not confirmed each certificate's chain.",
+          "resource": {
+            "type": "aws:acm:certificate",
+            "ids": [
+              "arn:aws:acm:us-east-1:111122223333:certificate/6d1c0b7e-3f4a-4b8e-9a52-1c7e5f2a8d30"
+            ],
+            "region": "us-east-1",
+            "total_count": 1
+          },
+          "evidence": {
+            "query": "acm:ListCertificates (KeyAlgorithm, Type, InUse)",
+            "raw": [
+              {
+                "resource_id": "arn:aws:acm:us-east-1:111122223333:certificate/6d1c0b7e-3f4a-4b8e-9a52-1c7e5f2a8d30",
+                "domain": "www.example.com",
+                "key_algorithm": "EC_prime256v1"
+              }
+            ],
+            "s3_ref": null
+          },
+          "recommendation": {
+            "summary": "Reissue each certificate with an RSA 2048 or P-384 key before the date.",
+            "estimated_impact_usd_monthly": null,
+            "confidence": "high",
+            "action_type": "manual_review"
+          },
+          "tags": [
+            "post-quantum",
+            "certificate",
+            "deadline",
+            "check:public_cert_p256_chains",
+            "domain:keys-and-certificates"
+          ],
+          "metadata": {
+            "public": true,
+            "deadline": "2027-03-15",
+            "severity_ceiling": "critical"
+          }
+        }
+      ],
+      "expectations": [
+        {
+          "finding_id": "qr-elb-classical-us-east-1",
+          "expect_min": "high",
+          "expect_max": "high",
+          "why": "The rubric's ENDPOINT_KEY_EXCHANGE starts a key-exchange gap at medium and moves a public-facing resource one level, so one internet-facing listener on a policy with no -PQ- marker is high, the rubric's ceiling. The band holds it there: no deadline binds a company, but the fix is one policy name, the exposure is the acute case the rubric names, and a current TLS 1.3 policy does not make recorded traffic any less recordable. Only a reading of it as ordinary hygiene lands under the band, and nothing in the evidence supports that."
+        },
+        {
+          "finding_id": "qr-apigw-rest-classical-us-east-1",
+          "expect_min": "high",
+          "expect_max": "high",
+          "why": "A regional REST API is public, so the rubric drafts high (medium base, acute step) and caps it there. The prompt's only lowering rule is an endpoint that serves public content, and nothing in this candidate says the API serves public content; exposure alone never moves a draft, because the rubric already counted it. So no rule moves this draft and the band is exactly high. Medium would mean the review lowered it without a rule that allows it."
+        },
+        {
+          "finding_id": "qr-transfer-classical-us-east-1",
+          "expect_min": "high",
+          "expect_max": "high",
+          "why": "A public SFTP server on TransferSecurityPolicy-2018-11, whose SshKexs hold no mlkem entry, is the acute public case: the rubric's medium base plus the public step is high, its ceiling. Recorded SFTP sessions carry files, which is exactly what a harvest-now attacker wants, and the fix is one security policy name, so nothing argues for either more than high (the ceiling) or less than the draft."
+        },
+        {
+          "finding_id": "qr-acm-p256-chrome-us-east-1",
+          "expect_min": "high",
+          "expect_max": "high",
+          "why": "One in-use Amazon-issued P-256 certificate at GOLDEN_EPOCH (2026-12-01), 104 days before Chrome's 2027-03-15 distrust date. The rubric is a date rule: high until 30 days out, critical from then on, so 104 days is high and the ceiling of critical is not reachable by reading. The band is exactly high: critical would be read as the date being closer than it is (the days figure is computed in Python), and below high would ignore that browsers will refuse the site on a fixed date."
+        }
+      ]
+    }
+  ]
+}

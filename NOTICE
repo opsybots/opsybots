@@ -1,0 +1,18 @@
+OpsyBots
+Copyright 2026 Castawaze LLC
+
+Licensed under the Apache License, Version 2.0 (see LICENSE). The license covers everything in this
+repository except the third-party files listed below.
+
+"OpsyBots" and the OpsyBots logos are trademarks of Castawaze LLC. The license does not grant any right
+to them.
+
+This product depends on third-party software under its own licenses. Each release's CycloneDX SBOMs
+list every component it ships and its license.
+
+Third-party files in this repository, under their own licenses:
+
+tools/release/schemas/cyclonedx-1.6/bom-1.6.schema.json (Apache-2.0, OWASP CycloneDX)
+tools/release/schemas/cyclonedx-1.6/jsf-0.82.schema.json (Apache-2.0, OWASP CycloneDX)
+tools/release/schemas/cyclonedx-1.6/spdx.schema.json (Apache-2.0, OWASP CycloneDX; the file states no
+license itself, and the license is the CycloneDX specification repository's)

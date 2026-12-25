@@ -1,0 +1,25 @@
+name: Idea
+description: Something OpsyBots should check, show or do.
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem would it solve?
+      description: What were you trying to do? Leave out account numbers and other private details.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would you like it to do?
+    validations:
+      required: true
+  - type: dropdown
+    id: help
+    attributes:
+      label: Would you like to build it?
+      options:
+        - "No, just suggesting it"
+        - "Yes, with some guidance"
+        - "Yes"

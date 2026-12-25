@@ -1,0 +1,219 @@
+{
+  "why": "A clean Organizations member account, answering every read build_context makes before any check runs. The account was created in an organization whose management account is 444455556666, so its root user never had credentials: the credential report's <root_account> row reads password_enabled false, with no sign-in, no access key and no signing certificate, and the account summary agrees. Its one human, ops-engineer, signs in with a password and an assigned virtual MFA device and administers the account through the administrators group (AdministratorAccess); the access role Organizations creates in a new member account was deleted once ops-engineer existed. The password policy meets CIS (14 characters, every character class, reuse prevention of 24), there are no identity providers and no server certificates, and the one account analyzer is active with no findings. ListPolicies is refused, as AWS refuses it on any member account that is not a delegated administrator, which build_context reads as the expected answer there. The credential report was generated within the last four hours, so GenerateCredentialReport answers COMPLETE and GetCredentialReport answers on its first call. Left out on purpose: the service-linked roles AWS creates in every account (AWSServiceRoleForSupport, AWSServiceRoleForTrustedAdvisor, and AWSServiceRoleForOrganizations in a member account), whose AWS managed policy documents run to hundreds of kilobytes; every check that reads roles skips a service-linked role or a service principal, so they would change no candidate, and the account summary counts what the listing holds. Policy documents are written as JSON text, which botocore's IAM handler decodes into the dict boto3 returns, as it decodes the URL-encoded text IAM sends.",
+  "responses": {
+    "iam": {
+      "get_account_authorization_details": {
+        "pages": [
+          {
+            "UserDetailList": [
+              {
+                "Path": "/",
+                "UserName": "ops-engineer",
+                "UserId": "AIDAYZSBNK6W4246UVGRO",
+                "Arn": "arn:aws:iam::111122223333:user/ops-engineer",
+                "CreateDate": "2023-02-14T16:20:31Z",
+                "UserPolicyList": [],
+                "GroupList": [
+                  "administrators"
+                ],
+                "AttachedManagedPolicies": []
+              }
+            ],
+            "GroupDetailList": [
+              {
+                "Path": "/",
+                "GroupName": "administrators",
+                "GroupId": "AGPALMWUHV3AFSNDFR23L",
+                "Arn": "arn:aws:iam::111122223333:group/administrators",
+                "CreateDate": "2023-02-14T16:18:05Z",
+                "GroupPolicyList": [],
+                "AttachedManagedPolicies": [
+                  {
+                    "PolicyName": "AdministratorAccess",
+                    "PolicyArn": "arn:aws:iam::aws:policy/AdministratorAccess"
+                  }
+                ]
+              }
+            ],
+            "RoleDetailList": [],
+            "Policies": [
+              {
+                "PolicyName": "AdministratorAccess",
+                "PolicyId": "ANPAIWMBCKSKIEE64ZLYK",
+                "Arn": "arn:aws:iam::aws:policy/AdministratorAccess",
+                "Path": "/",
+                "DefaultVersionId": "v1",
+                "AttachmentCount": 1,
+                "PermissionsBoundaryUsageCount": 0,
+                "IsAttachable": true,
+                "CreateDate": "2015-02-06T18:39:46Z",
+                "UpdateDate": "2015-02-06T18:39:46Z",
+                "PolicyVersionList": [
+                  {
+                    "Document": "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Action\":\"*\",\"Resource\":\"*\"}]}",
+                    "VersionId": "v1",
+                    "IsDefaultVersion": true,
+                    "CreateDate": "2015-02-06T18:39:46Z"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "generate_credential_report": {
+        "response": {
+          "State": "COMPLETE"
+        }
+      },
+      "get_credential_report": {
+        "response": {
+          "Content": "user,arn,user_creation_time,password_enabled,password_last_used,password_last_changed,password_next_rotation,mfa_active,access_key_1_active,access_key_1_last_rotated,access_key_1_last_used_date,access_key_1_last_used_region,access_key_1_last_used_service,access_key_2_active,access_key_2_last_rotated,access_key_2_last_used_date,access_key_2_last_used_region,access_key_2_last_used_service,cert_1_active,cert_1_last_rotated,cert_2_active,cert_2_last_rotated\n<root_account>,arn:aws:iam::111122223333:root,2023-02-13T09:12:44+00:00,false,N/A,N/A,not_supported,false,false,N/A,N/A,N/A,N/A,false,N/A,N/A,N/A,N/A,false,N/A,false,N/A\nops-engineer,arn:aws:iam::111122223333:user/ops-engineer,2023-02-14T16:20:31+00:00,true,2026-11-28T14:05:12+00:00,2026-09-02T10:31:07+00:00,N/A,true,false,N/A,N/A,N/A,N/A,false,N/A,N/A,N/A,N/A,false,N/A,false,N/A",
+          "ReportFormat": "text/csv",
+          "GeneratedTime": "2026-11-30T22:47:09Z"
+        }
+      },
+      "list_virtual_mfa_devices": {
+        "pages": [
+          {
+            "VirtualMFADevices": [
+              {
+                "SerialNumber": "arn:aws:iam::111122223333:mfa/ops-engineer",
+                "User": {
+                  "Path": "/",
+                  "UserName": "ops-engineer",
+                  "UserId": "AIDAYZSBNK6W4246UVGRO",
+                  "Arn": "arn:aws:iam::111122223333:user/ops-engineer",
+                  "CreateDate": "2023-02-14T16:20:31Z",
+                  "PasswordLastUsed": "2026-11-28T14:05:12Z"
+                },
+                "EnableDate": "2023-02-14T16:27:58Z"
+              }
+            ]
+          }
+        ]
+      },
+      "list_open_id_connect_providers": {
+        "response": {
+          "OpenIDConnectProviderList": []
+        }
+      },
+      "list_saml_providers": {
+        "response": {
+          "SAMLProviderList": []
+        }
+      },
+      "list_server_certificates": {
+        "pages": [
+          {
+            "ServerCertificateMetadataList": []
+          }
+        ]
+      },
+      "get_account_summary": {
+        "response": {
+          "SummaryMap": {
+            "Users": 1,
+            "Groups": 1,
+            "Roles": 0,
+            "Policies": 0,
+            "PolicyVersionsInUse": 1,
+            "InstanceProfiles": 0,
+            "Providers": 0,
+            "ServerCertificates": 0,
+            "MFADevices": 1,
+            "MFADevicesInUse": 1,
+            "AccountMFAEnabled": 0,
+            "AccountAccessKeysPresent": 0,
+            "AccountPasswordPresent": 0,
+            "AccountSigningCertificatesPresent": 0,
+            "UsersQuota": 5000,
+            "GroupsQuota": 300,
+            "RolesQuota": 1000,
+            "PoliciesQuota": 1500,
+            "InstanceProfilesQuota": 1000,
+            "ServerCertificatesQuota": 20,
+            "UserPolicySizeQuota": 2048,
+            "GroupPolicySizeQuota": 5120,
+            "RolePolicySizeQuota": 10240,
+            "AssumeRolePolicySizeQuota": 2048,
+            "PolicySizeQuota": 6144,
+            "GroupsPerUserQuota": 10,
+            "SigningCertificatesPerUserQuota": 2,
+            "AccessKeysPerUserQuota": 2,
+            "AttachedPoliciesPerUserQuota": 10,
+            "AttachedPoliciesPerGroupQuota": 10,
+            "AttachedPoliciesPerRoleQuota": 10,
+            "VersionsPerPolicyQuota": 5,
+            "PolicyVersionsInUseQuota": 10000,
+            "GlobalEndpointTokenVersion": 1
+          }
+        }
+      },
+      "get_account_password_policy": {
+        "response": {
+          "PasswordPolicy": {
+            "MinimumPasswordLength": 14,
+            "RequireSymbols": true,
+            "RequireNumbers": true,
+            "RequireUppercaseCharacters": true,
+            "RequireLowercaseCharacters": true,
+            "AllowUsersToChangePassword": true,
+            "ExpirePasswords": false,
+            "PasswordReusePrevention": 24
+          }
+        }
+      }
+    },
+    "organizations": {
+      "describe_organization": {
+        "response": {
+          "Organization": {
+            "Id": "o-7k2m9q4x1z",
+            "Arn": "arn:aws:organizations::444455556666:organization/o-7k2m9q4x1z",
+            "FeatureSet": "ALL",
+            "MasterAccountArn": "arn:aws:organizations::444455556666:account/o-7k2m9q4x1z/444455556666",
+            "MasterAccountId": "444455556666",
+            "MasterAccountEmail": "aws-management@example.com",
+            "AvailablePolicyTypes": [
+              {
+                "Type": "SERVICE_CONTROL_POLICY",
+                "Status": "ENABLED"
+              }
+            ]
+          }
+        }
+      },
+      "list_policies": {
+        "error": {
+          "Code": "AccessDeniedException",
+          "Message": "You don't have permissions to access this resource."
+        }
+      }
+    },
+    "accessanalyzer": {
+      "list_analyzers": {
+        "pages": [
+          {
+            "analyzers": [
+              {
+                "arn": "arn:aws:access-analyzer:us-east-1:111122223333:analyzer/account-analyzer",
+                "name": "account-analyzer",
+                "type": "ACCOUNT",
+                "createdAt": "2023-02-14T16:45:02Z",
+                "status": "ACTIVE"
+              }
+            ]
+          }
+        ]
+      },
+      "list_findings": {
+        "pages": [
+          {
+            "findings": []
+          }
+        ]
+      }
+    }
+  }
+}

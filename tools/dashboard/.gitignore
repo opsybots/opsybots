@@ -1,0 +1,11 @@
+node_modules/
+.next/
+out/
+.env
+.env.local
+*.tsbuildinfo
+next-env.d.ts
+.DS_Store
+.open-next/
+# A Next.js command can write this file. It is not ours.
+AGENTS.md

@@ -1,0 +1,65 @@
+version = 1
+requires-python = ">=3.12"
+
+[[package]]
+name = "cffi"
+version = "2.1.1"
+source = { registry = "https://pypi.org/simple" }
+wheels = [{ url = "https://files.pythonhosted.org/packages/c0/cffi-2.1.1-py3-none-any.whl", hash = "sha256:eb7a6b8bd65f9f6f4972f0cd6b9f1ac9d5c6c6049f82a2817612e9afdb157308", size = 1 }]
+
+[[package]]
+name = "cryptography"
+version = "50.0.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [{ name = "cffi" }]
+wheels = [{ url = "https://files.pythonhosted.org/packages/c1/cryptography-50.0.0-py3-none-any.whl", hash = "sha256:e06554818e902b4ba339f066967c0000da3fcda4fd7eb4ef89c124fa78bda419", size = 1 }]
+
+[[package]]
+name = "extra-agent"
+version = "0.1.0"
+source = { editable = "agents/extra-agent" }
+dependencies = [{ name = "mcp" }, { name = "sdist-only" }]
+
+[[package]]
+name = "httpx"
+version = "0.29.0"
+source = { registry = "https://pypi.org/simple" }
+wheels = [{ url = "https://files.pythonhosted.org/packages/c2/httpx-0.29.0-py3-none-any.whl", hash = "sha256:44c3f6f83c39094fec0db8b7f158d0a8fad3418e77f5f739b103e1ac73eee5d8", size = 1 }]
+
+[package.optional-dependencies]
+socks = [{ name = "socksio" }]
+
+[[package]]
+name = "mcp"
+version = "1.29.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [{ name = "pyjwt", extra = ["crypto"] }]
+wheels = [{ url = "https://files.pythonhosted.org/packages/c3/mcp-1.29.0-py3-none-any.whl", hash = "sha256:10182ab855ff772753c05b2fea333666b5f312835d32936b6b03e08ef2cbd6d3", size = 1 }]
+
+[[package]]
+name = "opsybots-agents"
+version = "0.1.0"
+source = { editable = "shared/opsybots_agents" }
+dependencies = [{ name = "httpx", extra = ["socks"] }]
+
+[[package]]
+name = "pyjwt"
+version = "2.13.0"
+source = { registry = "https://pypi.org/simple" }
+wheels = [{ url = "https://files.pythonhosted.org/packages/c4/pyjwt-2.13.0-py3-none-any.whl", hash = "sha256:a93766de99db3567075c39ac47c0edebf940f2898c823e4766838886ab270e05", size = 1 }]
+
+[package.optional-dependencies]
+crypto = [{ name = "cryptography" }, { name = "not-installed" }]
+tests = [{ name = "socksio" }]
+
+[[package]]
+name = "sdist-only"
+version = "0.5.0"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/c5/sdist_only-0.5.0.tar.gz", hash = "sha256:cb6c1f993ed9b90fcf74f911b9131714dfdbe5699ecf997597b870b199878fe8", size = 1 }
+
+[[package]]
+name = "socksio"
+version = "1.0.0"
+source = { registry = "https://pypi.org/simple" }
+wheels = [{ url = "https://files.pythonhosted.org/packages/c6/socksio-1.0.0-py3-none-any.whl", hash = "sha256:fca7c5eef96f7df076d197f4471cac257ebda2896bd568d2e0fcb033f88a98f9", size = 1 }]
