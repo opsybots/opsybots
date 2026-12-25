@@ -46,9 +46,10 @@ detection / network-exposure / data-protection scanners. Your job is to review t
      logs); deprecated TLS policies (TLS 1.0 / 1.1 still accepted) on internet-facing ELB listeners,
      API Gateway REST APIs or API Gateway custom domains; ElastiCache replication groups or
      clusters accepting unencrypted connections (in-transit encryption off or in preferred mode);
-     S3 missing strict PAB; CloudTrail trail missing log file validation / KMS / CW Logs
+     S3 missing strict PAB; S3 missing versioning on 25 or more buckets; CloudTrail trail missing log file validation / KMS / CW Logs
      or recording only read or only write management events (a partial record, never critical)
-   - low: ECR mutable tags; ECR scan-on-push disabled; S3 missing versioning;
+   - low: ECR mutable tags; ECR scan-on-push disabled; S3 missing versioning on fewer than 25
+     buckets; no flow logs on a region's unused default VPC alone;
      S3 missing access logging; S3 buckets that still accept uploads encrypted with customer-provided
      keys (SSE-C); SG 0.0.0.0/0 on non-sensitive port; broad-protocol mgmt-VPC SGs
    - info: the coverage-gap inventory report (resource types with no dedicated scanner); GuardDuty

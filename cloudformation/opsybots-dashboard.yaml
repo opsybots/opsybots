@@ -258,7 +258,7 @@ Mappings:
   # an upgrade is a stack update with the new version's template.
   Release:
     Opsybots:
-      Version: v2.0.0
+      Version: v2.1.0
   # The release profile version ARN per home region. The repository holds placeholders; the release
   # pipeline renders the pinned versions into the published copy (release engineering spec 4.5).
   RegionToSigningProfile:
@@ -576,6 +576,11 @@ Resources:
   AssetsBucket:
     Type: AWS::S3::Bucket
     Properties:
+      # The agents read this tag to report the bucket as OpsyBots' own (own_resources.py): its
+      # generated name starts with the stack's, which the customer chooses.
+      Tags:
+        - Key: "opsybots:resource"
+          Value: "dashboard-assets"
       PublicAccessBlockConfiguration:
         BlockPublicAcls: true
         BlockPublicPolicy: true
@@ -943,6 +948,8 @@ Resources:
           OPSYBOTS_ARTIFACT_BUCKET: !If [UseDefaultArtifactBucket, !Ref "AWS::NoValue", !Ref ArtifactBucket]
           # On both functions: the jobs function checks once a day, the web function on Check now.
           OPSYBOTS_CHECK_FOR_UPDATES: !Ref CheckForUpdates
+          # The jobs function sends the weekly report; the web function says whether email is set up.
+          REPORT_FROM_EMAIL: !If [HasReportSender, !Ref ReportSenderEmail, !Ref "AWS::NoValue"]
           # Agent access. With any one of these unset the function treats it as off.
           OPSYBOTS_MCP_URL: !If
             - AgentAccess
@@ -1335,7 +1342,7 @@ Resources:
   # One deployment per release AND per DisableExecuteApiEndpoint setting: API Gateway applies that
   # setting, like every API change, only through a new deployment. make
   # sync-agents writes both ids and the stage's line from agents.manifest.json.
-  ApiDeploymentV2x0x0:
+  ApiDeploymentV2x1x0:
     Type: AWS::ApiGateway::Deployment
     Condition: KeepEndpoint
     DependsOn: [RootAny, ProxyAny, StaticGet, BrandGet, McpAny, McpAuthorizer, GatewayResponse4xx, GatewayResponse5xx, GatewayResponseUnauthorized, WebInvokePermission]
@@ -1345,7 +1352,7 @@ Resources:
         - "OpsyBots ${Version}"
         - Version: !FindInMap [Release, Opsybots, Version]
 
-  ApiDeploymentV2x0x0Closed:
+  ApiDeploymentV2x1x0Closed:
     Type: AWS::ApiGateway::Deployment
     Condition: DisableEndpoint
     DependsOn: [RootAny, ProxyAny, StaticGet, BrandGet, McpAny, McpAuthorizer, GatewayResponse4xx, GatewayResponse5xx, GatewayResponseUnauthorized, WebInvokePermission]
@@ -1362,7 +1369,7 @@ Resources:
     Properties:
       RestApiId: !Ref Api
       StageName: app
-      DeploymentId: !If [DisableEndpoint, !Ref ApiDeploymentV2x0x0Closed, !Ref ApiDeploymentV2x0x0]
+      DeploymentId: !If [DisableEndpoint, !Ref ApiDeploymentV2x1x0Closed, !Ref ApiDeploymentV2x1x0]
       MethodSettings:
         - ResourcePath: /~1mcp
           HttpMethod: POST

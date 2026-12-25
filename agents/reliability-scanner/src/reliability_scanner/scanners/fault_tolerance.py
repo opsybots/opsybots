@@ -5,10 +5,11 @@ import json
 
 from botocore.exceptions import ClientError
 
+from opsybots_agents.own_resources import OwnResources
 from opsybots_agents.refusals import skip_if_refused
 from opsybots_agents.schema import Finding
 
-from ..severity import LAMBDA_NO_FAILURE_HANDLING, SQS_NO_DLQ
+from ..severity import LAMBDA_NO_FAILURE_HANDLING, OPSYBOTS_OWN, SQS_NO_DLQ
 from ._common import _candidate, signals_for
 
 _DLQ_NAME_HINTS = ("-dlq", "_dlq", "-dead-letter", "-deadletter", "dead-letter")
@@ -138,7 +139,50 @@ def scan_sqs_dlq(region: str, sqs) -> list[Finding]:
     ]
 
 
-def scan_lambda_dlq(region: str, lambda_client) -> list[Finding]:
+def _own_functions_finding(region: str, own: list[dict], agents: bool) -> list[Finding]:
+    """`agents` is whether any of them belongs to the agents, not the dashboard: the two stacks can
+    be in different regions, and only the agents' functions run scans."""
+    if not own:
+        return []
+    names = [m["function"] for m in own]
+    return [
+        _candidate(
+            finding_id=f"rel-lambda-no-failure-handling-opsybots-{region}",
+            severity_str=OPSYBOTS_OWN.severity(len(own)),
+            title=(
+                f"{len(own)} of OpsyBots' own Lambda functions "
+                f"{'has' if len(own) == 1 else 'have'} no failure handling in {region}"
+            ),
+            description=(
+                "OpsyBots created these functions. When one fails, the error is in the function's log."
+                + (
+                    " A failed scan is not tried again, because each run pays for an AI review. "
+                    "The agent runs again at its next scheduled time."
+                    if agents
+                    else ""
+                )
+            ),
+            resource_type="aws:lambda:function",
+            resource_ids=names,
+            region=region,
+            evidence_query="lambda.list_functions, OpsyBots' own functions",
+            evidence_raw=own,
+            rec_summary=(
+                "No change needed. If an agent's results look out of date, run it again from the "
+                "dashboard."
+                if agents
+                else "No change needed."
+            ),
+            action_type="informational",
+            tags=["lambda", "opsybots", "info"],
+            metadata=OPSYBOTS_OWN.with_ceiling({}),
+        )
+    ]
+
+
+def scan_lambda_dlq(
+    region: str, lambda_client, own: OwnResources = OwnResources()
+) -> list[Finding]:
     """Lambda functions with neither a DeadLetterConfig nor an on-failure destination."""
     fns: list[dict] = []
     for page in lambda_client.get_paginator("list_functions").paginate():
@@ -162,8 +206,13 @@ def scan_lambda_dlq(region: str, lambda_client) -> list[Finding]:
                     "async_invokers": _async_invokers(_resource_policy(lambda_client, name)),
                 }
             )
+    ours = [m for m in missing if own.named(m["function"])]
+    own_findings = _own_functions_finding(
+        region, ours, agents=any(own.agents_name(m["function"]) for m in ours)
+    )
+    missing = [m for m in missing if not own.named(m["function"])]
     if not missing:
-        return []
+        return own_findings
     names = [m["function"] for m in missing]
     # The partition that gives this finding a severity. Every function stays in the list, because
     # the operator should still triage them, but only the confirmed-async ones are evidence that
@@ -202,5 +251,6 @@ def scan_lambda_dlq(region: str, lambda_client) -> list[Finding]:
             ),
             tags=["lambda", "dead-letter", "fault-tolerance"],
             metadata=LAMBDA_NO_FAILURE_HANDLING.with_ceiling(signals_for(names)),
-        )
+        ),
+        *own_findings,
     ]

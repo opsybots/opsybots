@@ -6,7 +6,7 @@ import { PracticeRing } from "./practice-ring";
 import type { PracticeArc } from "@/lib/practice-card";
 
 const arcs: PracticeArc[] = [
-  { key: "inPlace", count: 22, label: "22 in place" },
+  { key: "inPlace", count: 22, label: "22 with no gaps" },
   { key: "gaps", count: 13, label: "13 gaps" },
   { key: "accepted", count: 2, label: "2 accepted" },
 ];
@@ -23,7 +23,7 @@ describe("PracticeRing", () => {
   });
 
   it("states the score in one sentence for assistive technology", () => {
-    expect(html(arcs, 37)).toContain('aria-label="22 of 37 checked practices in place"');
+    expect(html(arcs, 37)).toContain('aria-label="22 of 37 checked practices with no gaps"');
   });
 
   it("draws one arc per non-zero count and skips the zero ones", () => {
@@ -36,7 +36,7 @@ describe("PracticeRing", () => {
   it("draws the empty track and no arcs when nothing was checked", () => {
     const out = html(
       [
-        { key: "inPlace", count: 0, label: "0 in place" },
+        { key: "inPlace", count: 0, label: "0 with no gaps" },
         { key: "gaps", count: 0, label: "0 gaps" },
         { key: "accepted", count: 0, label: "0 accepted" },
       ],

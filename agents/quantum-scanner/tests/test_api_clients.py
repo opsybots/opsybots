@@ -192,6 +192,12 @@ DASH = "arn:aws:iam::111122223333:role/ops-dashboard"
 DASH_INSTALL = "arn:aws:iam::111122223333:role/ops-dashboard-install"
 
 
+def test_an_agents_role_name_in_another_account_is_still_reported():
+    foreign = "arn:aws:iam::444455556666:role/acme-quantum-scanner"
+    blocked, reported = _own_scan([foreign, OWN], resource_prefix="acme", account_id="111122223333")
+    assert blocked == [OWN] and reported == [foreign]
+
+
 def _own_scan(roles, **kw):
     evs = [_assumed_role_event(role=r, session="s", kex="x25519") for r in roles]
     inv: list[InventoryItem] = []

@@ -126,17 +126,17 @@ export interface PracticeGroup {
  *
  * `checksNotRun` ranks WITH error, and for the same reason: a backing check that never ran in any
  * scanned region was not verified, so the practice cannot claim to be in place on the strength of
- * its siblings. Four catalogued checks are planned only in us-east-1 (`security-scanner:s3_posture`,
- * `reliability-scanner:s3_versioning`, `sunset-scanner:aws_health_deprecations`,
+ * its siblings. Three catalogued checks are planned only in us-east-1 (`security-scanner:s3_posture`,
+ * `sunset-scanner:aws_health_deprecations`,
  * `performance-scanner:cloudfront_absent`), so an EU, AU or JP residency customer scanning only
- * their own regions would otherwise read "In place" over a claim about buckets that nothing
+ * their own regions would otherwise read "No gaps found" over a claim about buckets that nothing
  * checked. It is NOT not_checked: the agent is reporting, so "we could not confirm this" is the
  * honest answer rather than "we have nothing".
  *
  * `agentsWithoutData` ranks there too, and is the SAME overclaim one level up: the backing agent
  * reported nothing at all rather than a plan without the check. `external-access-analyzed` is the
  * one catalogued practice backed by more than one agent, so a customer running security-scanner
- * but not iam-auditor read "In place" over a claim two of three checks supported and the third
+ * but not iam-auditor read "No gaps found" over a claim two of three checks supported and the third
  * had never been asked. It is deliberately checked AFTER the not_checked guard, not folded into
  * it: when NOTHING reported (no states, no checks-not-run), the row is still the absence of any
  * state, which is what keeps everyPracticeUnchecked routing a pre-field fleet to the upgrade page

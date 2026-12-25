@@ -280,7 +280,7 @@ export function buildPillarCards(rollups: PillarRollup[], now: Date): PillarCard
           r.status,
           allAgentsRan && allAgentsCurrent && allAgentsVerified,
         )
-      : { hero: { value: "Not deployed", label: "" }, heroTone: "neutral" as HeroTone };
+      : { hero: { value: STATUS_LABEL.none, label: "" }, heroTone: "neutral" as HeroTone };
     cards.push({
       id: r.id,
       label: r.label,

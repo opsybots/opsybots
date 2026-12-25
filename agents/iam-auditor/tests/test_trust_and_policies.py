@@ -1,6 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 from datetime import datetime, timedelta, timezone
 
+from opsybots_agents.output_contract import bump_candidates
+
 from iam_auditor import scanners
 from iam_auditor.scanners import IamContext
 
@@ -376,3 +378,118 @@ def test_a_genuinely_unattached_policy_is_still_reported():
     )
     findings = scanners.scan_unattached_managed_policies(ctx)
     assert len(findings) == 1 and findings[0].resource.ids == ["orphan"]
+
+
+# --- The organization's own management account is not an outsider -----------------------------
+
+_MANAGEMENT = "arn:aws:iam::222233334444:root"
+_ORG = {"Id": "o-abc123", "FeatureSet": "ALL", "MasterAccountId": "222233334444"}
+_ADMIN = [{"PolicyArn": "arn:aws:iam::aws:policy/AdministratorAccess"}]
+
+
+def test_the_role_aws_creates_for_the_management_account_is_information_not_a_gap():
+    """AWS creates OrganizationAccountAccessRole in every account an organization creates. It
+    trusts the management account with no condition and holds AdministratorAccess, so a new
+    member account's first scan called it a critical way in from outside the organization."""
+    ctx = _ctx(
+        organization=_ORG,
+        roles=[
+            _role(
+                "OrganizationAccountAccessRole",
+                _trust(_MANAGEMENT),
+                AttachedManagedPolicies=_ADMIN,
+            )
+        ],
+    )
+    findings = scanners.scan_cross_account_trust_no_extid(ctx)
+    assert [f.finding_id for f in findings] == ["iam-roles-trust-management-account"]
+    found = findings[0]
+    assert found.severity == "info"
+    assert found.resource.ids == ["OrganizationAccountAccessRole"]
+    assert found.title == "1 IAM role trusts your organization's management account"
+    assert found.recommendation.action_type == "informational"
+    # Neither the review nor the compliance bump may turn it back into a gap.
+    assert found.metadata == {"severity_ceiling": "info"}
+    assert bump_candidates("iam-auditor", findings)[0].severity == "info"
+
+
+def test_a_role_trusting_the_management_account_and_a_vendor_is_reported_for_the_vendor():
+    ctx = _ctx(
+        organization=_ORG,
+        roles=[_role("shared", _trust([_MANAGEMENT, _VENDOR]))],
+    )
+    by_id = {f.finding_id: f for f in scanners.scan_cross_account_trust_no_extid(ctx)}
+    gap = by_id["iam-roles-cross-account-no-externalid"]
+    assert gap.severity == "high"
+    assert gap.evidence.raw[0]["external_principals"] == [_VENDOR]
+    assert by_id["iam-roles-trust-management-account"].resource.ids == ["shared"]
+
+
+def test_the_management_account_is_an_outsider_when_the_organization_is_unknown():
+    """A refused DescribeOrganization leaves no management account to recognise."""
+    ctx = _ctx(organization=None, roles=[_role("vendor", _trust(_MANAGEMENT))])
+    findings = scanners.scan_cross_account_trust_no_extid(ctx)
+    assert [f.finding_id for f in findings] == ["iam-roles-cross-account-no-externalid"]
+
+
+def test_the_trust_titles_read_well_for_one_role_and_for_several():
+    def title(names):
+        ctx = _ctx(roles=[_role(n, _trust(_VENDOR)) for n in names])
+        return scanners.scan_cross_account_trust_no_extid(ctx)[0].title
+
+    assert title(["a"]) == "1 IAM role trusts an external account without ExternalId"
+    assert title(["a", "b"]) == "2 IAM roles trust external accounts without ExternalId"
+
+
+def test_a_billing_only_organizations_management_account_is_still_an_outsider():
+    """With consolidated billing alone the management account pays the bill and governs nothing,
+    so a role that lets it in is a trust like any other."""
+    ctx = _ctx(
+        organization={**_ORG, "FeatureSet": "CONSOLIDATED_BILLING"},
+        roles=[_role("admin", _trust(_MANAGEMENT), AttachedManagedPolicies=_ADMIN)],
+    )
+    findings = scanners.scan_cross_account_trust_no_extid(ctx)
+    assert [(f.finding_id, f.severity) for f in findings] == [
+        ("iam-roles-cross-account-no-externalid", "critical")
+    ]
+
+
+# --- OpsyBots' own unused roles are never offered for deletion ----------------------------------
+
+
+def _unused(*names):
+    from opsybots_agents.own_resources import OwnResources
+
+    old = datetime.now(UTC) - timedelta(days=400)
+    ctx = _ctx(roles=[_role(n, _trust("*"), Path="/", CreateDate=old) for n in names])
+    own = OwnResources("111111111111", "acme", "arn:aws:iam::111111111111:role/ops-dashboard")
+    return {f.finding_id: f for f in scanners.scan_unused_roles(ctx, own=own)}
+
+
+def test_a_role_only_an_update_uses_is_information_and_never_advice_to_delete():
+    """OpsyBots uses its install role when it is installed or updated. Six months after an install
+    the advice was to delete it, which would have broken the next update."""
+    found = _unused("ops-dashboard-install", "acme-empty-findings-bucket")
+    assert list(found) == ["iam-roles-stale-opsybots"]
+    own = found["iam-roles-stale-opsybots"]
+    assert own.severity == "info"
+    assert own.metadata == {"severity_ceiling": "info"}
+    assert own.title == "2 of OpsyBots' own roles unused for >180 days"
+    assert own.resource.ids == ["ops-dashboard-install", "acme-empty-findings-bucket"]
+    assert own.recommendation.summary.startswith("Keep these roles.")
+
+
+def test_the_customers_unused_roles_are_counted_without_opsybots_own():
+    found = _unused("ops-dashboard-install", "old-deployer")
+    assert found["iam-roles-stale-human-managed"].resource.ids == ["old-deployer"]
+    assert found["iam-roles-stale-opsybots"].resource.ids == ["ops-dashboard-install"]
+
+
+def test_the_plan_passes_what_the_template_sets(monkeypatch):
+    from iam_auditor.runner import _build_plan
+
+    monkeypatch.setenv("RESOURCE_PREFIX", "acme")
+    old = datetime.now(UTC) - timedelta(days=400)
+    ctx = _ctx(roles=[_role("acme-iam-auditor", _trust("*"), Path="/", CreateDate=old)])
+    (scan,) = [p for p in _build_plan(ctx) if p.name == "roles_unused"]
+    assert [f.finding_id for f in scan.fn()] == ["iam-roles-stale-opsybots"]

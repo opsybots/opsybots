@@ -14,7 +14,7 @@ describe("PracticeFilter", () => {
     const out = html("all");
     expect(out).toContain("All");
     expect(out).toContain("Needs attention");
-    expect(out).toContain("In place");
+    expect(out).toContain("No gaps found");
   });
 
   it("links each segment at its own URL, so a view is shareable", () => {

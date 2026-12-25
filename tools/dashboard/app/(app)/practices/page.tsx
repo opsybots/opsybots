@@ -19,8 +19,8 @@ import { AwsAccessError } from "@/lib/aws/s3";
 /** One line per view, because the empty state has to say which filter produced it. */
 const EMPTY_COPY: Record<PracticeView, string> = {
   all: "No practices to show.",
-  attention: "Nothing needs attention. Everything checked is either in place or accepted.",
-  "in-place": "No practice is recorded as in place yet.",
+  attention: "Nothing needs attention. The checks found no gaps, or you accepted them.",
+  "in-place": "No practice has come back without a gap yet.",
 };
 
 export const dynamic = "force-dynamic";

@@ -78,10 +78,11 @@ def _build_plan(
     inventory: list[InventoryItem] | None = None,
     resource_prefix: str | None = None,
     dashboard_principal_arn: str | None = None,
+    account_id: str | None = None,
 ) -> list[PlannedScan]:
     """`resource_prefix` is this deployment's own prefix and `dashboard_principal_arn` its
     dashboard's role, so the CloudTrail check can tell OpsyBots' own principals from the
-    customer's; unset, it classifies none of them that way."""
+    customer's; unset, it classifies none of them that way. `account_id` is the scanned account."""
     inv: list[InventoryItem] = inventory if inventory is not None else []
 
     def client(name: str):
@@ -141,6 +142,7 @@ def _build_plan(
                 inv,
                 resource_prefix=resource_prefix,
                 dashboard_principal_arn=dashboard_principal_arn,
+                account_id=account_id,
             ),
         ),
         PlannedScan(
@@ -202,7 +204,9 @@ def run_region(
     if dashboard_principal_arn is None:
         dashboard_principal_arn = os.environ.get("DASHBOARD_PRINCIPAL_ARN") or None
     inventory: list[InventoryItem] = []
-    plan = _build_plan(region, session, inventory, resource_prefix, dashboard_principal_arn)
+    plan = _build_plan(
+        region, session, inventory, resource_prefix, dashboard_principal_arn, account_id
+    )
     results = [run_scan(s) for s in plan]
     candidates: list[Finding] = [f for r in results for f in r.findings]
     errors = [r for r in results if r.error]

@@ -59,7 +59,7 @@ describe("buildPracticeCard", () => {
 
   it("labels one gap in the singular", () => {
     expect(buildPracticeCard(rows).arcs.map((a) => a.label)).toEqual([
-      "2 in place",
+      "2 with no gaps",
       "1 gap",
       "1 accepted",
     ]);

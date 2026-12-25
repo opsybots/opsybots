@@ -10,6 +10,7 @@ from datetime import datetime, timedelta, timezone
 
 from botocore.exceptions import ClientError
 
+from opsybots_agents.own_resources import OwnResources
 from opsybots_agents.refusals import skip_if_refused
 from opsybots_agents.schema import Finding
 
@@ -76,51 +77,6 @@ def _principal(identity: dict) -> str | None:
     return arn if isinstance(arn, str) and arn else None
 
 
-def _role_name(principal: str) -> str | None:
-    """The role's name, path excluded, or None when the principal is not a role."""
-    if ":role/" not in principal:
-        return None
-    return principal.split(":role/", 1)[1].rsplit("/", 1)[-1]
-
-
-def _account(arn: str) -> str | None:
-    parts = arn.split(":")
-    return parts[4] if len(parts) > 5 else None
-
-
-def _is_dashboard_family(principal: str, dashboard_arn: str) -> bool:
-    """A role in the dashboard's account named after the dashboard's own role.
-
-    The dashboard stack names its roles `<prefix>-dashboard`, `<prefix>-dashboard-install` and
-    `<prefix>-dashboard-assets-read`, and its prefix need not be the agents' prefix, so the
-    dashboard role's own name is the stem. Only a role named exactly that, or that name followed
-    by "-", matches; `<name>x` and `<name>board` do not.
-    """
-    stem = _role_name(dashboard_arn)
-    name = _role_name(principal)
-    if not stem or not stem.endswith("-dashboard") or name is None:
-        return False
-    if _account(principal) != _account(dashboard_arn):
-        return False
-    return name == stem or name.startswith(f"{stem}-")
-
-
-def _is_own(
-    principal: str, resource_prefix: str | None, dashboard_principal_arn: str | None = None
-) -> bool:
-    """A principal this OpsyBots deployment created: a role named `<prefix>-...` by the agents'
-    template, the dashboard principal the reader and manager roles trust, or a role of the
-    dashboard's own stack. With neither setting, no principal is treated as OpsyBots' own."""
-    name = _role_name(principal)
-    if resource_prefix and name is not None and name.startswith(f"{resource_prefix}-"):
-        return True
-    if not dashboard_principal_arn:
-        return False
-    if principal == dashboard_principal_arn:
-        return True
-    return _is_dashboard_family(principal, dashboard_principal_arn)
-
-
 def _hybrid(kex: str) -> bool:
     return "mlkem" in kex.lower()
 
@@ -136,9 +92,11 @@ def scan_aws_api_client_key_exchange(
     inventory: list[InventoryItem],
     resource_prefix: str | None = None,
     dashboard_principal_arn: str | None = None,
+    account_id: str | None = None,
 ) -> list[Finding]:
     """`resource_prefix` and `dashboard_principal_arn` name this deployment's own principals;
-    unset, no principal is treated so."""
+    unset, no principal is treated so. `account_id` is the account being scanned."""
+    own = OwnResources(account_id, resource_prefix, dashboard_principal_arn)
     groups: dict[tuple[str, str], dict] = defaultdict(
         lambda: {"kex": set(), "count": 0, "classical_calls": 0, "hybrid_calls": 0}
     )
@@ -196,7 +154,7 @@ def scan_aws_api_client_key_exchange(
             continue
         seen = sorted(g["kex"])
         classical = any(not _hybrid(k) for k in seen)
-        if classical and _is_own(principal, resource_prefix, dashboard_principal_arn):
+        if classical and own.principal(principal):
             # OpsyBots' own agent and dashboard roles: their TLS library ships in our release, so
             # there is nothing for the customer to change and no finding to raise against it.
             inventory.append(

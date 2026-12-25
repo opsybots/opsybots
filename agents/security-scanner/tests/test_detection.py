@@ -60,13 +60,30 @@ class _FlowLogPaginator:
 
 
 class _FakeEC2VpcFlowLogs:
-    def __init__(self, vpc_pages, flow_log_pages_by_vpc_id):
+    """Every VPC has a network interface in it unless `empty` names it."""
+
+    def __init__(self, vpc_pages, flow_log_pages_by_vpc_id, empty=(), interfaces_error=None):
         self._vpc_paginator = _FakePaginator(vpc_pages)
         self._flow_log_pages_by_vpc_id = flow_log_pages_by_vpc_id
+        self._empty = set(empty)
+        self._interfaces_error = interfaces_error
 
     def get_paginator(self, name):
         if name == "describe_vpcs":
             return self._vpc_paginator
+        if name == "describe_network_interfaces":
+            empty, error = self._empty, self._interfaces_error
+
+            class _Interfaces:
+                def paginate(self, Filters, PaginationConfig):
+                    if error:
+                        raise error
+                    (vpc_id,) = Filters[0]["Values"]
+                    found = [] if vpc_id in empty else [{"NetworkInterfaceId": "eni-1"}]
+                    # EC2 may answer a filtered read with an empty page and more to come.
+                    return iter([{"NetworkInterfaces": []}, {"NetworkInterfaces": found}])
+
+            return _Interfaces()
         assert name == "describe_flow_logs"
         return _FlowLogPaginator(self._flow_log_pages_by_vpc_id)
 
@@ -101,6 +118,65 @@ def test_vpc_with_no_active_flow_log_at_all_is_flagged():
     findings = scan_vpc_flow_logs_coverage("us-east-1", ec2)
     assert len(findings) == 1
     assert findings[0].resource.ids == ["vpc-2"]
+
+
+def _unlogged_vpcs(*ids, **kw):
+    from security_scanner.scanners import scan_vpc_flow_logs_coverage
+
+    ec2 = _FakeEC2VpcFlowLogs(
+        [{"Vpcs": [{"VpcId": i, "IsDefault": i == "vpc-default"} for i in ids]}],
+        {i: [{"FlowLogs": []}] for i in ids},
+        **kw,
+    )
+    return scan_vpc_flow_logs_coverage("us-east-1", ec2)
+
+
+def test_an_unused_default_vpc_without_flow_logs_is_low_and_stays_there():
+    """AWS puts a default VPC in every region of a new account, with nothing in it. Its missing
+    flow log records no traffic, and it read as critical on an account's first scan."""
+    (finding,) = _unlogged_vpcs("vpc-default", empty=["vpc-default"])
+    assert finding.finding_id == "sec-vpc-no-flow-logs-us-east-1"
+    assert finding.severity == "low"
+    assert finding.title == "The unused default VPC has no active flow logs in us-east-1"
+    assert finding.metadata == {"severity_ceiling": "low"}
+    # What one look can say: a task that comes and goes leaves no interface between runs.
+    assert "nothing had a network interface in it when this scan looked" in finding.description
+    assert finding.evidence.raw[0]["unused_default"] is True
+
+
+def test_an_empty_vpc_somebody_made_keeps_its_full_grade():
+    """A network for scheduled tasks, or scaled to zero, has no interface at the moment of a scan
+    and carries traffic an hour later."""
+    (finding,) = _unlogged_vpcs("vpc-batch", empty=["vpc-batch"])
+    assert finding.severity == "high"
+    assert finding.metadata == {"compliance_signal": True}
+    assert finding.title == "1 VPC without active flow logs in us-east-1"
+
+
+def test_a_vpc_in_use_without_flow_logs_grades_as_before():
+    (finding,) = _unlogged_vpcs("vpc-app")
+    assert finding.severity == "high"
+    assert finding.metadata == {"compliance_signal": True}
+    assert finding.evidence.raw[0]["unused_default"] is False
+
+
+def test_the_other_vpcs_lead_and_an_unused_default_one_is_named_as_such():
+    (finding,) = _unlogged_vpcs("vpc-default", "vpc-app", empty=["vpc-default"])
+    assert finding.severity == "high"
+    assert finding.resource.ids == ["vpc-app", "vpc-default"]
+    assert (
+        finding.title
+        == "2 VPCs without active flow logs in us-east-1, one of them the unused default VPC"
+    )
+
+
+def test_a_vpc_whose_interfaces_cannot_be_read_counts_as_in_use():
+    with capture_refusals() as rec:
+        (finding,) = _unlogged_vpcs(
+            "vpc-default", interfaces_error=_denied("DescribeNetworkInterfaces")
+        )
+    assert finding.severity == "high"
+    assert rec == {"ec2:DescribeNetworkInterfaces": 1}
 
 
 class _FlowLogsRefusedFor(_FakeEC2VpcFlowLogs):

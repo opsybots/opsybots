@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from botocore.exceptions import ClientError
 
+from opsybots_agents.own_resources import OwnResources
 from opsybots_agents.refusals import skip_if_refused
 from opsybots_agents.schema import Finding
 
@@ -10,6 +11,7 @@ from ..severity import (
     CFN_NO_TERMINATION_PROTECTION,
     DYNAMODB_NO_DELETION_PROTECTION,
     ELB_NO_DELETION_PROTECTION,
+    OPSYBOTS_OWN,
     RDS_NO_DELETION_PROTECTION,
 )
 from ._common import _candidate, signals_for
@@ -171,12 +173,48 @@ def scan_dynamodb_deletion_protection(region: str, dynamodb) -> list[Finding]:
     ]
 
 
-def scan_cfn_termination_protection(region: str, cfn) -> list[Finding]:
+def _own_stacks_finding(region: str, names: list[str]) -> list[Finding]:
+    if not names:
+        return []
+    one = len(names) == 1
+    return [
+        _candidate(
+            finding_id=f"rel-cfn-no-termination-protection-opsybots-{region}",
+            severity_str=OPSYBOTS_OWN.severity(len(names)),
+            title=(
+                f"OpsyBots' own {'stack has' if one else 'stacks have'} no termination "
+                f"protection in {region}"
+            ),
+            description=(
+                "CloudFormation does not let a template turn termination protection on, so "
+                "OpsyBots cannot do it for you. Without it, someone could delete the stack, and "
+                "OpsyBots with it, by mistake."
+            ),
+            resource_type="aws:cloudformation:stack",
+            resource_ids=names,
+            region=region,
+            evidence_query="cloudformation.describe_stacks, OpsyBots' own root stacks",
+            evidence_raw=names,
+            rec_summary=(
+                "If you want it, turn on termination protection for the stack in the "
+                "CloudFormation console. Updates still work. Turn it off before you uninstall."
+            ),
+            action_type="informational",
+            tags=["cloudformation", "opsybots", "info"],
+            metadata=OPSYBOTS_OWN.with_ceiling({}),
+        )
+    ]
+
+
+def scan_cfn_termination_protection(
+    region: str, cfn, own: OwnResources = OwnResources()
+) -> list[Finding]:
     """CloudFormation stacks without termination protection."""
     stacks: list[dict] = []
     for page in cfn.get_paginator("describe_stacks").paginate():
         stacks.extend(page.get("Stacks", []))
     unprotected: list[str] = []
+    own_unprotected: list[str] = []
     for st in stacks:
         # Nested stacks inherit protection from the root; skip them.
         if st.get("ParentId"):
@@ -202,9 +240,10 @@ def scan_cfn_termination_protection(region: str, cfn) -> list[Finding]:
                 raise
             prot = detail[0].get("EnableTerminationProtection", False) if detail else False
         if not prot:
-            unprotected.append(name)
+            (own_unprotected if own.stack(st) else unprotected).append(name)
+    own_findings = _own_stacks_finding(region, own_unprotected)
     if not unprotected:
-        return []
+        return own_findings
     return [
         _candidate(
             finding_id=f"rel-cfn-no-termination-protection-{region}",
@@ -223,5 +262,6 @@ def scan_cfn_termination_protection(region: str, cfn) -> list[Finding]:
             rec_summary="Enable termination protection on production stacks (update-termination-protection --enable-termination-protection).",
             tags=["cloudformation", "termination-protection", "change-safety"],
             metadata=CFN_NO_TERMINATION_PROTECTION.with_ceiling(signals_for(unprotected)),
-        )
+        ),
+        *own_findings,
     ]

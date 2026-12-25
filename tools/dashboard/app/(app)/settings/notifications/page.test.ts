@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 
 const h = vi.hoisted(() => ({
@@ -46,6 +46,10 @@ describe("/settings/notifications", () => {
       { accountId: "111111111111", label: "Acme Retail", status: "active" },
     ]);
     h.listChannels.mockReset().mockResolvedValue([]);
+    vi.stubEnv("REPORT_FROM_EMAIL", "reports@example.com");
+  });
+  afterEach(() => {
+    vi.unstubAllEnvs();
   });
 
   it("says, beside the email toggle, that email needs SES set up in this account", async () => {
@@ -55,6 +59,21 @@ describe("/settings/notifications", () => {
     expect(html).toContain("production access");
     expect(html.indexOf("weekly-email-toggle")).toBeLessThan(html.indexOf("Amazon SES"));
     expect(html.indexOf("Amazon SES")).toBeLessThan(html.indexOf("slack-section"));
+  });
+
+  it("says no email can be sent, and names the setting, when the stack has no sender address", async () => {
+    vi.stubEnv("REPORT_FROM_EMAIL", undefined);
+    const html = await render();
+    expect(html).toContain("Email is not set up on this install, so nobody gets the weekly report by email");
+    expect(html).toContain("ReportSenderEmail");
+    expect(html).toContain("Amazon SES in this AWS account");
+    expect(html).toContain("production access");
+    // The choice stays, so it is already made when someone sets email up.
+    expect(html).toContain("weekly-email-toggle");
+  });
+
+  it("does not say so once there is one", async () => {
+    expect(await render()).not.toContain("not set up on this install");
   });
 
   it("says Slack works immediately", async () => {

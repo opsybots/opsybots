@@ -170,9 +170,11 @@ export interface PillarDef {
   kind: "issues" | "cost";
 }
 
-/** Copy for a pillar with no deployed agent. Not "planned": every pillar has a shipped
- *  agent, so an empty pillar means the customer did not deploy it, not that it is unbuilt. */
-export const NOT_DEPLOYED_METRIC = "Not deployed";
+/** Under STATUS_LABEL.none, for a pillar with no agent runs. Not "planned": every pillar has a
+ *  shipped agent. And not "not deployed": the agent list comes from the findings bucket, which
+ *  shows that none has run, not why. The agents may be off, or turned on a minute ago. */
+export const NO_RUNS_DETAIL =
+  "No agent for this pillar has run in this account. An admin can turn one on.";
 
 export const PILLARS: PillarDef[] = [
   { id: "security", label: "Security", kind: "issues" },
@@ -348,7 +350,7 @@ export function rollupPillars(views: AgentView[]): PillarRollup[] {
       kind: def.kind,
       comingSoon,
       status: comingSoon ? "none" : worstStatus(agents.map((a) => a.status)),
-      metric: comingSoon ? NOT_DEPLOYED_METRIC : pillarMetric(def, agents),
+      metric: comingSoon ? STATUS_LABEL.none : pillarMetric(def, agents),
       agents,
     };
   });

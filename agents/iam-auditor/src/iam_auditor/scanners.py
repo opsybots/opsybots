@@ -14,6 +14,7 @@ from typing import Any
 import boto3
 from botocore.exceptions import ClientError
 
+from opsybots_agents.own_resources import OwnResources
 from opsybots_agents.refusals import ScanRefused, is_access_denied, record_refusal
 from opsybots_agents.schema import Evidence, Finding, Recommendation, Resource, Severity
 
@@ -82,6 +83,9 @@ class IamContext:
     password_policy: dict | None = None
     organization: dict | None = None
     org_policies: list[dict] = field(default_factory=list)
+    # True when AWS does not let this account list the organization's policies: the normal answer
+    # on a member account. `org_policies` is empty then, and that must never be read as "none".
+    org_policies_hidden: bool = False
     access_analyzer_findings: list[dict] = field(default_factory=list)
     # Regions whose Access Analyzer read failed, for any reason. A region REFUSED is stored in
     # `refusals` and replayed by the scan, which still reports the findings that did come back.
@@ -322,6 +326,8 @@ def build_context(
                 # on any other account it is the expected answer and stays quiet.
                 if ctx.organization.get("MasterAccountId") == account_id:
                     _store_refusal("organizations:ListPolicies", ctx, "org_policies")
+                else:
+                    ctx.org_policies_hidden = True
             else:
                 ctx.prefetch_errors["org_policies"] = f"{type(e).__name__}: {e}"
 
@@ -1290,7 +1296,12 @@ def scan_cross_account_trust_no_extid(ctx: IamContext) -> list[Finding]:
     # _trust_doc_external_principals_without_extid for why that must never accept
     # aws:PrincipalOrgID.
     own_org_id = (ctx.organization or {}).get("Id")
+    # Unknown on the same terms, and then the management account is reported like any other. So is
+    # one that only pays the bill (consolidated billing): it governs nothing here.
+    org = ctx.organization or {}
+    management_id = org.get("MasterAccountId") if org.get("FeatureSet") == "ALL" else None
     hits: list[dict] = []
+    management: list[dict] = []
     for r in ctx.roles:
         externals = _trust_doc_external_principals_without_extid(
             r.get("AssumeRolePolicyDocument") or {}, own_org_id
@@ -1306,26 +1317,36 @@ def scan_cross_account_trust_no_extid(ctx: IamContext) -> list[Finding]:
             r.get("AttachedManagedPolicies", []),
             r.get("RolePolicyList", []),
         )
-        hits.append(
-            {
-                "role_name": r.get("RoleName"),
-                "external_principals": externals,
-                "has_admin": has_admin,
-                "last_used": (r.get("RoleLastUsed") or {}).get("LastUsedDate").isoformat()
-                if (r.get("RoleLastUsed") or {}).get("LastUsedDate")
-                else None,
-            }
-        )
+        last_used = (r.get("RoleLastUsed") or {}).get("LastUsedDate")
+        for rows, principals in (
+            (hits, [e for e in externals if e.split(":")[4] != management_id]),
+            (management, [e for e in externals if e.split(":")[4] == management_id]),
+        ):
+            if principals:
+                rows.append(
+                    {
+                        "role_name": r.get("RoleName"),
+                        "external_principals": principals,
+                        "has_admin": has_admin,
+                        "last_used": last_used.isoformat() if last_used else None,
+                    }
+                )
+    findings = _management_account_trust(management)
     if not hits:
-        return []
+        return findings
     sev: Severity = "critical" if any(h["has_admin"] for h in hits) else "high"
     return [
         _candidate(
             finding_id="iam-roles-cross-account-no-externalid",
             severity_str=sev,
-            title=f"{len(hits)} IAM roles trust external accounts without ExternalId",
+            title=(
+                "1 IAM role trusts an external account without ExternalId"
+                if len(hits) == 1
+                else f"{len(hits)} IAM roles trust external accounts without ExternalId"
+            ),
             description=(
-                f"{len(hits)} roles allow sts:AssumeRole from another AWS account without an "
+                f"{'1 role allows' if len(hits) == 1 else f'{len(hits)} roles allow'} "
+                "sts:AssumeRole from another AWS account without an "
                 "effective constraint: an sts:ExternalId condition, or an aws:PrincipalOrgID "
                 "condition whose value matches this account's own AWS Organization. "
                 "aws:SourceArn and aws:SourceAccount do NOT count here: AWS populates both "
@@ -1361,6 +1382,51 @@ def scan_cross_account_trust_no_extid(ctx: IamContext) -> list[Finding]:
             confidence="high",
             tags=["iam", "roles", "trust", "cross-account", "compliance", "confused-deputy"],
             metadata={"compliance_signal": True},
+        ),
+        *findings,
+    ]
+
+
+def _management_account_trust(rows: list[dict]) -> list[Finding]:
+    """The roles that trust the organization's own management account, as information.
+
+    AWS creates one of these, OrganizationAccountAccessRole, in every account an organization
+    creates. The management account already governs this one, so there is no confused deputy and
+    nothing for an ExternalId to stop. The ceiling holds it at info: the review's own rubric reads
+    "trusts another account, no ExternalId, administrator" as critical.
+    """
+    if not rows:
+        return []
+    one = len(rows) == 1
+    return [
+        _candidate(
+            finding_id="iam-roles-trust-management-account",
+            severity_str="info",
+            title=(
+                f"{len(rows)} IAM {'role trusts' if one else 'roles trust'} "
+                "your organization's management account"
+            ),
+            description=(
+                f"{'This role lets' if one else 'These roles let'} the management account of your "
+                "AWS Organization into this account. AWS creates one, usually named "
+                "OrganizationAccountAccessRole, in each account an organization creates. The "
+                "management account is not an outsider, so an ExternalId adds nothing here. "
+                "Whoever can use the role from the management account has its permissions in this "
+                "account."
+            ),
+            resource_type="aws:iam:role",
+            resource_ids=[r["role_name"] for r in rows],
+            region=None,
+            evidence_query="get_account_authorization_details Role.AssumeRolePolicyDocument scan",
+            evidence_raw=rows,
+            rec_summary=(
+                "No change needed in this account. In the management account, limit who can assume "
+                "this role."
+            ),
+            confidence="high",
+            action_type="informational",
+            tags=["iam", "roles", "trust", "organizations", "info"],
+            metadata={"severity_ceiling": "info"},
         )
     ]
 
@@ -1594,7 +1660,36 @@ def _classify_role(role: dict) -> str:
     return "human-managed"
 
 
-def scan_unused_roles(ctx: IamContext, threshold_days: int = 180) -> list[Finding]:
+def _own_unused_roles_finding(members: list[dict], threshold_days: int) -> Finding:
+    return _candidate(
+        finding_id="iam-roles-stale-opsybots",
+        severity_str="info",
+        title=(f"{len(members)} of OpsyBots' own roles unused for >{threshold_days} days"),
+        description=(
+            "OpsyBots created these roles. It uses some of them only when it is installed, updated "
+            "or uninstalled, so months without use are normal."
+        ),
+        resource_type="aws:iam:role",
+        resource_ids=[m["role_name"] for m in members],
+        region=None,
+        evidence_query=(
+            "get_account_authorization_details Role.RoleLastUsed.LastUsedDate older than "
+            f"{threshold_days}d, OpsyBots' own roles"
+        ),
+        evidence_raw=members[:50],
+        rec_summary=(
+            "Keep these roles. OpsyBots needs them for its next update, and uninstalling it "
+            "removes them."
+        ),
+        action_type="informational",
+        tags=["iam", "roles", "opsybots", "info"],
+        metadata={"severity_ceiling": "info"},
+    )
+
+
+def scan_unused_roles(
+    ctx: IamContext, threshold_days: int = 180, own: OwnResources = OwnResources()
+) -> list[Finding]:
     _require(ctx, "authorization_details")
     findings: list[Finding] = []
     clusters: dict[str, list[dict]] = defaultdict(list)
@@ -1612,7 +1707,7 @@ def scan_unused_roles(ctx: IamContext, threshold_days: int = 180) -> list[Findin
             continue
         if _is_service_linked(r):
             continue
-        klass = _classify_role(r)
+        klass = "opsybots" if own.named(r.get("RoleName")) else _classify_role(r)
         has_admin = _principal_has_admin(
             r.get("AttachedManagedPolicies", []),
             r.get("RolePolicyList", []),
@@ -1630,6 +1725,9 @@ def scan_unused_roles(ctx: IamContext, threshold_days: int = 180) -> list[Findin
 
     for klass, members in clusters.items():
         if not members:
+            continue
+        if klass == "opsybots":
+            findings.append(_own_unused_roles_finding(members, threshold_days))
             continue
         if klass in {"amplify", "cdk", "terraform-temporary"}:
             sev: Severity = "low"
@@ -2062,16 +2160,38 @@ def scan_organization_state(ctx: IamContext) -> list[Finding]:
         ]
     org = ctx.organization
     is_master = org.get("MasterAccountId") == ctx.account_id
+    intro = (
+        f"This account is {'the management' if is_master else 'a member'} account of organization "
+        f"{org.get('Id')} (feature set: {org.get('FeatureSet')}). "
+    )
+    if ctx.org_policies_hidden:
+        title = f"Member of AWS Organization {org.get('Id')}"
+        policies = (
+            "AWS does not let this account list the organization's service control policies, so "
+            "this scan does not know whether any apply here."
+        )
+        advice = (
+            "No action needed in this account. Review the organization's service control policies "
+            "from its management account."
+        )
+    else:
+        n = len(ctx.org_policies)
+        noun = "policy" if n == 1 else "policies"
+        title = f"AWS Organization {org.get('Id')}, {n} service control {noun}"
+        policies = (
+            f"{n} service control {noun} defined. SCPs are an optional last-line defense against "
+            "insider error or compromised admin sessions."
+        )
+        advice = (
+            "If you have a single account today but plan to grow, codify a baseline-deny SCP "
+            "(e.g., deny disable of CloudTrail/Config) before onboarding additional accounts."
+        )
     return [
         _candidate(
             finding_id="iam-organization-info",
             severity_str="info",
-            title=f"AWS Organization {org.get('Id')}, {len(ctx.org_policies)} SCP(s) defined",
-            description=(
-                f"This account is the {'management' if is_master else 'member'} account of organization {org.get('Id')} "
-                f"(feature set: {org.get('FeatureSet')}). {len(ctx.org_policies)} service control policy(ies) defined. "
-                "SCPs are an optional last-line defense against insider error or compromised admin sessions."
-            ),
+            title=title,
+            description=intro + policies,
             resource_type="aws:organizations:organization",
             resource_ids=[org.get("Id")],
             region=None,
@@ -2083,9 +2203,11 @@ def scan_organization_state(ctx: IamContext) -> list[Finding]:
                     k: org.get(k)
                     for k in ("Id", "FeatureSet", "MasterAccountId")
                 },
-                "scps": [{"name": p.get("Name"), "id": p.get("Id")} for p in ctx.org_policies],
+                "scps": None
+                if ctx.org_policies_hidden
+                else [{"name": p.get("Name"), "id": p.get("Id")} for p in ctx.org_policies],
             },
-            rec_summary="If you have a single account today but plan to grow, codify a baseline-deny SCP (e.g., deny disable of CloudTrail/Config) before onboarding additional accounts.",
+            rec_summary=advice,
             confidence="high",
             action_type="informational",
             tags=["organizations", "scp", "info"],

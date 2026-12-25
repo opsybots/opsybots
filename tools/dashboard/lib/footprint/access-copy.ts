@@ -50,7 +50,7 @@ export const ACCESS_COPY: Record<string, AccessClaim> = {
   },
   ReliabilityScannerRole: {
     claim:
-      "Reads resilience configuration: Auto Scaling groups, CloudFormation stacks, DynamoDB, EC2, ElastiCache, EFS, load balancers, Lambda, RDS, S3 bucket versioning and SQS, then calls Bedrock to review what it found.",
+      "Reads resilience configuration: Auto Scaling groups, CloudFormation stacks, DynamoDB, EC2, ElastiCache, EFS, load balancers, Lambda, RDS and SQS, then calls Bedrock to review what it found.",
     limit: SCANNER_LIMIT,
   },
   ThreatScannerRole: {

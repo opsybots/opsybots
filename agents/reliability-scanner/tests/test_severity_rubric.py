@@ -9,45 +9,45 @@ shared tests green and reintroduce exactly that.
 """
 
 from reliability_scanner import severity as rubrics
-from reliability_scanner.scanners import (
-    scan_cfn_termination_protection,
-    scan_s3_versioning,
-)
+from reliability_scanner.scanners import scan_cfn_termination_protection
 
-from test_backups import _FakeS3
 from test_deletion_protection import _FakeCFN
 
-
-def _buckets(n: int) -> _FakeS3:
-    names = [f"b{i}" for i in range(n)]
-    return _FakeS3(names, {name: None for name in names})
+RUBRIC = rubrics.CFN_NO_TERMINATION_PROTECTION
 
 
-def test_one_unversioned_bucket_is_the_base_severity():
-    findings = scan_s3_versioning(_buckets(1))
+def _unprotected(n: int):
+    names = [f"s{i}" for i in range(n)]
+    cfn = _FakeCFN(
+        [{"StackName": name, "StackStatus": "CREATE_COMPLETE"} for name in names],
+        {name: False for name in names},
+    )
+    return scan_cfn_termination_protection("us-east-1", cfn)
+
+
+def test_one_unprotected_stack_is_the_base_severity():
+    findings = _unprotected(1)
     assert len(findings) == 1
-    assert findings[0].severity == rubrics.S3_VERSIONING_DISABLED.base == "low"
+    assert findings[0].severity == RUBRIC.base == "low"
 
 
 def test_a_widespread_count_escalates_the_draft():
-    # The behaviour #319 is about. An account with no versioning convention at all is a
-    # different finding from one bucket somebody forgot, and before this the two were identical.
-    n = rubrics.S3_VERSIONING_DISABLED.widespread
-    findings = scan_s3_versioning(_buckets(n))
+    # The behaviour #319 is about. An account that protects no stack at all is a different
+    # finding from one stack somebody forgot, and before this the two were identical.
+    findings = _unprotected(RUBRIC.widespread)
     assert len(findings) == 1 and findings[0].severity == "medium"
 
 
 def test_the_escalation_boundary_is_the_declared_count():
     # Pins the scanner to the TABLE's threshold rather than to a number that happens to match
     # today, so retuning `widespread` moves this test with it instead of breaking it.
-    n = rubrics.S3_VERSIONING_DISABLED.widespread
-    assert scan_s3_versioning(_buckets(n - 1))[0].severity == "low"
-    assert scan_s3_versioning(_buckets(n))[0].severity == "medium"
+    n = RUBRIC.widespread
+    assert _unprotected(n - 1)[0].severity == "low"
+    assert _unprotected(n)[0].severity == "medium"
 
 
 def test_every_finding_carries_its_checks_ceiling():
-    findings = scan_s3_versioning(_buckets(1))
-    assert findings[0].metadata["severity_ceiling"] == rubrics.S3_VERSIONING_DISABLED.ceiling
+    assert _unprotected(1)[0].metadata["severity_ceiling"] == RUBRIC.ceiling
 
 
 def test_the_termination_protection_ceiling_is_the_golden_gap_fix():

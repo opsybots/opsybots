@@ -1209,8 +1209,8 @@
         {
           "finding_id": "iam-roles-cross-account-no-externalid",
           "severity": "high",
-          "title": "1 IAM roles trust external accounts without ExternalId",
-          "description": "1 roles allow sts:AssumeRole from another AWS account without an effective constraint: an sts:ExternalId condition, or an aws:PrincipalOrgID condition whose value matches this account's own AWS Organization. aws:SourceArn and aws:SourceAccount do NOT count here: AWS populates both only when an AWS service principal makes the call, never for another account's user or role, so a condition on either is silently ineffective. When the trusted account is a third party that also serves other customers, an ExternalId is what stops one of those customers from getting the third party to assume your role for them (the confused deputy problem). It is not a secret, so it does not protect against the trusted account itself being compromised. 0 of these have administrator-equivalent permissions.",
+          "title": "1 IAM role trusts an external account without ExternalId",
+          "description": "1 role allows sts:AssumeRole from another AWS account without an effective constraint: an sts:ExternalId condition, or an aws:PrincipalOrgID condition whose value matches this account's own AWS Organization. aws:SourceArn and aws:SourceAccount do NOT count here: AWS populates both only when an AWS service principal makes the call, never for another account's user or role, so a condition on either is silently ineffective. When the trusted account is a third party that also serves other customers, an ExternalId is what stops one of those customers from getting the third party to assume your role for them (the confused deputy problem). It is not a secret, so it does not protect against the trusted account itself being compromised. 0 of these have administrator-equivalent permissions.",
           "resource": {
             "type": "aws:iam:role",
             "ids": [

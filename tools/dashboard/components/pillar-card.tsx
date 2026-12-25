@@ -4,6 +4,7 @@ import { cn } from "@/lib/utils";
 import { StatusDot } from "@/components/status-indicator";
 import { SeverityBar } from "@/components/severity-bar";
 import { ClearBadge } from "@/components/clear-badge";
+import { NO_RUNS_DETAIL, STATUS_LABEL } from "@/lib/pillars";
 import type { PillarCardView, ChipTone, HeroTone } from "@/lib/pillar-cards";
 
 // Full class strings, never interpolated, so Tailwind's scanner keeps them.
@@ -53,9 +54,9 @@ export function PillarCard({ card }: { card: PillarCardView }) {
             {card.label}
           </span>
         </div>
-        <p className="mt-3 text-lg font-extrabold tracking-tight text-fg-muted">Not deployed</p>
+        <p className="mt-3 text-lg font-extrabold tracking-tight text-fg-muted">{STATUS_LABEL.none}</p>
         <p className="mt-1.5 text-xs leading-relaxed text-fg-faint">
-          No agent for this pillar is deployed in this account.
+          {NO_RUNS_DETAIL}
         </p>
         <p className="mt-2.5 text-xs font-bold text-accent-text">Manage connections</p>
       </Link>

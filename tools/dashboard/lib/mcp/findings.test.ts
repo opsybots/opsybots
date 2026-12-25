@@ -590,7 +590,7 @@ describe("listFindings, refusals say only what the scans established", () => {
 describe("listFindings, empty pages that nobody checked", () => {
   const PRACTICE = "guardduty-threat-detection";
   const WARN =
-    "The checks behind this best practice did not all run and finish for what was asked, so an empty list does not mean it is in place. Call check_best_practices for its status.";
+    "The checks behind this best practice did not all run and finish for what was asked, so an empty list does not mean it has no gaps. Call check_best_practices for its status.";
   const ck = (name: string, status = "pass") => ({ name, status, findings_count: 0, unread: {} });
   const secRun = (region: string, checks: unknown[]) => {
     const r = run("security-scanner", region, []);

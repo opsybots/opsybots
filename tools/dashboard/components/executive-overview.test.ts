@@ -51,7 +51,7 @@ const overview = (over: Partial<OverviewBrief> = {}): OverviewBrief =>
 const practices: PracticeCardView = {
   checked: 46,
   arcs: [
-    { key: "inPlace", count: 33, label: "33 in place" },
+    { key: "inPlace", count: 33, label: "33 with no gaps" },
     { key: "gaps", count: 13, label: "13 gaps" },
     { key: "accepted", count: 0, label: "0 accepted" },
   ],
@@ -95,19 +95,19 @@ describe("ExecutiveOverview", () => {
 
   it("shows the practice figures once they have loaded", () => {
     const html = render();
-    expect(html).toContain("practices in place");
-    expect(html).toMatch(/23<\/span> of <span[^>]*>31<\/span> practices in place/);
+    expect(html).toContain("practices with no gaps");
+    expect(html).toMatch(/23<\/span> of <span[^>]*>31<\/span> practices with no gaps/);
   });
 
   it("draws placeholders, not figures, while the practices load", () => {
     const html = render({ practices: "loading" });
-    expect(html).not.toContain("practices in place");
+    expect(html).not.toContain("practices with no gaps");
     expect(html).toContain("animate-pulse");
   });
 
   it("draws neither when the practices cannot be read", () => {
     const html = render({ practices: null });
-    expect(html).not.toContain("practices in place");
+    expect(html).not.toContain("practices with no gaps");
     expect(html).not.toContain("animate-pulse");
   });
 

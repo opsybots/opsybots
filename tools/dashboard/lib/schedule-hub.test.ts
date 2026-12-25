@@ -18,7 +18,7 @@ describe("buildScheduleView", () => {
   it("maps agent health rows to name/cadence/lastRun and carries the accountId", () => {
     const v = buildScheduleView({
       health: [row(), row({ displayName: "Drift Watcher", scheduleSummary: "daily", lastRunLabel: "5h ago" })],
-      accountId: "111122223333", emailSubscribed: true, slackChannels: [], isAdmin: true,
+      accountId: "111122223333", emailConfigured: true, emailSubscribed: true, slackChannels: [], isAdmin: true,
     });
     expect(v.agents).toEqual([
       { name: "Cost Watchdog", cadence: "weekly (Mon)", lastRun: "2d ago" },
@@ -30,25 +30,30 @@ describe("buildScheduleView", () => {
   });
   it("marks agents unavailable when health is null (no reachable account) or empty", () => {
     for (const health of [null, [] as AgentHealthRow[]]) {
-      const v = buildScheduleView({ health, accountId: null, emailSubscribed: false, slackChannels: [], isAdmin: false });
+      const v = buildScheduleView({ health, accountId: null, emailConfigured: true, emailSubscribed: false, slackChannels: [], isAdmin: false });
       expect(v.agents).toEqual([]);
       expect(v.agentsAvailable).toBe(false);
     }
   });
   it("reflects the email subscription state", () => {
-    expect(buildScheduleView({ health: null, accountId: null, emailSubscribed: true, slackChannels: [], isAdmin: false }).delivery.email).toBe("subscribed");
-    expect(buildScheduleView({ health: null, accountId: null, emailSubscribed: false, slackChannels: [], isAdmin: false }).delivery.email).toBe("unsubscribed");
+    expect(buildScheduleView({ health: null, accountId: null, emailConfigured: true, emailSubscribed: true, slackChannels: [], isAdmin: false }).delivery.email).toBe("subscribed");
+    expect(buildScheduleView({ health: null, accountId: null, emailConfigured: true, emailSubscribed: false, slackChannels: [], isAdmin: false }).delivery.email).toBe("unsubscribed");
+  });
+  it("reports email as not set up whatever the person chose, because nothing can be sent", () => {
+    for (const emailSubscribed of [true, false]) {
+      expect(buildScheduleView({ health: null, accountId: null, emailConfigured: false, emailSubscribed, slackChannels: [], isAdmin: false }).delivery.email).toBe("not_set_up");
+    }
   });
   it("names the Slack channels for an admin with a connected account, in the order given", () => {
-    const v = buildScheduleView({ health: null, accountId: "111122223333", emailSubscribed: false, slackChannels: ["MSP internal", "Acme Retail"], isAdmin: true });
+    const v = buildScheduleView({ health: null, accountId: "111122223333", emailConfigured: true, emailSubscribed: false, slackChannels: ["MSP internal", "Acme Retail"], isAdmin: true });
     expect(v.delivery.slack).toEqual(["MSP internal", "Acme Retail"]);
   });
   it("tells an admin that no channel gets the account", () => {
-    expect(buildScheduleView({ health: null, accountId: "111122223333", emailSubscribed: false, slackChannels: [], isAdmin: true }).delivery.slack).toEqual([]);
+    expect(buildScheduleView({ health: null, accountId: "111122223333", emailConfigured: true, emailSubscribed: false, slackChannels: [], isAdmin: true }).delivery.slack).toEqual([]);
   });
   it("hides Slack from anyone but an admin, and with no connected account", () => {
-    expect(buildScheduleView({ health: null, accountId: "111122223333", emailSubscribed: false, slackChannels: ["MSP internal"], isAdmin: false }).delivery.slack).toBe("hidden");
-    expect(buildScheduleView({ health: null, accountId: null, emailSubscribed: false, slackChannels: ["MSP internal"], isAdmin: true }).delivery.slack).toBe("hidden");
+    expect(buildScheduleView({ health: null, accountId: "111122223333", emailConfigured: true, emailSubscribed: false, slackChannels: ["MSP internal"], isAdmin: false }).delivery.slack).toBe("hidden");
+    expect(buildScheduleView({ health: null, accountId: null, emailConfigured: true, emailSubscribed: false, slackChannels: ["MSP internal"], isAdmin: true }).delivery.slack).toBe("hidden");
   });
 });
 

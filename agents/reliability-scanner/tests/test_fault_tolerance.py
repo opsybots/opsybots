@@ -329,3 +329,63 @@ def test_lambda_access_denied_propagates():
 
     with pytest.raises(ClientError):
         scan_lambda_dlq("us-east-1", _DenyLambda())
+
+
+# --- OpsyBots' own functions are reported as its own -------------------------------------------
+
+
+def _own():
+    from opsybots_agents.own_resources import OwnResources
+
+    return OwnResources("111122223333", "acme", "arn:aws:iam::111122223333:role/ops-dashboard")
+
+
+def test_a_new_installs_own_functions_are_information_not_the_customers_gap():
+    """An empty account's first scan said 15 of its functions drop failed events. All 15 were
+    OpsyBots' own."""
+    from reliability_scanner.scanners import scan_lambda_dlq
+
+    names = ["acme-cost-watchdog", "ops-dashboard-jobs"]
+    lam = _FakeLambda(
+        [{"FunctionName": n} for n in names],
+        {},
+        {"acme-cost-watchdog": _policy("events.amazonaws.com")},
+    )
+    (finding,) = scan_lambda_dlq("us-east-1", lam, _own())
+    assert finding.finding_id == "rel-lambda-no-failure-handling-opsybots-us-east-1"
+    assert finding.severity == "info"
+    assert finding.metadata["severity_ceiling"] == "info"
+    assert (
+        finding.title == "2 of OpsyBots' own Lambda functions have no failure handling in us-east-1"
+    )
+    assert finding.resource.ids == names
+    assert finding.recommendation.action_type == "informational"
+
+
+def test_the_customers_functions_are_counted_without_opsybots_own():
+    from reliability_scanner.scanners import scan_lambda_dlq
+
+    lam = _FakeLambda(
+        [{"FunctionName": "acme-cost-watchdog"}, {"FunctionName": "worker"}],
+        {},
+        {"acme-cost-watchdog": _policy("events.amazonaws.com")},
+    )
+    by_id = {f.finding_id: f for f in scan_lambda_dlq("us-east-1", lam, _own())}
+    theirs = by_id["rel-lambda-no-failure-handling-us-east-1"]
+    assert theirs.resource.ids == ["worker"]
+    # Its grade no longer rests on OpsyBots' confirmed schedule.
+    assert theirs.severity == "low"
+    assert theirs.title.startswith("1 Lambda function(s)")
+    own = by_id["rel-lambda-no-failure-handling-opsybots-us-east-1"]
+    assert own.title == "1 of OpsyBots' own Lambda functions has no failure handling in us-east-1"
+
+
+def test_a_region_with_only_the_dashboard_is_not_told_about_scans():
+    """The agents and the dashboard can be in different regions of one account."""
+    from reliability_scanner.scanners import scan_lambda_dlq
+
+    lam = _FakeLambda([{"FunctionName": "ops-dashboard-web"}], {})
+    (finding,) = scan_lambda_dlq("us-east-1", lam, _own())
+    text = finding.description + finding.recommendation.summary
+    assert "scan" not in text and "agent" not in text
+    assert "function's log" in text

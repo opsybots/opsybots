@@ -17,7 +17,7 @@ function view(over: Partial<PracticeCardView> = {}): PracticeCardView {
   return {
     checked: 37,
     arcs: [
-      { key: "inPlace", count: 22, label: "22 in place" },
+      { key: "inPlace", count: 22, label: "22 with no gaps" },
       { key: "gaps", count: 13, label: "13 gaps" },
       { key: "accepted", count: 2, label: "2 accepted" },
     ],
@@ -40,7 +40,7 @@ function html(v: PracticeCardView = view(), s: Stance = STANCE) {
 describe("BestPracticesCard", () => {
   it("shows the legend breakdown beside the ring", () => {
     const out = html();
-    expect(out).toContain("22 in place");
+    expect(out).toContain("22 with no gaps");
     expect(out).toContain("13 gaps");
     expect(out).toContain("2 accepted");
   });
@@ -86,7 +86,7 @@ describe("BestPracticesCard", () => {
   it("tells a pre-checks fleet to upgrade instead of drawing an empty ring", () => {
     const out = html(view({ unavailable: true, checked: 0, notChecked: 38, pillars: [] }));
     expect(out).toContain("upgrade");
-    expect(out).not.toContain("in place");
+    expect(out).not.toContain("with no gaps");
   });
 
   it("links into the practices page", () => {

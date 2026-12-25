@@ -66,6 +66,30 @@ describe("FleetScheduleRollup", () => {
     expect(getAccountHealth).not.toHaveBeenCalled();
   });
 
+  describe("the Email line", () => {
+    async function emailLine(sender: string | undefined, subscribed: boolean): Promise<string> {
+      vi.stubEnv("REPORT_FROM_EMAIL", sender);
+      resolveTenant.mockResolvedValue({ userId: "u1", tenantId: "t1", role: "viewer" });
+      currentTenantAccount.mockResolvedValue(null);
+      getWeeklyEmail.mockResolvedValue(subscribed);
+      const html = await render();
+      vi.unstubAllEnvs();
+      return /Email: <span[^>]*>([^<]*)</.exec(html)?.[1] ?? "";
+    }
+
+    // The weekly email is on for everyone by default, so an install with no sender told every
+    // person they were subscribed to an email it can't send.
+    it("says email is not set up when the stack has no sender address", async () => {
+      expect(await emailLine(undefined, true)).toBe("Not set up on this install");
+      expect(await emailLine("", false)).toBe("Not set up on this install");
+    });
+
+    it("gives the person's own choice when it has one", async () => {
+      expect(await emailLine("reports@example.com", true)).toBe("You are subscribed");
+      expect(await emailLine("reports@example.com", false)).toBe("Not subscribed");
+    });
+  });
+
   describe("the Slack line", () => {
     const channel = (name: string, coverage: "every" | "selected", accountIds: string[] = []) => ({
       id: name, name, coverage, accountIds, revision: 1, lastPostedAt: null, testedAt: null,

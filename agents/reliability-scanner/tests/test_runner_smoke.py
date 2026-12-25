@@ -13,7 +13,6 @@ def test_empty_plan_produces_clean_run(monkeypatch):
         "scan_dynamodb_pitr",
         "scan_efs_backup",
         "scan_ebs_snapshot_coverage",
-        "scan_s3_versioning",
         "scan_rds_multi_az",
         "scan_elasticache_failover",
         "scan_asg_resilience",
@@ -35,7 +34,7 @@ def test_empty_plan_produces_clean_run(monkeypatch):
     )
     assert run.run_status == "success"
     assert run.summary.findings_count == 0
-    assert len(results) == 15  # All 15 scanners run on us-east-1
+    assert len(results) == 14  # every scanner, in any region
     assert run.agent_id == "reliability-scanner"
     assert "No reliability findings in us-east-1" in run.summary.headline
 
@@ -46,7 +45,7 @@ def test_headline_has_em_dash_delimiter_when_findings_present(monkeypatch):
     monkeypatch.setattr(
         runner,
         "_build_plan",
-        lambda region, session: [
+        lambda region, session, account_id: [
             runner.PlannedScan(
                 "fake",
                 "backups",

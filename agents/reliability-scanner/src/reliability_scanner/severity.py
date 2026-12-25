@@ -14,7 +14,7 @@ is only the table of instances. Read `Rubric` for what base / widespread / ceili
 What the table is FOR is comparability. Every base here is close to the constant it replaced,
 because those were defensible one at a time. What they were not was comparable, because they
 lived in six different files and nothing put them side by side. Collected, the scale can be
-argued about: whether a bucket with no versioning really belongs two levels under a database
+argued about: whether a volume with no snapshot really belongs two levels under a database
 with no backups is now a question with one place to answer it.
 
 The ceilings are the half that closes the golden set's `rel-cfn-no-termination-protection` gap.
@@ -78,16 +78,6 @@ EBS_NO_SNAPSHOT = Rubric(
     why_ceiling=(
         "Starts low because not every attached volume holds data worth keeping, but an account "
         "with no snapshot discipline at all over data-bearing volumes genuinely reaches high."
-    ),
-)
-
-S3_VERSIONING_DISABLED = Rubric(
-    base="low",
-    ceiling="high",
-    widespread=25,
-    why_ceiling=(
-        "Versioning is off by default, so one bucket without it is not a defect. Buckets are "
-        "also where data actually lives, so a regulated account with none of them versioned is."
     ),
 )
 
@@ -197,5 +187,17 @@ LAMBDA_NO_FAILURE_HANDLING = Rubric(
         "apply at all, which is the honest default. It reaches `high` rather than capping lower "
         "because a production function silently dropping failed events is a real data-loss path, "
         "and the confirmation now makes that a claim the scanner can support."
+    ),
+)
+
+# --- OpsyBots' own resources ------------------------------------------------------------------
+
+OPSYBOTS_OWN = Rubric(
+    base="info",
+    ceiling="info",
+    widespread=None,
+    why_ceiling=(
+        "OpsyBots created the resource and its next update would undo any change, so there is no "
+        "gap here for the customer to close, however many there are."
     ),
 )

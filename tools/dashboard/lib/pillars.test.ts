@@ -281,13 +281,13 @@ describe("rollupPillars", () => {
     expect(pillars.find((p) => p.id === "cost")!.metric).toContain("$1,104/mo");
   });
 
-  it("labels a pillar with no agents 'Not deployed' rather than claiming its agent is planned", () => {
+  it("says 'No runs' for a pillar with no agent runs, not why: the bucket shows only that none has run", () => {
     const pillars = rollupPillars([
       buildAgentView(makeSummary({ agent_id: "cost-watchdog", last_run: makeRun() })),
     ]);
     const availability = pillars.find((p) => p.id === "availability")!;
     expect(availability.comingSoon).toBe(true);
-    expect(availability.metric).toBe("Not deployed");
+    expect(availability.metric).toBe("No runs");
     expect(availability.metric).not.toContain("planned");
   });
 });

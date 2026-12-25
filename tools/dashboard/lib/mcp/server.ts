@@ -179,7 +179,7 @@ export function buildServer(caller: Caller, access: AgentAccess, db?: TenancyDb)
     "check_best_practices",
     {
       description:
-        "Lists the best practices OpsyBots checks in one account, each with its status: gap, not_verified, accepted, in_place or not_checked. Read warnings and scans before calling an account clean.",
+        "Lists the best practices OpsyBots checks in one account, each with its status: gap, not_verified, accepted, in_place or not_checked. in_place means the checks found no gap, which is also the status when the account has nothing to check. Read warnings and scans before calling an account clean.",
       inputSchema: z.strictObject({
         account_id: accountId,
         status: z.enum(PRACTICE_STATUSES).optional(),

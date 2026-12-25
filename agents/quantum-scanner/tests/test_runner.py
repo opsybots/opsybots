@@ -200,7 +200,7 @@ def test_run_region_returns_the_inventory_the_plan_filled(monkeypatch):
         note="n",
     )
 
-    def build(region, session, inventory=None, resource_prefix=None, dashboard_arn=None):
+    def build(region, session, inventory=None, *_):
         inventory.append(item)
         return []
 
@@ -273,7 +273,7 @@ def test_resource_prefix_comes_from_the_environment_when_not_given(monkeypatch):
     monkeypatch.setattr(
         runner,
         "_build_plan",
-        lambda r, s, inv=None, prefix=None, dash=None: seen.append(prefix) or [],
+        lambda r, s, inv=None, prefix=None, dash=None, account=None: seen.append(prefix) or [],
     )
     monkeypatch.setenv("RESOURCE_PREFIX", "acme")
     runner.run_region("111122223333", "us-east-1", use_llm=False, session=FakeSession())
@@ -295,7 +295,7 @@ def test_dashboard_principal_arn_comes_from_the_environment_when_not_given(monke
     monkeypatch.setattr(
         runner,
         "_build_plan",
-        lambda r, s, inv=None, prefix=None, dash=None: seen.append(dash) or [],
+        lambda r, s, inv=None, prefix=None, dash=None, account=None: seen.append(dash) or [],
     )
     monkeypatch.setenv("DASHBOARD_PRINCIPAL_ARN", DASHBOARD)
     runner.run_region("111122223333", "us-east-1", use_llm=False, session=FakeSession())
@@ -318,11 +318,11 @@ def test_the_plan_passes_the_prefix_and_dashboard_to_the_cloudtrail_check(monkey
     monkeypatch.setattr(
         runner,
         "scan_aws_api_client_key_exchange",
-        lambda region, ct, inv, resource_prefix=None, dashboard_principal_arn=None: (
-            got.append((resource_prefix, dashboard_principal_arn)) or []
+        lambda region, ct, inv, resource_prefix=None, dashboard_principal_arn=None, account_id=None: (
+            got.append((resource_prefix, dashboard_principal_arn, account_id)) or []
         ),
     )
-    for p in runner._build_plan("us-east-1", FakeSession(), [], "acme", DASHBOARD):
+    for p in runner._build_plan("us-east-1", FakeSession(), [], "acme", DASHBOARD, "111122223333"):
         if p.name == "aws_api_client_key_exchange":
             p.fn()
-    assert got == [("acme", DASHBOARD)]
+    assert got == [("acme", DASHBOARD, "111122223333")]

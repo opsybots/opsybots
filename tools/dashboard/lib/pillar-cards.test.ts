@@ -453,7 +453,7 @@ describe("buildPillarCards meta", () => {
   it("marks a pillar with no agents as not deployed", () => {
     const cards = buildPillarCards([rollup("performance", "issues", [])], NOW);
     expect(cards[0]!.deployed).toBe(false);
-    expect(cards[0]!.hero).toEqual({ value: "Not deployed", label: "" });
+    expect(cards[0]!.hero).toEqual({ value: "No runs", label: "" });
     expect(cards[0]!.agents).toEqual([]);
     expect(cards[0]!.lastRunRelative).toBeNull();
   });

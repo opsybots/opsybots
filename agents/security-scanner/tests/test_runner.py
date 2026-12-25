@@ -66,6 +66,21 @@ def _finding(finding_id: str = "sec-fake-guardduty", severity: str = "high") -> 
     )
 
 
+def test_the_plan_tells_the_s3_check_what_opsybots_created(monkeypatch, fake_session):
+    from opsybots_agents.own_resources import OwnResources
+
+    seen = []
+    monkeypatch.setattr(runner.scanners, "scan_s3_posture", lambda s3, own: seen.append(own) or [])
+    monkeypatch.setenv("RESOURCE_PREFIX", "acme")
+    monkeypatch.setenv("DASHBOARD_PRINCIPAL_ARN", "arn:aws:iam::000000000000:role/ops-dashboard")
+    for p in runner._build_plan("us-east-1", fake_session, "000000000000"):
+        if p.name == "s3_posture":
+            p.fn()
+    assert seen == [
+        OwnResources("000000000000", "acme", "arn:aws:iam::000000000000:role/ops-dashboard")
+    ]
+
+
 def test_run_records_a_check_per_planned_scan(monkeypatch, fake_session):
     run, _ = runner.run_region("000000000000", "us-east-1", use_llm=False, session=fake_session)
     assert run.checks is not None

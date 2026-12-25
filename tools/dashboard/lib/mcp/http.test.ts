@@ -581,6 +581,10 @@ describe("the server", () => {
     for (const name of ["list_findings", "check_best_practices"]) {
       expect(tool(name).description).toMatch(/warnings and scans/);
     }
+    // An agent reading `in_place` alone would call an account with no databases well backed up.
+    expect(tool("check_best_practices").description).toContain(
+      "in_place means the checks found no gap, which is also the status when the account has nothing to check.",
+    );
   });
 });
 

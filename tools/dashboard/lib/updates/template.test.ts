@@ -74,6 +74,16 @@ describe("the web function's environment", () => {
   });
 });
 
+describe("the report sender", () => {
+  it("reaches the jobs function, which sends, and the web function, which says whether email works", () => {
+    for (const name of ["WebFunction", "JobsFunction"]) {
+      expect(environmentOf(name)["REPORT_FROM_EMAIL"], name).toBe(
+        '!If [HasReportSender, !Ref ReportSenderEmail, !Ref "AWS::NoValue"]',
+      );
+    }
+  });
+});
+
 describe("the update check setting", () => {
   it("reaches the two functions that check, and not the install function", () => {
     for (const name of ["WebFunction", "JobsFunction"]) {

@@ -115,13 +115,13 @@ describe("buildExecTiles", () => {
 
   it("sends an undeployed pillar to connections, with no figure", () => {
     const [t] = buildExecTiles([
-      card({ deployed: false, status: "none", hero: { value: "Not deployed", label: "" } }),
+      card({ deployed: false, status: "none", hero: { value: "No runs", label: "" } }),
     ]);
     expect(t!.deployed).toBe(false);
     expect(t!.href).toBe("/accounts");
-    expect(t!.statusLabel).toBe("Not deployed");
+    expect(t!.statusLabel).toBe("No runs");
     expect(t!.figure).toBeNull();
-    expect(t!.detail).toBe("No agent covers this pillar yet.");
+    expect(t!.detail).toBe("No agent for this pillar has run in this account. An admin can turn one on.");
   });
 
   it("leads the cost pillar with the savings figure, its unit split off, whatever its status", () => {
@@ -162,7 +162,7 @@ describe("execPracticeLine", () => {
   const view = (over: Partial<PracticeCardView> = {}): PracticeCardView => ({
     checked: 46,
     arcs: [
-      { key: "inPlace", count: 33, label: "33 in place" },
+      { key: "inPlace", count: 33, label: "33 with no gaps" },
       { key: "gaps", count: 13, label: "13 gaps" },
       { key: "accepted", count: 0, label: "0 accepted" },
     ],

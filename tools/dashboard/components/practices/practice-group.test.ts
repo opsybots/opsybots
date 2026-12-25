@@ -50,13 +50,13 @@ const MIXED = group([
 describe("PracticeGroupCard", () => {
   it("names what the collapsed half holds, from that half's own counts", () => {
     // Not rounded to the largest bucket: the line has to say the accepted one is in there too.
-    expect(html(MIXED)).toContain("2 in place · 1 accepted");
+    expect(html(MIXED)).toContain("2 with no gaps · 1 accepted");
   });
 
   it("renders the gap rows outside the disclosure, so they need no click", () => {
     const out = html(MIXED);
     // Anchored on the disclosure ELEMENT, not on its label: the group heading's own summary also
-    // reads "2 in place" and sits above everything, so indexing on the text finds the wrong one.
+    // reads "2 with no gaps" and sits above everything, so indexing on the text finds the wrong one.
     const disclosureAt = out.indexOf('<details class="group/disclosure');
     expect(disclosureAt).toBeGreaterThan(-1);
     expect(out.indexOf("practice g1")).toBeLessThan(disclosureAt);
@@ -66,11 +66,11 @@ describe("PracticeGroupCard", () => {
   });
 
   it("renders no disclosure at all for a pillar with nothing to collapse", () => {
-    expect(html(group([row("gap", "g1")]))).not.toContain("in place");
+    expect(html(group([row("gap", "g1")]))).not.toContain("with no gaps");
   });
 
   it("renders no disclosure in a FILTERED view, where the filter already narrowed the set", () => {
-    // Collapsing inside "In place" would hide the very rows the reader asked to see.
+    // Collapsing inside "No gaps found" would hide the very rows the reader asked to see.
     const out = html(group([row("in_place", "p1"), row("in_place", "p2")]), "in-place");
     expect(out).toContain("practice p1");
     expect(out).not.toContain("<details class=\"group/disclosure");

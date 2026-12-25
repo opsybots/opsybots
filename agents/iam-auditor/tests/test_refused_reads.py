@@ -306,6 +306,11 @@ class _ListPoliciesRefused:
         return _RaisingPaginator(_err(self._code, "ListPolicies"))
 
 
+class _ListPoliciesEmpty(_ListPoliciesRefused):
+    def get_paginator(self, name):
+        return _FakePaginator()
+
+
 def _org_ctx(orgs):
     return build_context(
         ACCT, iam=FakeIam(), organizations=orgs, access_analyzer=FakeAccessAnalyzer()
@@ -334,6 +339,27 @@ def test_a_refused_list_policies_on_a_member_account_stays_an_answer():
         findings = scanners.scan_organization_state(ctx)
     assert [f.finding_id for f in findings] == ["iam-organization-info"]
     assert rec == {}
+
+
+def test_a_member_account_is_told_its_policies_cannot_be_read_never_that_there_are_none():
+    """AWS lets only the management account or a delegated administrator list them, so a zero
+    here was a number the scan never read."""
+    ctx = _org_ctx(_ListPoliciesRefused(master_account_id="222233334444"))
+    found = scanners.scan_organization_state(ctx)[0]
+    assert found.title == "Member of AWS Organization o-abc123"
+    assert "0 service control" not in found.description
+    assert "AWS does not let this account list the organization's service control policies" in (
+        found.description
+    )
+    assert found.evidence.raw["scps"] is None
+    assert "onboarding additional accounts" not in found.recommendation.summary
+
+
+def test_a_management_account_with_no_policies_is_told_so():
+    ctx = _org_ctx(_ListPoliciesEmpty(master_account_id=ACCT))
+    found = scanners.scan_organization_state(ctx)[0]
+    assert found.title == "AWS Organization o-abc123, 0 service control policies"
+    assert found.evidence.raw["scps"] == []
 
 
 def test_throttled_organizations_reads_are_prefetch_failures():

@@ -266,7 +266,7 @@ function practiceUnfinished(agents: LoadedAgentFull[], practice: string, region?
 }
 
 const PRACTICE_WARNING =
-  "The checks behind this best practice did not all run and finish for what was asked, so an empty list does not mean it is in place. Call check_best_practices for its status.";
+  "The checks behind this best practice did not all run and finish for what was asked, so an empty list does not mean it has no gaps. Call check_best_practices for its status.";
 
 export async function listFindings(
   account: OpenedAccount,

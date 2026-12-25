@@ -51,7 +51,7 @@ export function buildPracticeCard(rows: PracticeRow[]): PracticeCardView {
   return {
     checked: counts.inPlace + counts.gaps + counts.accepted,
     arcs: [
-      { key: "inPlace", count: counts.inPlace, label: `${counts.inPlace} in place` },
+      { key: "inPlace", count: counts.inPlace, label: `${counts.inPlace} with no gaps` },
       {
         key: "gaps",
         count: counts.gaps,

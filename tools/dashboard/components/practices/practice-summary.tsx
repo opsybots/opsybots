@@ -11,7 +11,7 @@ export function PracticeSummary({
   className?: string;
 }) {
   const parts = [
-    counts.inPlace > 0 ? `${counts.inPlace} in place` : null,
+    counts.inPlace > 0 ? `${counts.inPlace} with no gaps` : null,
     counts.gaps > 0 ? `${counts.gaps} ${counts.gaps === 1 ? "gap" : "gaps"}` : null,
     counts.accepted > 0 ? `${counts.accepted} accepted` : null,
     counts.notVerified > 0 ? `${counts.notVerified} not verified` : null,

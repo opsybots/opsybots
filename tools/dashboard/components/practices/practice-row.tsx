@@ -6,7 +6,10 @@ import { gapEvidence, refusedActions, type PracticeRow, type PracticeStatus } fr
 import { appPath } from "@/lib/front-door";
 
 export const STATUS_LABEL: Record<PracticeStatus, string> = {
-  in_place: "In place",
+  // Not "In place": an account with no databases passes every database check, and a practice about
+  // something the account does not have is not in place. What the checks know is that they found
+  // no gap. The key keeps its name, which the MCP server's callers read.
+  in_place: "No gaps found",
   gap: "Gap",
   not_verified: "Not verified",
   accepted: "Accepted",
@@ -28,7 +31,7 @@ const EMPTY: ReadonlySet<string> = new Set();
  * exists to keep the checks-not-run copy honest about WHICH cause it is describing.
  *
  * A backing check can be absent from every scanned region's plan for two unrelated reasons: no
- * region in scope plans it (the region-planning case, four catalogued checks are us-east-1 only),
+ * region in scope plans it (the region-planning case, three catalogued checks are us-east-1 only),
  * or the customer's deployed bundle predates the check being catalogued at all. The second becomes
  * reachable the first time a check is catalogued after a release ships, and until then the copy
  * would have explained region planning to someone whose real fix is an upgrade.

@@ -2,6 +2,7 @@
 import "server-only";
 import { weekStartOf } from "@/lib/week";
 import type { ReportModel } from "@/lib/brief-compose";
+import { reportEmailConfigured } from "./email-configured";
 import { buildReportEmail } from "./report-email";
 import { logOpsError, logOpsInfo, OPS_EVENTS } from "@/lib/observability/ops-event";
 import { appUrl } from "@/lib/app-url";
@@ -141,8 +142,8 @@ export const liveDeliverDeps: DeliverDeps = {
   get appBaseUrl() {
     return process.env.APP_BASE_URL ?? "";
   },
-  // The same variable getReportSendDeps requires, read per call so it follows the environment.
-  emailConfigured: () => Boolean(process.env.REPORT_FROM_EMAIL),
+  // The same variable getReportSendDeps requires.
+  emailConfigured: reportEmailConfigured,
   listAccounts: async () => {
     const rows = await (await import("@/lib/tenancy/accounts-repo")).getAccountsRepo().listForSweep();
     return rows

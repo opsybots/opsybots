@@ -311,10 +311,10 @@ export const PRACTICES: GeneratedPractice[] = [
   },
   {
     id: "storage-restorable",
-    label: "Volumes and buckets keep a restorable earlier copy",
-    why: "An overwritten object or a lost volume has nothing to restore from unless a snapshot or a previous version exists.",
+    label: "Volumes keep a restorable earlier copy",
+    why: "A lost or corrupted volume has nothing to restore from unless a snapshot exists.",
     pillarId: "availability",
-    checks: [{ agent: "reliability-scanner", check: "ebs_snapshot_coverage" }, { agent: "reliability-scanner", check: "s3_versioning" }],
+    checks: [{ agent: "reliability-scanner", check: "ebs_snapshot_coverage" }],
     references: [],
   },
   {

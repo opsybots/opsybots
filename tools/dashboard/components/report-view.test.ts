@@ -168,11 +168,13 @@ describe("ReportView practice coverage", () => {
       practices: { inPlace: 22, gaps: 13, accepted: 2, notVerified: 1, notChecked: 0 },
     });
     expect(html).toContain("22 of 37");
+    // Never "in place": an account with no databases passes every database practice.
+    expect(html).toContain("Practices with no gaps");
   });
 
   it("renders no coverage line for a report composed before the field existed", () => {
     // Absent means unknown, never zero. An older archived report must not claim "0 of 0".
     const html = render({ ...model, practices: undefined });
-    expect(html).not.toContain("Practices in place");
+    expect(html).not.toContain("Practices with no gaps");
   });
 });

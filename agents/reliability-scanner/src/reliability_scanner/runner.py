@@ -10,6 +10,7 @@ from ulid import ULID
 from opsybots_agents import inference
 from opsybots_agents import output_contract
 from opsybots_agents import suppressions as suppressions_module
+from opsybots_agents.own_resources import OwnResources
 from opsybots_agents.scanning import (
     PlannedScan,
     ScannerResult,
@@ -36,7 +37,10 @@ from . import scanners as scanners
 UTC = timezone.utc
 
 
-def _build_plan(region: str, session: boto3.Session) -> list[PlannedScan]:
+def _build_plan(
+    region: str, session: boto3.Session, account_id: str | None = None
+) -> list[PlannedScan]:
+    own = OwnResources.from_env(account_id)
     rds = session.client("rds", region_name=region)
     dynamodb = session.client("dynamodb", region_name=region)
     efs = session.client("efs", region_name=region)
@@ -47,9 +51,8 @@ def _build_plan(region: str, session: boto3.Session) -> list[PlannedScan]:
     sqs = session.client("sqs", region_name=region)
     lambda_client = session.client("lambda", region_name=region)
     cfn = session.client("cloudformation", region_name=region)
-    s3 = session.client("s3", region_name="us-east-1")  # S3 listing is global
 
-    plan: list[PlannedScan] = [
+    return [
         # Recoverability
         PlannedScan("rds_backups", "backups", lambda: scanners.scan_rds_backups(region, rds)),
         PlannedScan(
@@ -81,7 +84,9 @@ def _build_plan(region: str, session: boto3.Session) -> list[PlannedScan]:
         # Fault tolerance
         PlannedScan("sqs_dlq", "fault_tolerance", lambda: scanners.scan_sqs_dlq(region, sqs)),
         PlannedScan(
-            "lambda_dlq", "fault_tolerance", lambda: scanners.scan_lambda_dlq(region, lambda_client)
+            "lambda_dlq",
+            "fault_tolerance",
+            lambda: scanners.scan_lambda_dlq(region, lambda_client, own),
         ),
         # Change safety
         PlannedScan(
@@ -102,15 +107,9 @@ def _build_plan(region: str, session: boto3.Session) -> list[PlannedScan]:
         PlannedScan(
             "cfn_termination_protection",
             "deletion_protection",
-            lambda: scanners.scan_cfn_termination_protection(region, cfn),
+            lambda: scanners.scan_cfn_termination_protection(region, cfn, own),
         ),
     ]
-    if region == "us-east-1":
-        # S3 is account-global; only run on the us-east-1 plan.
-        plan.append(
-            PlannedScan("s3_versioning", "backups", lambda: scanners.scan_s3_versioning(s3))
-        )
-    return plan
 
 
 def run_region(
@@ -123,7 +122,7 @@ def run_region(
 ) -> tuple[AgentRun, list[ScannerResult]]:
     started = datetime.now(UTC)
     session = session or boto3.Session(region_name=region)
-    plan = _build_plan(region, session)
+    plan = _build_plan(region, session, account_id)
     results = [run_scan(s) for s in plan]
     candidates: list[Finding] = [f for r in results for f in r.findings]
     errors = [r for r in results if r.error]

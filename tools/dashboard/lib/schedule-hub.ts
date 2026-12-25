@@ -17,7 +17,10 @@ export interface ScheduleView {
   accountId: string | null;
   report: { cadence: string };
   delivery: {
-    email: "subscribed" | "unsubscribed";
+    /** `not_set_up` when this install has no sender address, whatever the person chose: the weekly
+     *  email is on for everyone by default, so their choice alone would promise an email that
+     *  can't be sent. */
+    email: "subscribed" | "unsubscribed" | "not_set_up";
     /** The channels that get this account's brief, [] for none. */
     slack: string[] | "hidden";
   };
@@ -27,6 +30,8 @@ export interface ScheduleViewInput {
   /** Agent health rows for the selected account, or null when there is no reachable account. */
   health: AgentHealthRow[] | null;
   accountId: string | null;
+  /** From reportEmailConfigured. */
+  emailConfigured: boolean;
   emailSubscribed: boolean;
   /** From slackChannelNames. */
   slackChannels: string[];
@@ -53,7 +58,11 @@ export function buildScheduleView(input: ScheduleViewInput): ScheduleView {
     accountId: input.accountId,
     report: { cadence: "every Monday" },
     delivery: {
-      email: input.emailSubscribed ? "subscribed" : "unsubscribed",
+      email: !input.emailConfigured
+        ? "not_set_up"
+        : input.emailSubscribed
+          ? "subscribed"
+          : "unsubscribed",
       // The line is about an account, so there is none without one.
       slack: input.isAdmin && input.accountId ? input.slackChannels : "hidden",
     },

@@ -5,8 +5,15 @@ import { currentTenantAccount, getAccountHealth } from "@/lib/fleet/account-heal
 import { getMembershipsRepo } from "@/lib/tenancy/memberships-repo";
 import { getSlackChannelsRepo } from "@/lib/tenancy/slack-channels-repo";
 import { buildScheduleView, slackChannelNames, type ScheduleView } from "@/lib/schedule-hub";
+import { reportEmailConfigured } from "@/lib/reports/email-configured";
 import { ErrorBanner } from "@/components/error-banner";
 import { AwsAccessError } from "@/lib/aws/errors";
+
+const EMAIL_STATUS: Record<ScheduleView["delivery"]["email"], string> = {
+  subscribed: "You are subscribed",
+  unsubscribed: "Not subscribed",
+  not_set_up: "Not set up on this install",
+};
 
 function Card({ title, children }: { title: string; children: React.ReactNode }) {
   return (
@@ -65,6 +72,7 @@ export async function FleetScheduleRollup() {
   const view: ScheduleView = buildScheduleView({
     health,
     accountId: account?.accountId ?? null,
+    emailConfigured: reportEmailConfigured(),
     emailSubscribed,
     slackChannels: account ? slackChannelNames(slackChannels, account.accountId) : [],
     isAdmin: role === "admin",
@@ -106,7 +114,7 @@ export async function FleetScheduleRollup() {
 
       <Card title="Delivery">
         <p className="text-sm text-fg-muted">
-          Email: <span className="font-medium text-fg">{view.delivery.email === "subscribed" ? "You are subscribed" : "Not subscribed"}</span>
+          Email: <span className="font-medium text-fg">{EMAIL_STATUS[view.delivery.email]}</span>
         </p>
         {view.delivery.slack !== "hidden" ? (
           <p className="text-sm text-fg-muted">

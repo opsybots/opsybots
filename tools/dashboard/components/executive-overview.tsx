@@ -122,7 +122,7 @@ function Headline({
                   <span className="text-xl font-semibold text-fg-faint"> of {practiceTotal.checked}</span>
                 </>
               }
-              label="practices in place"
+              label="practices with no gaps"
               tone="muted"
             />
           ) : null}
@@ -156,7 +156,7 @@ function PracticeLine({ tile, practices }: { tile: ExecPillarTile; practices: Ex
         ) : (
           <>
             <span className="font-semibold tabular-nums text-fg">{line.inPlace}</span> of{" "}
-            <span className="tabular-nums">{line.checked}</span> practices in place
+            <span className="tabular-nums">{line.checked}</span> practices with no gaps
           </>
         )}
       </p>

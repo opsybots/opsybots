@@ -104,7 +104,7 @@ export function ReportView({
               n={`${model.practices.inPlace} of ${
                 model.practices.inPlace + model.practices.gaps + model.practices.accepted
               }`}
-              label="Practices in place"
+              label="Practices with no gaps"
               tone="fg"
             />
           )}

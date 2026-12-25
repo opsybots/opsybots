@@ -10,6 +10,7 @@ from ulid import ULID
 from opsybots_agents import inference
 from opsybots_agents import output_contract
 from opsybots_agents import suppressions as suppressions_module
+from opsybots_agents.own_resources import OwnResources
 from opsybots_agents.scanning import (
     PlannedScan,
     ScannerResult,
@@ -154,7 +155,10 @@ def _build_plan(region: str, session: boto3.Session, account_id: str) -> list[Pl
     ]
     if region == "us-east-1":
         # S3 is account-global; only run on the us-east-1 plan
-        plan.append(PlannedScan("s3_posture", "encryption", lambda: scanners.scan_s3_posture(s3)))
+        own = OwnResources.from_env(account_id)
+        plan.append(
+            PlannedScan("s3_posture", "encryption", lambda: scanners.scan_s3_posture(s3, own))
+        )
     return plan
 
 

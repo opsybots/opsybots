@@ -609,6 +609,8 @@ def test_each_functions_environment_is_exactly_the_spec_table():
         "OPSYBOTS_STACK_ID": {"Ref": "AWS::StackId"},
         "OPSYBOTS_ARTIFACT_BUCKET": {"Fn::If": ["UseDefaultArtifactBucket", {"Ref": "AWS::NoValue"}, {"Ref": "ArtifactBucket"}]},
         "OPSYBOTS_CHECK_FOR_UPDATES": {"Ref": "CheckForUpdates"},
+        # Read, never sent from: whether to say the weekly email is set up on this install.
+        "REPORT_FROM_EMAIL": {"Fn::If": ["HasReportSender", {"Ref": "ReportSenderEmail"}, {"Ref": "AWS::NoValue"}]},
         # Agent access: the function takes any one missing as off, so all four are there or none is.
         "OPSYBOTS_MCP_URL": when_agents(MCP_URL),
         "OPSYBOTS_MCP_SIGN_IN_URL": when_agents({"Fn::Sub": "https://${SignInDomain}.auth.${AWS::Region}.amazoncognito.com"}),

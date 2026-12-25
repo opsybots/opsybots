@@ -11,7 +11,7 @@
 import type { PillarCardView } from "@/lib/pillar-cards";
 import type { PracticeCardView } from "@/lib/practice-card";
 import type { PillarId } from "@/lib/pillars";
-import { STATUS_LABEL } from "@/lib/pillars";
+import { NO_RUNS_DETAIL, STATUS_LABEL } from "@/lib/pillars";
 
 /** The tile's colour. "muted" is everything that is neither a finding nor a verified clean scan. */
 export type ExecTone = "risk" | "attention" | "healthy" | "muted";
@@ -44,8 +44,6 @@ export interface ExecPillarTile {
 export const PARTLY_CHECKED = "Partly checked";
 /** A healthy-status pillar whose clean result is older than its schedule allows (#788). */
 export const OUT_OF_DATE = "Out of date";
-
-const NOT_DEPLOYED = "Not deployed";
 
 function plural(n: number, one: string, many: string): string {
   return n === 1 ? one : many;
@@ -118,10 +116,10 @@ export function buildExecTiles(cards: PillarCardView[]): ExecPillarTile[] {
         href: "/accounts",
         deployed: false,
         tone: "muted",
-        statusLabel: NOT_DEPLOYED,
+        statusLabel: STATUS_LABEL.none,
         figure: null,
         figureTone: "muted",
-        detail: "No agent covers this pillar yet.",
+        detail: NO_RUNS_DETAIL,
       };
     }
     const { tone, statusLabel } = toneOf(card);

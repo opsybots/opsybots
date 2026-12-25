@@ -784,6 +784,21 @@ def scan_guardduty_feature_coverage(region: str, gd) -> list[Finding]:
     ]
 
 
+def _vpc_in_use(ec2, vpc_id: str) -> bool:
+    """Whether anything has a network interface in this VPC right now: every instance, database,
+    load balancer, VPC-attached function and endpoint does. A refused read counts as in use, so
+    the finding keeps its full grade when we could not look."""
+    try:
+        pages = ec2.get_paginator("describe_network_interfaces").paginate(
+            Filters=[{"Name": "vpc-id", "Values": [vpc_id]}], PaginationConfig={"MaxItems": 1}
+        )
+        return any(page.get("NetworkInterfaces") for page in pages)
+    except ClientError as e:
+        if skip_if_refused(e, "ec2:DescribeNetworkInterfaces"):
+            return True
+        raise
+
+
 def scan_vpc_flow_logs_coverage(region: str, ec2) -> list[Finding]:
     vpcs = []
     for page in ec2.get_paginator("describe_vpcs").paginate():
@@ -813,6 +828,10 @@ def scan_vpc_flow_logs_coverage(region: str, ec2) -> list[Finding]:
                         "is_default": v.get("IsDefault", False),
                         "cidr": v.get("CidrBlock"),
                         "name": vpc_name,
+                        # Asked of the default VPC alone. AWS made that one; one somebody made is
+                        # for something, and a scheduled task or a group scaled to zero leaves no
+                        # interface at the moment of a scan.
+                        "unused_default": bool(v.get("IsDefault")) and not _vpc_in_use(ec2, vpc_id),
                     }
                 )
         except ClientError as e:
@@ -821,14 +840,37 @@ def scan_vpc_flow_logs_coverage(region: str, ec2) -> list[Finding]:
             raise
     if not uncovered:
         return []
-    sev: Severity = "high"
+    # AWS puts a default VPC in every region of a new account, and most stay empty. It stays a
+    # finding, since CIS asks for flow logs in every VPC, but with the ceiling and without the
+    # compliance bump. A region has one default VPC at most.
+    uncovered.sort(key=lambda u: u["unused_default"])
+    total = len(uncovered)
+    unused = uncovered[-1]["unused_default"]
+    vpcs_text = "1 VPC" if total == 1 else f"{total} VPCs"
+    seen = "nothing had a network interface in it when this scan looked"
+    if unused and total == 1:
+        sev: Severity = "low"
+        title = f"The unused default VPC has no active flow logs in {region}"
+        usage = f" It is the default VPC that AWS creates in each region, and {seen}."
+        when = " before anything runs in it"
+        metadata = {"severity_ceiling": "low"}
+    else:
+        sev = "high"
+        title = f"{vpcs_text} without active flow logs in {region}"
+        usage = ""
+        if unused:
+            title += ", one of them the unused default VPC"
+            usage = f" One is the default VPC that AWS creates in each region, and {seen}."
+        when = ""
+        metadata = {"compliance_signal": True}
     return [
         _candidate(
             finding_id=f"sec-vpc-no-flow-logs-{region}",
             severity_str=sev,
-            title=f"{len(uncovered)} VPC(s) without active flow logs in {region}",
+            title=title,
             description=(
-                f"{len(uncovered)} VPC(s) in {region} have no ACTIVE VPC Flow Log. Without flow logs, network "
+                f"{vpcs_text} in {region} {'has' if total == 1 else 'have'} no ACTIVE VPC Flow Log."
+                f"{usage} Without flow logs, network "
                 "telemetry needed for breach investigation, lateral-movement detection, and exfiltration "
                 "analysis is unavailable. CIS AWS Foundations Benchmark v3.0 control 3.7 expects VPC "
                 "flow logging in every VPC."
@@ -836,12 +878,14 @@ def scan_vpc_flow_logs_coverage(region: str, ec2) -> list[Finding]:
             resource_type="aws:ec2:vpc",
             resource_ids=[u["vpc_id"] for u in uncovered],
             region=region,
-            evidence_query="ec2.describe_vpcs + describe_flow_logs (filter active)",
+            evidence_query=(
+                "ec2.describe_vpcs + describe_flow_logs (filter active) + describe_network_interfaces"
+            ),
             evidence_raw=uncovered,
-            rec_summary="Enable flow logs on each uncovered VPC (create-flow-logs --resource-type VPC --resource-ids <vpc-id> --traffic-type ALL --log-destination-type s3 --log-destination arn:aws:s3:::<vpc-logs-bucket>, or deliver to CloudWatch Logs).",
+            rec_summary=f"Enable flow logs on each uncovered VPC{when} (create-flow-logs --resource-type VPC --resource-ids <vpc-id> --traffic-type ALL --log-destination-type s3 --log-destination arn:aws:s3:::<vpc-logs-bucket>, or deliver to CloudWatch Logs).",
             confidence="high",
             tags=["vpc", "flow-logs", "compliance", "detection"],
-            metadata={"compliance_signal": True},
+            metadata=metadata,
         )
     ]
 

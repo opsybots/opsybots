@@ -7,7 +7,6 @@ from .backups import (
     scan_dynamodb_pitr,
     scan_efs_backup,
     scan_ebs_snapshot_coverage,
-    scan_s3_versioning,
 )
 from .availability import (
     scan_rds_multi_az,
@@ -32,7 +31,6 @@ __all__ = [
     "scan_dynamodb_pitr",
     "scan_efs_backup",
     "scan_ebs_snapshot_coverage",
-    "scan_s3_versioning",
     "scan_rds_multi_az",
     "scan_elasticache_failover",
     "scan_asg_resilience",

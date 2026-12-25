@@ -12,7 +12,6 @@ from ..severity import (
     EFS_BACKUP_DISABLED,
     RDS_BACKUPS_DISABLED,
     RDS_BACKUPS_SHORT,
-    S3_VERSIONING_DISABLED,
 )
 from ._common import _candidate, signals_for
 
@@ -138,7 +137,7 @@ def scan_dynamodb_pitr(region: str, dynamodb) -> list[Finding]:
             desc = dynamodb.describe_continuous_backups(TableName=name)
         except ClientError as e:
             code = e.response.get("Error", {}).get("Code", "")
-            # Same shape as scan_s3_versioning below, closed in the same pass. A deleted table
+            # A real API failure must not make the table vanish from the check. A deleted table
             # and a table this role may not read are both "skip one resource, keep scanning";
             # anything else is a genuine API failure and must surface as a scanner error rather
             # than silently shrinking the table set the finding is computed from.
@@ -259,54 +258,5 @@ def scan_ebs_snapshot_coverage(region: str, ec2) -> list[Finding]:
             rec_summary="Add data-bearing volumes to a Data Lifecycle Manager policy or AWS Backup plan for scheduled snapshots.",
             tags=["ebs", "backups", "recoverability"],
             metadata=EBS_NO_SNAPSHOT.with_ceiling(signals_for(uncovered)),
-        )
-    ]
-
-
-def scan_s3_versioning(s3) -> list[Finding]:
-    """S3 buckets without versioning (account-global; run only in the us-east-1 pass)."""
-    buckets = [
-        b["Name"]
-        for page in s3.get_paginator("list_buckets").paginate()
-        for b in page.get("Buckets", [])
-    ]
-    unversioned: list[str] = []
-    for name in buckets:
-        try:
-            v = s3.get_bucket_versioning(Bucket=name)
-        except ClientError as e:
-            code = e.response.get("Error", {}).get("Code", "")
-            # A bucket deleted between list_buckets and this call, or one this role may not
-            # read, is skipped the way the rest of this agent skips a single denied resource.
-            # Everything else is re-raised: swallowing it made the bucket vanish from the
-            # check, and from every future run's count, with no trace anywhere in the output.
-            # That is an undercount on the check whose own rubric justifies its ceiling with
-            # "buckets are also where data actually lives".
-            if code == "NoSuchBucket":
-                continue
-            if skip_if_refused(e, "s3:GetBucketVersioning"):
-                continue
-            raise
-        if v.get("Status") != "Enabled":
-            unversioned.append(name)
-    if not unversioned:
-        return []
-    return [
-        _candidate(
-            finding_id="rel-s3-versioning-disabled",
-            severity_str=S3_VERSIONING_DISABLED.severity(len(unversioned)),
-            title=f"{len(unversioned)} S3 bucket(s) without versioning",
-            description=(
-                f"{len(unversioned)} S3 bucket(s) do not have versioning enabled. Without it, an overwrite or "
-                "delete is unrecoverable, and MFA-delete / object-lock protections are unavailable."
-            ),
-            resource_type="aws:s3:bucket",
-            resource_ids=unversioned,
-            region=None,
-            evidence_query="s3.get_bucket_versioning filter Status!=Enabled",
-            evidence_raw=unversioned,
-            rec_summary="Enable versioning on data-bearing buckets (put-bucket-versioning). Consider lifecycle rules to expire noncurrent versions and control cost.",
-            tags=["s3", "versioning", "recoverability"],
-            metadata=S3_VERSIONING_DISABLED.with_ceiling(signals_for(unversioned)),
         )
     ]

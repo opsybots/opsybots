@@ -5,6 +5,7 @@ import fnmatch
 
 from botocore.exceptions import ClientError
 
+from opsybots_agents.own_resources import OwnResources
 from opsybots_agents.refusals import skip_if_refused
 from opsybots_agents.schema import Finding, Severity
 
@@ -278,7 +279,79 @@ def _blocks_sse_c(answer: dict) -> bool:
     )
 
 
-def scan_s3_posture(s3) -> list[Finding]:
+def _bucket_tags(s3, bucket: str) -> list[dict]:
+    """Empty when the bucket has none, is gone, or this role may not read them."""
+    try:
+        return s3.get_bucket_tagging(Bucket=bucket).get("TagSet", [])
+    except ClientError as e:
+        if e.response.get("Error", {}).get("Code", "") in ("NoSuchTagSet", "NoSuchBucket"):
+            return []
+        if skip_if_refused(e, "s3:GetBucketTagging"):
+            return []
+        raise
+
+
+MANY_UNVERSIONED_BUCKETS = 25
+
+
+def _own_buckets_finding(unversioned: list[str], unlogged: list[str]) -> list[Finding]:
+    """What OpsyBots' own buckets leave off, apart from the customer's buckets."""
+    parts = [
+        f"{len(names)} without {setting}"
+        for names, setting in (
+            (unversioned, "versioning"),
+            (unlogged, "server access logging"),
+        )
+        if names
+    ]
+    if not parts:
+        return []
+    return [
+        _candidate(
+            finding_id="sec-s3-opsybots-buckets",
+            severity_str="info",
+            title=f"OpsyBots' own S3 buckets: {', '.join(parts)}",
+            # The assets bucket is the only one OpsyBots makes without versioning, and a connected
+            # account has no dashboard, so each reason is given only where it applies.
+            description=" ".join(
+                [
+                    "OpsyBots created these buckets.",
+                    *(
+                        [
+                            "The dashboard's assets bucket holds only files copied from the "
+                            "OpsyBots release, and an update puts them back, so it keeps no "
+                            "earlier versions."
+                        ]
+                        if unversioned
+                        else []
+                    ),
+                    *(
+                        [
+                            "Access logging needs a bucket to write the logs to, and OpsyBots "
+                            "does not create one."
+                        ]
+                        if unlogged
+                        else []
+                    ),
+                ]
+            ),
+            resource_type="aws:s3:bucket",
+            resource_ids=sorted({*unversioned, *unlogged}),
+            region=None,
+            evidence_query="s3.get_bucket_versioning + get_bucket_logging, OpsyBots' own buckets",
+            evidence_raw={"without_versioning": unversioned, "without_access_logging": unlogged},
+            rec_summary=(
+                "No change needed. To record every request to these buckets, turn on CloudTrail "
+                "data events for them."
+            ),
+            action_type="informational",
+            tags=["s3", "opsybots", "info"],
+            metadata={"severity_ceiling": "info"},
+        )
+    ]
+
+
+def scan_s3_posture(s3, own: OwnResources = OwnResources()) -> list[Finding]:
     buckets = [
         b["Name"]
         for page in s3.get_paginator("list_buckets").paginate()
@@ -352,7 +425,19 @@ def scan_s3_posture(s3) -> list[Finding]:
             if not skip_if_refused(e, "s3:GetBucketPolicyStatus"):
                 raise
 
-    findings: list[Finding] = []
+    # Only the two settings OpsyBots leaves off on purpose. Anything else wrong with one of its
+    # buckets was changed after the install, and is a gap like any other.
+    own_assets = {
+        b
+        for b in {*no_versioning, *no_logging}
+        if own.assets_bucket(b, lambda b=b: _bucket_tags(s3, b))
+    }
+    own_unversioned = [b for b in no_versioning if b in own_assets]
+    own_unlogged = [b for b in no_logging if b in own_assets or own.findings_bucket(b)]
+    no_versioning = [b for b in no_versioning if b not in own_unversioned]
+    no_logging = [b for b in no_logging if b not in own_unlogged]
+
+    findings: list[Finding] = _own_buckets_finding(own_unversioned, own_unlogged)
 
     if public_policy:
         findings.append(
@@ -452,7 +537,8 @@ def scan_s3_posture(s3) -> list[Finding]:
         findings.append(
             _candidate(
                 finding_id="sec-s3-no-versioning",
-                severity_str="low",
+                # One bucket without it is the default. At this many, nobody versions anything.
+                severity_str="medium" if len(no_versioning) >= MANY_UNVERSIONED_BUCKETS else "low",
                 title=f"{len(no_versioning)} S3 bucket(s) without versioning enabled",
                 description=(
                     f"{len(no_versioning)} bucket(s) have versioning disabled. Without versioning, accidental "

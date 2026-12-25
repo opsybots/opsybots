@@ -20,7 +20,7 @@ export function PracticesUnavailable({
       </p>
       <p className="mt-2 text-xs text-fg-faint">
         Until then the agents report what is wrong but not what passed, so this page cannot say
-        what is already in place. Upgrading your agents fills it in on their next scan.
+        which practices have no gaps. Upgrading your agents fills it in on their next scan.
       </p>
     </section>
   );

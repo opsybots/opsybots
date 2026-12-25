@@ -13,7 +13,7 @@ import type { PracticeView } from "@/lib/practice-filter";
  * credible: this page shows what is going right as well as what is not (spec section 2).
  *
  * In a FILTERED view the rows render flat. The reader already narrowed the set, so collapsing
- * inside "In place" would hide exactly what they asked to see.
+ * inside "No gaps found" would hide exactly what they asked to see.
  */
 export function PracticeGroupCard({
   group,

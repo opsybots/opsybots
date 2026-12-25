@@ -43,7 +43,7 @@ describe("filterPracticeRows", () => {
   });
 
   // THE assertion that keeps a label from overclaiming: a not_checked row under a heading
-  // reading "In place" would be a false claim of health, the one bug class this product must
+  // reading "No gaps found" would be a false claim of health, the one bug class this product must
   // not ship. accepted is excluded for the same reason: it is not in place.
   it("in-place is in_place literally, never accepted or not_checked", () => {
     expect(filterPracticeRows(ALL, "in-place").map((r) => r.id)).toEqual(["ok"]);
@@ -53,7 +53,7 @@ describe("filterPracticeRows", () => {
 describe("PRACTICE_VIEWS", () => {
   it("lists three segments in order, with All first", () => {
     expect(PRACTICE_VIEWS.map((v) => v.id)).toEqual(["all", "attention", "in-place"]);
-    expect(PRACTICE_VIEWS.map((v) => v.label)).toEqual(["All", "Needs attention", "In place"]);
+    expect(PRACTICE_VIEWS.map((v) => v.label)).toEqual(["All", "Needs attention", "No gaps found"]);
   });
 
   it("links All at the bare path, so the default view has no query string", () => {

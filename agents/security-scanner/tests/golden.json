@@ -1051,31 +1051,33 @@
         {
           "finding_id": "sec-vpc-no-flow-logs-us-east-1",
           "severity": "high",
-          "title": "2 VPC(s) without active flow logs in us-east-1",
-          "description": "2 VPC(s) in us-east-1 have no ACTIVE VPC Flow Log. Without flow logs, network telemetry needed for breach investigation, lateral-movement detection, and exfiltration analysis is unavailable. CIS AWS Foundations Benchmark v3.0 control 3.7 expects VPC flow logging in every VPC.",
+          "title": "2 VPCs without active flow logs in us-east-1, one of them the unused default VPC",
+          "description": "2 VPCs in us-east-1 have no ACTIVE VPC Flow Log. One is the default VPC that AWS creates in each region, and nothing had a network interface in it when this scan looked. Without flow logs, network telemetry needed for breach investigation, lateral-movement detection, and exfiltration analysis is unavailable. CIS AWS Foundations Benchmark v3.0 control 3.7 expects VPC flow logging in every VPC.",
           "resource": {
             "type": "aws:ec2:vpc",
             "ids": [
-              "vpc-0d1e2f3a4b5c6d7e8",
-              "vpc-0a9b8c7d6e5f4a3b2"
+              "vpc-0a9b8c7d6e5f4a3b2",
+              "vpc-0d1e2f3a4b5c6d7e8"
             ],
             "region": "us-east-1",
             "total_count": 2
           },
           "evidence": {
-            "query": "ec2.describe_vpcs + describe_flow_logs (filter active)",
+            "query": "ec2.describe_vpcs + describe_flow_logs (filter active) + describe_network_interfaces",
             "raw": [
-              {
-                "vpc_id": "vpc-0d1e2f3a4b5c6d7e8",
-                "is_default": true,
-                "cidr": "172.31.0.0/16",
-                "name": null
-              },
               {
                 "vpc_id": "vpc-0a9b8c7d6e5f4a3b2",
                 "is_default": false,
                 "cidr": "10.20.0.0/16",
-                "name": "app-prod"
+                "name": "app-prod",
+                "unused_default": false
+              },
+              {
+                "vpc_id": "vpc-0d1e2f3a4b5c6d7e8",
+                "is_default": true,
+                "cidr": "172.31.0.0/16",
+                "name": null,
+                "unused_default": true
               }
             ],
             "s3_ref": null

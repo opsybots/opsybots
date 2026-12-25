@@ -183,6 +183,39 @@ def test_cfn_with_termination_protection_is_empty():
     assert scan_cfn_termination_protection("us-east-1", cfn) == []
 
 
+def test_opsybots_own_stack_is_information_and_the_customers_stack_is_a_gap():
+    """CloudFormation has no template property for termination protection, so OpsyBots cannot turn
+    it on for its own stack. The customer can, and the finding says how."""
+    from opsybots_agents.own_resources import OwnResources
+    from reliability_scanner.scanners import scan_cfn_termination_protection
+
+    role = "arn:aws:iam::111122223333:role/ops-dashboard"
+    cfn = _FakeCFN(
+        [
+            {
+                "StackName": "my-opsybots",
+                "StackStatus": "CREATE_COMPLETE",
+                "Description": "OpsyBots dashboard: the web app",
+                "Outputs": [{"OutputKey": "DashboardRoleArn", "OutputValue": role}],
+            },
+            {"StackName": "orders", "StackStatus": "CREATE_COMPLETE"},
+        ],
+        {"my-opsybots": False, "orders": False},
+    )
+    found = {
+        f.finding_id: f
+        for f in scan_cfn_termination_protection(
+            "us-east-1", cfn, OwnResources("111122223333", "acme", role)
+        )
+    }
+    assert found["rel-cfn-no-termination-protection-us-east-1"].resource.ids == ["orders"]
+    own = found["rel-cfn-no-termination-protection-opsybots-us-east-1"]
+    assert own.resource.ids == ["my-opsybots"]
+    assert (own.severity, own.metadata["severity_ceiling"]) == ("info", "info")
+    assert own.title == "OpsyBots' own stack has no termination protection in us-east-1"
+    assert "turn on termination protection" in own.recommendation.summary
+
+
 def test_cfn_stack_detail_protection_found_on_second_page():
     # The per-stack detail fetch (StackName=...) must accumulate every page, not just the
     # first, or a genuinely protected stack gets misreported as unprotected because an empty

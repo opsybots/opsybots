@@ -226,54 +226,6 @@ def test_ebs_volume_with_snapshot_is_empty():
     assert scan_ebs_snapshot_coverage("us-east-1", ec2) == []
 
 
-class _FakeS3:
-    def __init__(self, buckets, versioning, errors=None):
-        # buckets: either a flat list of names (one page) or a list of pages of names
-        if buckets and isinstance(buckets[0], list):
-            self._pages = buckets
-        else:
-            self._pages = [buckets]
-        self._versioning = versioning  # dict name -> Status or None
-        self._errors = errors or {}  # dict name -> ClientError
-
-    def get_paginator(self, name):
-        assert name == "list_buckets"
-        return _FakePaginator([{"Buckets": [{"Name": b} for b in p]} for p in self._pages])
-
-    def get_bucket_versioning(self, Bucket):
-        err = self._errors.get(Bucket)
-        if err:
-            raise err
-        st = self._versioning.get(Bucket)
-        return {"Status": st} if st else {}
-
-
-def test_s3_versioning_disabled_is_low():
-    from reliability_scanner.scanners import scan_s3_versioning
-
-    s3 = _FakeS3(["b1"], {"b1": None})
-    findings = scan_s3_versioning(s3)
-    assert len(findings) == 1 and findings[0].severity == "low"
-    assert findings[0].resource.ids == ["b1"]
-
-
-def test_s3_versioning_enabled_is_empty():
-    from reliability_scanner.scanners import scan_s3_versioning
-
-    s3 = _FakeS3(["b1"], {"b1": "Enabled"})
-    assert scan_s3_versioning(s3) == []
-
-
-def test_s3_versioning_unversioned_bucket_on_second_page_is_flagged():
-    # An unversioned bucket that only shows up on page two of list_buckets must still be
-    # evaluated and reported, not silently dropped by reading page one only.
-    from reliability_scanner.scanners import scan_s3_versioning
-
-    s3 = _FakeS3([["b1"], ["b2"]], {"b1": "Enabled", "b2": None})
-    findings = scan_s3_versioning(s3)
-    assert len(findings) == 1 and findings[0].resource.ids == ["b2"]
-
-
 def _err(code, op="Describe"):
     return ClientError({"Error": {"Code": code, "Message": code}}, op)
 
@@ -340,52 +292,7 @@ def test_efs_throttling_propagates():
         scan_efs_backup("us-east-1", efs)
 
 
-# --- S3 versioning: a real API failure must not vanish (L5) ------------------------------------
-
-
-def test_s3_deleted_bucket_is_skipped_silently():
-    """A bucket deleted between list_buckets and the versioning read is a benign race."""
-    from reliability_scanner.scanners import scan_s3_versioning
-
-    s3 = _FakeS3(["gone", "b2"], {"b2": "Enabled"}, errors={"gone": _err("NoSuchBucket")})
-    assert scan_s3_versioning(s3) == []
-
-
-def test_s3_access_denied_bucket_is_recorded_and_the_rest_still_judged():
-    from reliability_scanner.scanners import scan_s3_versioning
-
-    s3 = _FakeS3(
-        ["denied", "b2", "b3"],
-        {"b2": "Enabled", "b3": None},
-        errors={"denied": _err("AccessDenied")},
-    )
-    with capture_refusals() as rec:
-        findings = scan_s3_versioning(s3)
-    assert len(findings) == 1 and findings[0].resource.ids == ["b3"]
-    assert rec == {"s3:GetBucketVersioning": 1}
-
-
-def test_s3_every_bucket_refused_records_all_and_finds_nothing():
-    from reliability_scanner.scanners import scan_s3_versioning
-
-    s3 = _FakeS3(["b1", "b2"], {}, errors={"b1": _err("AccessDenied"), "b2": _err("AccessDenied")})
-    with capture_refusals() as rec:
-        assert scan_s3_versioning(s3) == []
-    assert rec == {"s3:GetBucketVersioning": 2}
-
-
-def test_s3_throttling_propagates():
-    """The undercount this fixes: a throttled bucket vanished from the check silently, and
-    from every future run's count too, on the one check whose rubric justifies its ceiling
-    with "buckets are also where data actually lives"."""
-    from reliability_scanner.scanners import scan_s3_versioning
-
-    s3 = _FakeS3(["b1"], {}, errors={"b1": _err("ThrottlingException")})
-    with pytest.raises(ClientError):
-        scan_s3_versioning(s3)
-
-
-# --- DynamoDB PITR: the same blanket catch, closed in the same pass ----------------------------
+# --- DynamoDB PITR: a real API failure must not vanish (L5) ------------------------------------
 
 
 def test_dynamodb_pitr_access_denied_table_is_recorded_and_the_rest_still_judged():

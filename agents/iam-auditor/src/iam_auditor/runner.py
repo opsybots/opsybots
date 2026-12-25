@@ -11,6 +11,7 @@ from opsybots_agents import inference
 from opsybots_agents import output_contract
 from opsybots_agents import suppressions as suppressions_module
 from opsybots_agents.multiregion import regions_from_env
+from opsybots_agents.own_resources import OwnResources
 from opsybots_agents.scanning import (
     PlannedScan,
     ScannerResult,
@@ -40,6 +41,7 @@ SCOPE_REGION = "us-east-1"
 
 
 def _build_plan(ctx: scanners.IamContext) -> list[PlannedScan]:
+    own = OwnResources.from_env(ctx.account_id)
     return [
         # Tier 1, root + credential hygiene
         PlannedScan("root_account", None, lambda: scanners.scan_root_account(ctx)),
@@ -65,7 +67,7 @@ def _build_plan(ctx: scanners.IamContext) -> list[PlannedScan]:
         PlannedScan(
             "policies_unattached", None, lambda: scanners.scan_unattached_managed_policies(ctx)
         ),
-        PlannedScan("roles_unused", None, lambda: scanners.scan_unused_roles(ctx)),
+        PlannedScan("roles_unused", None, lambda: scanners.scan_unused_roles(ctx, own=own)),
         PlannedScan("users_inline_policies", None, lambda: scanners.scan_user_inline_policies(ctx)),
         PlannedScan(
             "service_users_with_passwords",

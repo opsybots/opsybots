@@ -19,7 +19,7 @@ from opsybots_agents.schema import Finding, Scope, Severity
 EXAMPLE_NARRATIVES: list[str] = [
     "Enabling automated backups on the prod RDS instances and flipping on Multi-AZ for the "
     "primary are the top data-durability fixes; the SQS dead-letter gap is the slower cleanup.",
-    "Mostly hygiene, S3 versioning and deletion-protection gaps; nothing in the "
+    "Mostly hygiene, EBS snapshot and deletion-protection gaps; nothing in the "
     "unrecoverable-data-loss tier.",
 ]
 

@@ -19,7 +19,7 @@ export const PRACTICE_VIEWS: { id: PracticeView; label: string; href: string }[]
   // The VALUE stays "gaps" even though the label is "Needs attention": the Overview's Best
   // Practices card links /practices?only=gaps for its unverified line, and bookmarks exist.
   { id: "attention", label: "Needs attention", href: "/practices?only=gaps" },
-  { id: "in-place", label: "In place", href: "/practices?only=in-place" },
+  { id: "in-place", label: "No gaps found", href: "/practices?only=in-place" },
 ];
 
 const STATUSES: Record<PracticeView, PracticeStatus[] | null> = {

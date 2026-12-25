@@ -946,6 +946,18 @@ class TestS3DraftsAtTheRubricBase:
         assert finding.severity == "low"
         assert both_paths(finding) == (shown, shown)
 
+    @pytest.mark.parametrize(("count", "drafted"), [(24, "low"), (25, "medium")])
+    def test_an_account_that_versions_nothing_is_more_than_one_forgotten_bucket(
+        self, count, drafted
+    ):
+        """reliability-scanner graded it so, and this is the only versioning check now."""
+        from security_scanner.scanners import scan_s3_posture
+
+        names = [f"b{i}" for i in range(count)]
+        (finding,) = scan_s3_posture(_FakeS3Posture(names, unversioned=names))
+        assert finding.finding_id == "sec-s3-no-versioning"
+        assert finding.severity == drafted
+
     @pytest.mark.parametrize(
         ("bucket", "shown"), [("web-assets", "low"), ("patient-records", "medium")]
     )
@@ -1016,3 +1028,97 @@ class TestRdsDraftsAtTheRubricBase:
         (finding,) = scan_rds_security_posture("us-east-1", rds)
 
         assert finding.severity == "high"
+
+
+# --- The buckets OpsyBots created are reported as its own --------------------------------------
+
+_ASSETS = "opsybots-dashboard-assetsbucket-a1b2c3"
+_FINDINGS = "opsybots-111122223333-agent-findings"
+
+
+class _FakeS3Own(_FakeS3Posture):
+    """`unlogged` buckets have no access logging; only `tagged` ones carry OpsyBots' tag."""
+
+    def __init__(self, names, *, unlogged=(), tagged=(), **kw):
+        super().__init__(names, **kw)
+        self._unlogged = set(unlogged)
+        self._tagged = set(tagged)
+
+    def get_bucket_logging(self, Bucket):
+        return {} if Bucket in self._unlogged else super().get_bucket_logging(Bucket)
+
+    def get_bucket_tagging(self, Bucket):
+        if Bucket not in self._tagged:
+            raise ClientError(
+                {"Error": {"Code": "NoSuchTagSet", "Message": "none"}}, "GetBucketTagging"
+            )
+        return {"TagSet": [{"Key": "opsybots:resource", "Value": "dashboard-assets"}]}
+
+
+def _scan_own(s3):
+    from opsybots_agents.own_resources import OwnResources
+    from security_scanner.scanners import scan_s3_posture
+
+    own = OwnResources(
+        "111122223333",
+        "opsybots-111122223333",
+        "arn:aws:iam::111122223333:role/opsybots-dashboard",
+    )
+    return {f.finding_id: f for f in scan_s3_posture(s3, own)}
+
+
+def test_a_new_installs_own_buckets_are_information_not_the_customers_gaps():
+    """The first scan of an empty account listed OpsyBots' two buckets as three of its findings."""
+    both = [_ASSETS, _FINDINGS]
+    s3 = _FakeS3Own(both, unversioned=[_ASSETS], unlogged=both, tagged=[_ASSETS])
+    found = _scan_own(s3)
+    assert list(found) == ["sec-s3-opsybots-buckets"]
+    own = found["sec-s3-opsybots-buckets"]
+    assert own.severity == "info"
+    assert own.metadata == {"severity_ceiling": "info"}
+    assert own.title == (
+        "OpsyBots' own S3 buckets: 1 without versioning, 2 without server access logging"
+    )
+    assert own.resource.ids == sorted(both)
+    assert own.recommendation.action_type == "informational"
+    assert "assets bucket" in own.description
+
+
+def test_an_account_without_the_dashboard_is_not_told_about_its_assets_bucket():
+    """A connected account holds the findings bucket alone."""
+    found = _scan_own(_FakeS3Own([_FINDINGS], unlogged=[_FINDINGS]))
+    own = found["sec-s3-opsybots-buckets"]
+    assert own.title == "OpsyBots' own S3 buckets: 1 without server access logging"
+    assert "assets bucket" not in own.description
+    assert "Access logging needs a bucket to write the logs to" in own.description
+
+
+def test_the_customers_buckets_are_counted_without_opsybots_own():
+    s3 = _FakeS3Own(
+        [_ASSETS, "orders"],
+        unversioned=[_ASSETS, "orders"],
+        unlogged=[_ASSETS, "orders"],
+        tagged=[_ASSETS],
+    )
+    found = _scan_own(s3)
+    assert found["sec-s3-no-versioning"].resource.ids == ["orders"]
+    assert found["sec-s3-no-access-logging"].resource.ids == ["orders"]
+    assert found["sec-s3-opsybots-buckets"].resource.ids == [_ASSETS]
+
+
+def test_a_findings_bucket_somebody_turned_versioning_off_on_is_a_gap():
+    """The template turns it on, so this one is not how OpsyBots made it."""
+    found = _scan_own(_FakeS3Own([_FINDINGS], unversioned=[_FINDINGS]))
+    assert found["sec-s3-no-versioning"].resource.ids == [_FINDINGS]
+    assert "sec-s3-opsybots-buckets" not in found
+
+
+def test_an_open_own_bucket_is_still_a_gap():
+    found = _scan_own(_FakeS3Own([_ASSETS], open_pab=[_ASSETS], tagged=[_ASSETS]))
+    assert found["sec-s3-no-strict-pab"].resource.ids == [_ASSETS]
+
+
+def test_a_customers_bucket_with_a_similar_name_is_theirs():
+    lookalike = "shop-assetsbucket-z9"
+    found = _scan_own(_FakeS3Own([lookalike], unversioned=[lookalike]))
+    assert found["sec-s3-no-versioning"].resource.ids == [lookalike]

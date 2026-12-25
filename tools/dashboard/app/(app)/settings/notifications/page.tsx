@@ -4,6 +4,7 @@ import { getMembershipsRepo } from "@/lib/tenancy/memberships-repo";
 import { getAccountsRepo } from "@/lib/tenancy/accounts-repo";
 import { getSlackChannelsRepo } from "@/lib/tenancy/slack-channels-repo";
 import { buildSlackView } from "@/lib/slack/channels-view";
+import { reportEmailConfigured } from "@/lib/reports/email-configured";
 import { WeeklyEmailToggle } from "./toggle";
 import { SlackSection } from "./slack-section";
 
@@ -23,6 +24,13 @@ export default async function NotificationsPage() {
           cannot do until SES is set up there; Slack needs nothing. */}
       <div className="space-y-2">
         <WeeklyEmailToggle initial={enabled} />
+        {reportEmailConfigured() ? null : (
+          <p className="max-w-prose text-sm text-fg">
+            Email is not set up on this install, so nobody gets the weekly report by email. To set
+            it up, an admin updates the dashboard stack with the address to send from in{" "}
+            <span className="font-mono text-xs">ReportSenderEmail</span>.
+          </p>
+        )}
         <p className="max-w-prose text-xs text-fg-muted">
           Email delivery goes through Amazon SES in this AWS account, so SES needs to be set up
           there first: a verified sender identity, and production access to reach recipients

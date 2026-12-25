@@ -28,7 +28,7 @@ const C = 2 * Math.PI * R;
  *
  * Arcs are sized by count rather than normalised per arc, so the ring is a picture of the same
  * numbers the legend spells out. The centre carries the DENOMINATOR, not the score: "37 checked"
- * is what makes "22 in place" beside it mean anything, and it is the number the framing decision
+ * is what makes "22 with no gaps" beside it mean anything, and it is the number the framing decision
  * turns on, since everything unverifiable sits outside that total on its own line.
  */
 export function PracticeRing({
@@ -54,7 +54,7 @@ export function PracticeRing({
         width="100%"
         height="100%"
         role="img"
-        aria-label={`${inPlace} of ${checked} checked practices in place`}
+        aria-label={`${inPlace} of ${checked} checked practices with no gaps`}
       >
         <g transform={`rotate(-90 ${SIZE / 2} ${SIZE / 2})`} fill="none" strokeWidth={STROKE}>
           <circle cx={SIZE / 2} cy={SIZE / 2} r={R} className="stroke-line" />

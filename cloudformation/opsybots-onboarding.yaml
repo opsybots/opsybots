@@ -98,7 +98,7 @@ Parameters:
     Description: Names every resource; findings bucket is <prefix>-agent-findings.
   ArtifactVersion:
     Type: String
-    Default: v2.0.0
+    Default: v2.1.0
     Description: Pinned agent artifact version under s3://opsybots-artifacts-<region>/agents/.
   OrgContext:
     Type: String
@@ -830,6 +830,9 @@ Resources:
           # Access Analyzer is regional, so the runner checks every region in this list (#546).
           REGIONS: !Ref Regions
           ARTIFACT_VERSION: !Ref ArtifactVersion
+          # A gap on a resource OpsyBots created is reported as its own, never as the customer's.
+          RESOURCE_PREFIX: !Ref ResourcePrefix
+          DASHBOARD_PRINCIPAL_ARN: !Ref DashboardPrincipalArn
 
   IamAuditorInvokeConfig:
     Type: AWS::Lambda::EventInvokeConfig
@@ -1026,6 +1029,9 @@ Resources:
           MODEL_TIER: balanced
           REGIONS: !Ref Regions
           ARTIFACT_VERSION: !Ref ArtifactVersion
+          # A gap on a resource OpsyBots created is reported as its own, never as the customer's.
+          RESOURCE_PREFIX: !Ref ResourcePrefix
+          DASHBOARD_PRINCIPAL_ARN: !Ref DashboardPrincipalArn
 
   SecurityScannerInvokeConfig:
     Type: AWS::Lambda::EventInvokeConfig
@@ -1223,8 +1229,6 @@ Resources:
                   - "lambda:GetPolicy"
                   - "cloudformation:DescribeStacks"
                   - "cloudformation:ListStacks"
-                  - "s3:ListAllMyBuckets"
-                  - "s3:GetBucketVersioning"
               - Sid: STSGetCaller
                 Effect: Allow
                 Action: "sts:GetCallerIdentity"
@@ -1299,6 +1303,9 @@ Resources:
           MODEL_TIER: balanced
           REGIONS: !Ref Regions
           ARTIFACT_VERSION: !Ref ArtifactVersion
+          # A gap on a resource OpsyBots created is reported as its own, never as the customer's.
+          RESOURCE_PREFIX: !Ref ResourcePrefix
+          DASHBOARD_PRINCIPAL_ARN: !Ref DashboardPrincipalArn
 
   ReliabilityScannerInvokeConfig:
     Type: AWS::Lambda::EventInvokeConfig

@@ -218,4 +218,12 @@ describe("PillarCard healthy treatment", () => {
     expect(html).not.toContain(BADGE_LABEL);
     expect(html).toContain("$612/mo");
   });
+
+  // The agent list comes from the findings bucket, so an agent turned on a minute ago is not in it.
+  it("says a pillar with no agent runs has none, not that its agent is not deployed", () => {
+    const html = render([rollup("availability", [], "none")]);
+    expect(html).toContain("No runs");
+    expect(html).toContain("No agent for this pillar has run in this account. An admin can turn one on.");
+    expect(html).not.toMatch(/deployed/i);
+  });
 });

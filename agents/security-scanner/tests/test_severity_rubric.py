@@ -128,9 +128,19 @@ class TestEveryDraftIsARubricBase:
     both paths, so a line may not grade by the name itself (test_encryption.py and
     test_data_exposure.py pin the grades both paths then show)."""
 
-    def test_s3_versioning_has_one_line_whatever_the_bucket_name(self):
-        assert _claiming("S3 missing versioning") == ["low"]
+    def test_s3_versioning_is_graded_by_the_count_whatever_the_bucket_name(self):
+        """Without the medium line the review could take a 25-bucket draft back to low."""
+        from security_scanner.scanners.encryption import MANY_UNVERSIONED_BUCKETS as many
+
+        assert _claiming(f"S3 missing versioning on {many} or more buckets") == ["medium"]
+        assert _claiming(f"S3 missing versioning on fewer than {many} buckets") == ["low"]
+        assert _claiming("S3 missing versioning") == ["medium", "low"]
         assert "sensitive-data signal" not in _rubric_line("low")
+
+    def test_an_unused_default_vpc_has_its_own_line(self):
+        """At info, the practice "Every VPC records flow logs" would pass."""
+        assert _claiming("VPC without flow logs in production region") == ["high"]
+        assert _claiming("no flow logs on a region's unused default VPC alone") == ["low"]
 
     def test_rds_deletion_protection_has_one_line_whatever_the_tags(self):
         assert _claiming("DeletionProtection") == ["medium"]
