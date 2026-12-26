@@ -1,4 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
+from opsybots_agents.own_resources import OwnResources
+
+
 class _FakePaginator:
     def __init__(self, pages):
         self._pages = pages
@@ -71,6 +74,92 @@ def test_lambda_healthy_is_empty():
     lam = _FakeLambda([{"FunctionName": "worker", "Timeout": 30}])
     cw = _CW({"Throttles": 0, "Duration": 200})
     assert scan_lambda_throttle_and_timeout("us-east-1", lam, cw) == []
+
+
+_ACCT = "111122223333"
+_OWN = OwnResources(_ACCT, "acme", f"arn:aws:iam::{_ACCT}:role/ops-dashboard")
+
+
+class _CWByFunction:
+    """Throttles (Sum) and Duration p95 in ms, per function."""
+
+    def __init__(self, throttles=None, p95=None):
+        self._throttles, self._p95 = throttles or {}, p95 or {}
+
+    def get_metric_statistics(self, *, MetricName, Dimensions, **kwargs):
+        name = Dimensions[0]["Value"]
+        if MetricName == "Throttles":
+            return {"Datapoints": [{"Sum": self._throttles.get(name, 0)}]}
+        p95 = self._p95.get(name)
+        return {"Datapoints": [{"ExtendedStatistics": {"p95": p95}}] if p95 else []}
+
+
+def _scan(names, cw, own=_OWN):
+    from performance_scanner.scanners import scan_lambda_throttle_and_timeout
+
+    lam = _FakeLambda([{"FunctionName": n, "Timeout": 600} for n in names])
+    return scan_lambda_throttle_and_timeout("us-east-1", lam, cw, own)
+
+
+def test_opsybots_own_throttled_function_is_information():
+    """Ten agents started together in a new account, whose limit can be ten functions at once: one
+    waited a second, and the customer was told to fix a function they can't change."""
+    (f,) = _scan(["acme-quantum-scanner"], _CWByFunction(throttles={"acme-quantum-scanner": 1}))
+    assert (f.severity, f.metadata["severity_ceiling"]) == ("info", "info")
+    assert f.finding_id == "perf-lambda-throttle-timeout-opsybots-us-east-1"
+    assert f.title == (
+        "1 of OpsyBots' own Lambda functions was throttled or near its timeout in us-east-1"
+    )
+    assert f.resource.ids == ["acme-quantum-scanner"]
+    assert "timeout" not in f.description
+    # Lambda queues a scan, but refuses a page: API Gateway waits for the answer.
+    assert "A scan starts when there is room" in f.description
+    assert "a dashboard page has to be loaded again" in f.description
+    # The limit is per Region.
+    assert f.recommendation.summary == (
+        "If it keeps happening, ask AWS to raise this account's Lambda concurrency limit in "
+        "us-east-1."
+    )
+    assert f.recommendation.action_type == "informational"
+
+
+def test_opsybots_own_slow_function_says_only_that():
+    """90% and 100% are one list here, so the words have to hold for a run Lambda ended too."""
+    (f,) = _scan(["acme-iam-auditor"], _CWByFunction(p95={"acme-iam-auditor": 600_000}))
+    assert f.severity == "info"
+    assert "acme-iam-auditor ran for at least 90% of its timeout" in f.description
+    assert "AWS stops a function that reaches its timeout" in f.description
+    assert "at once" not in f.description
+    assert f.recommendation.summary == (
+        "If an agent's results look out of date, run it again from the dashboard."
+    )
+
+
+def test_two_of_opsybots_own_functions_read_as_two():
+    names = ["acme-iam-auditor", "acme-cost-watchdog"]
+    (f,) = _scan(names, _CWByFunction(p95=dict.fromkeys(names, 595_000)))
+    assert f.title == (
+        "2 of OpsyBots' own Lambda functions were throttled or near their timeout in us-east-1"
+    )
+    assert (
+        "acme-iam-auditor, acme-cost-watchdog ran for at least 90% of their timeout"
+        in f.description
+    )
+
+
+def test_the_customers_functions_keep_their_own_count_and_grade():
+    names = ["orders-api", "acme-quantum-scanner", "acme-orders"]
+    theirs, ours = _scan(names, _CWByFunction(throttles=dict.fromkeys(names, 3)))
+    assert theirs.finding_id == "perf-lambda-throttle-timeout-us-east-1"
+    assert theirs.severity == "high"
+    assert theirs.title.startswith("2 Lambda function(s)")
+    assert theirs.resource.ids == ["orders-api", "acme-orders"]
+    assert [r["function"] for r in theirs.evidence.raw] == ["orders-api", "acme-orders"]
+    assert ours.resource.ids == ["acme-quantum-scanner"]
+
+
+def test_a_healthy_opsybots_function_is_not_mentioned():
+    assert _scan(["acme-quantum-scanner"], _CWByFunction()) == []
 
 
 class _FakeEC2:

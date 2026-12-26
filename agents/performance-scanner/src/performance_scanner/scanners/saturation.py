@@ -6,6 +6,7 @@ import json
 from botocore.exceptions import ClientError
 
 from opsybots_agents.compute_optimizer import RESIZE_WARNINGS
+from opsybots_agents.own_resources import OwnResources
 from opsybots_agents.refusals import skip_if_refused
 from opsybots_agents.schema import Finding
 
@@ -15,6 +16,7 @@ from ..severity import (
     EC2_BURST_CREDIT,
     EC2_CREDIT_ACUTE_BALANCE,
     LAMBDA_THROTTLE_TIMEOUT,
+    OPSYBOTS_OWN,
     RDS_CPU_ACUTE_PCT,
     RDS_CPU_SATURATION,
     SQS_BACKLOG,
@@ -218,10 +220,72 @@ def _lambda_is_failing(flagged: dict) -> bool:
     return p95 is not None and p95 >= flagged["timeout_ms"]
 
 
+def _own_functions_finding(
+    region: str, flagged: list[dict], own: OwnResources, lookback_days: int, near_ratio: float
+) -> list[Finding]:
+    """OpsyBots' own functions, whose size and concurrency the customer can't set. The one thing
+    that is theirs is the account's concurrency limit, which a new account can have as low as 10:
+    the ten agents alone reach it when they start together."""
+    if not flagged:
+        return []
+    names = [f["function"] for f in flagged]
+    throttled = [f["function"] for f in flagged if f["throttles"] > 0]
+    slow = [
+        f["function"]
+        for f in flagged
+        if f["p95_duration_ms"] is not None and f["p95_duration_ms"] >= near_ratio * f["timeout_ms"]
+    ]
+    says, advice = ["OpsyBots created these functions."], []
+    if throttled:
+        says.append(
+            f"In the last {lookback_days} days, AWS turned away requests to "
+            f"{', '.join(throttled)}. That happens when this account is already running as many "
+            f"Lambda functions at once in {region} as its limit allows. A scan starts when there "
+            "is room, and a dashboard page has to be loaded again."
+        )
+        advice.append(
+            "If it keeps happening, ask AWS to raise this account's Lambda concurrency limit in "
+            f"{region}."
+        )
+    if slow:
+        says.append(
+            f"In the last {lookback_days} days, {', '.join(slow)} ran for at least "
+            f"{round(near_ratio * 100)}% of {'its' if len(slow) == 1 else 'their'} timeout on one "
+            "day or more. AWS stops a function that reaches its timeout, and a scan that is "
+            "stopped can leave older results in place."
+        )
+        advice.append("If an agent's results look out of date, run it again from the dashboard.")
+    return [
+        _candidate(
+            finding_id=f"perf-lambda-throttle-timeout-opsybots-{region}",
+            severity_str=OPSYBOTS_OWN.severity(len(names)),
+            title=(
+                f"{len(names)} of OpsyBots' own Lambda functions "
+                f"{'was' if len(names) == 1 else 'were'} throttled or near "
+                f"{'its' if len(names) == 1 else 'their'} timeout in {region}"
+            ),
+            description=" ".join(says),
+            resource_type="aws:lambda:function",
+            resource_ids=names,
+            region=region,
+            evidence_query=(
+                f"lambda.list_functions + cloudwatch Throttles>0 or Duration p95 >= "
+                f"{near_ratio}*timeout ({lookback_days}d), OpsyBots' own functions"
+            ),
+            evidence_raw=flagged,
+            rec_summary=" ".join(advice),
+            action_type="informational",
+            tags=["lambda", "opsybots", "info"],
+            metadata=OPSYBOTS_OWN.with_ceiling({}),
+        )
+    ]
+
+
 def scan_lambda_throttle_and_timeout(
     region: str,
     lambda_client,
     cloudwatch,
+    own: OwnResources = OwnResources(),
     lookback_days: int = LOOKBACK_DAYS,
     near_ratio: float = NEAR_TIMEOUT_RATIO,
 ) -> list[Finding]:
@@ -263,8 +327,12 @@ def scan_lambda_throttle_and_timeout(
                     "timeout_ms": timeout_ms,
                 }
             )
+    own_findings = _own_functions_finding(
+        region, [f for f in flagged if own.named(f["function"])], own, lookback_days, near_ratio
+    )
+    flagged = [f for f in flagged if not own.named(f["function"])]
     if not flagged:
-        return []
+        return own_findings
     ids = [f["function"] for f in flagged]
     # round(), not int(): (1 - 0.9) * 100 is 9.999... in floating point, which int() printed as 9%.
     pct = round((1 - near_ratio) * 100)
@@ -299,7 +367,8 @@ def scan_lambda_throttle_and_timeout(
             ),
             tags=["lambda", "throttling", "saturation"],
             metadata=LAMBDA_THROTTLE_TIMEOUT.with_ceiling(prod_signal_for(ids)),
-        )
+        ),
+        *own_findings,
     ]
 
 

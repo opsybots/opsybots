@@ -1,27 +1,37 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { ActionType } from "@/lib/schema/findings";
 
+// The language and time zone are fixed here, never the reader's: these run on the server and again
+// in the browser, and React throws the server's page away when the two texts differ (error 418).
+const LOCALE = "en-US";
+
+/** "Dec 25, 2026, 18:28 UTC". Schedules and reports are in UTC too. */
 export function formatDateTime(iso: string | Date | undefined | null): string {
   if (!iso) return "—";
   const d = typeof iso === "string" ? new Date(iso) : iso;
   if (Number.isNaN(d.getTime())) return "—";
-  return d.toLocaleString(undefined, {
+  return d.toLocaleString(LOCALE, {
     year: "numeric",
     month: "short",
     day: "numeric",
     hour: "2-digit",
     minute: "2-digit",
+    hourCycle: "h23",
+    timeZone: "UTC",
+    timeZoneName: "short",
   });
 }
 
+/** The UTC day a moment falls on. */
 export function formatDate(iso: string | Date | undefined | null): string {
   if (!iso) return "—";
   const d = typeof iso === "string" ? new Date(iso) : iso;
   if (Number.isNaN(d.getTime())) return "—";
-  return d.toLocaleDateString(undefined, {
+  return d.toLocaleDateString(LOCALE, {
     year: "numeric",
     month: "short",
     day: "numeric",
+    timeZone: "UTC",
   });
 }
 
@@ -30,7 +40,7 @@ export function formatDateOnly(iso: string | null | undefined): string {
   if (!iso) return "—";
   const d = new Date(`${iso}T00:00:00Z`);
   if (Number.isNaN(d.getTime())) return "—";
-  return d.toLocaleDateString(undefined, {
+  return d.toLocaleDateString(LOCALE, {
     year: "numeric",
     month: "short",
     day: "numeric",
@@ -42,31 +52,30 @@ export function formatRelative(iso: string | Date | undefined | null): string {
   return formatRelativeTo(iso, new Date());
 }
 
+/** "5m", "4h" or "2d", in whole units already passed. `formatRelativeTo` and Fleet's `formatAge`
+ *  both use it, so one scan can't have two ages. */
+export function wholeUnits(ms: number): string {
+  if (ms < 3_600_000) return `${Math.floor(ms / 60_000)}m`;
+  if (ms < 86_400_000) return `${Math.floor(ms / 3_600_000)}h`;
+  return `${Math.floor(ms / 86_400_000)}d`;
+}
+
 /** Like formatRelative, but against an explicit reference time (pure, testable). */
 export function formatRelativeTo(iso: string | Date | undefined | null, now: Date): string {
   if (!iso) return "—";
   const d = typeof iso === "string" ? new Date(iso) : iso;
   if (Number.isNaN(d.getTime())) return "—";
-  const seconds = (now.getTime() - d.getTime()) / 1000;
-  const abs = Math.abs(seconds);
-  if (abs < 60) return seconds >= 0 ? "just now" : "in <1m";
-  if (abs < 3600) {
-    const m = Math.round(abs / 60);
-    return seconds >= 0 ? `${m}m ago` : `in ${m}m`;
-  }
-  if (abs < 86400) {
-    const h = Math.round(abs / 3600);
-    return seconds >= 0 ? `${h}h ago` : `in ${h}h`;
-  }
-  const days = Math.round(abs / 86400);
-  return seconds >= 0 ? `${days}d ago` : `in ${days}d`;
+  const ms = now.getTime() - d.getTime();
+  const abs = Math.abs(ms);
+  if (abs < 60_000) return ms >= 0 ? "just now" : "in <1m";
+  return ms >= 0 ? `${wholeUnits(abs)} ago` : `in ${wholeUnits(abs)}`;
 }
 
 export function formatUsdMonthly(value: number | null | undefined): string {
   if (value === null || value === undefined) return "—";
   const sign = value < 0 ? "-" : "";
   const abs = Math.abs(value);
-  return `${sign}$${abs.toLocaleString(undefined, { maximumFractionDigits: 0 })}/mo`;
+  return `${sign}$${abs.toLocaleString(LOCALE, { maximumFractionDigits: 0 })}/mo`;
 }
 
 /**
@@ -82,7 +91,7 @@ export function impactWording(r: {
   const value = r.estimated_impact_usd_monthly ?? 0;
   const rounded = Math.round(Math.abs(value));
   if (rounded === 0) return null;
-  const amount = `$${rounded.toLocaleString("en-US")}`;
+  const amount = `$${rounded.toLocaleString(LOCALE)}`;
   const saves = value < 0 && r.action_type !== "informational";
   return saves
     ? { row: `saves ${amount}/mo`, open: `Saves about ${amount} a month`, saves }
@@ -91,7 +100,7 @@ export function impactWording(r: {
 
 export function formatNumber(n: number | null | undefined): string {
   if (n === null || n === undefined) return "—";
-  return n.toLocaleString();
+  return n.toLocaleString(LOCALE);
 }
 
 export function daysUntil(iso: string | undefined | null): number | null {

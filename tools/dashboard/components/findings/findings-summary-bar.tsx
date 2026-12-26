@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { cn } from "@/lib/utils";
-import { formatDate } from "@/lib/format";
+import { formatDateTime } from "@/lib/format";
 import type { FindingsSummary } from "@/lib/all-findings";
 import type { Severity } from "@/lib/schema/findings";
 
@@ -42,7 +42,7 @@ export function FindingsSummaryBar({
           ? null
           : `· ${summary.agentCount} ${summary.agentCount === 1 ? "agent" : "agents"} `}
         · {summary.regionCount} {summary.regionCount === 1 ? "region" : "regions"} · as of{" "}
-        {formatDate(asOf)}
+        {formatDateTime(asOf)}
       </span>
     </div>
   );

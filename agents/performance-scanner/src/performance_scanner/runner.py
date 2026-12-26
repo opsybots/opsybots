@@ -11,6 +11,7 @@ from opsybots_agents import inference
 from opsybots_agents import output_contract
 from opsybots_agents import suppressions as suppressions_module
 from opsybots_agents.compute_optimizer import resource_key
+from opsybots_agents.own_resources import OwnResources
 from opsybots_agents.scanning import (
     PlannedScan,
     ScannerResult,
@@ -37,7 +38,8 @@ from . import scanners as scanners
 UTC = timezone.utc
 
 
-def _build_plan(region: str, session) -> list[PlannedScan]:
+def _build_plan(region: str, session, account_id: str | None = None) -> list[PlannedScan]:
+    own = OwnResources.from_env(account_id)
     rds = session.client("rds", region_name=region)
     dynamodb = session.client("dynamodb", region_name=region)
     lambda_client = session.client("lambda", region_name=region)
@@ -65,7 +67,9 @@ def _build_plan(region: str, session) -> list[PlannedScan]:
         PlannedScan(
             "lambda_throttle_and_timeout",
             "saturation",
-            lambda: scanners.scan_lambda_throttle_and_timeout(region, lambda_client, cloudwatch),
+            lambda: scanners.scan_lambda_throttle_and_timeout(
+                region, lambda_client, cloudwatch, own
+            ),
         ),
         PlannedScan(
             "ec2_burst_credit_exhaustion",
@@ -149,7 +153,7 @@ def run_region(
 ) -> tuple[AgentRun, list[ScannerResult]]:
     started = datetime.now(UTC)
     session = session or boto3.Session(region_name=region)
-    plan = _build_plan(region, session)
+    plan = _build_plan(region, session, account_id=account_id)
     results = [run_scan(s) for s in plan]
     candidates: list[Finding] = [f for r in results for f in r.findings]
     candidates = _dedupe_compute_optimizer(candidates)

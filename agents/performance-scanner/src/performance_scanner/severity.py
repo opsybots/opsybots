@@ -164,3 +164,15 @@ CLOUDFRONT_ABSENT = Rubric(
         "the same sorted list as findings describing something broken."
     ),
 )
+
+# --- OpsyBots' own resources ------------------------------------------------------------------
+
+OPSYBOTS_OWN = Rubric(
+    base="info",
+    ceiling="info",
+    widespread=None,
+    why_ceiling=(
+        "OpsyBots created the resource and its next update would undo any change, so there is no "
+        "gap here for the customer to close, however many there are."
+    ),
+)

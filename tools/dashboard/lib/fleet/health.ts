@@ -4,6 +4,7 @@
 import type { AgentSummary } from "@/lib/discover";
 import { agentDef, representativeRun } from "@/lib/pillars";
 import { compareVersions } from "./version";
+import { wholeUnits } from "@/lib/format";
 import { LATEST_ARTIFACT_VERSION } from "@/lib/onboarding/launch-url";
 import { cadenceForExpression, parseCron } from "@/lib/fleet/schedule";
 import type { RunStatus, SeverityCounts } from "@/lib/schema/findings";
@@ -37,8 +38,6 @@ export interface AgentHealthRow {
 
 export type AccountBadge = "ok" | "attention" | "disconnected" | "upgrade";
 
-const DAY = 86_400_000;
-
 const DOW: Record<string, string> = {
   MON: "Mon", TUE: "Tue", WED: "Wed", THU: "Thu", FRI: "Fri", SAT: "Sat", SUN: "Sun",
 };
@@ -66,10 +65,7 @@ export function humanizeSchedule(expr: string | undefined): string {
 /** Human "just now" / "5m ago" / "3h ago" / "2d ago" / "never". */
 export function formatAge(ms: number | null): string {
   if (ms === null) return "never";
-  if (ms < 60_000) return "just now";
-  if (ms < 3_600_000) return `${Math.floor(ms / 60_000)}m ago`;
-  if (ms < DAY) return `${Math.floor(ms / 3_600_000)}h ago`;
-  return `${Math.floor(ms / DAY)}d ago`;
+  return ms < 60_000 ? "just now" : `${wholeUnits(ms)} ago`;
 }
 
 export type OperationalStatus =

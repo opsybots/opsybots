@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { AgentCard } from "./agent-card";
@@ -56,6 +56,27 @@ const TINT_BG = "bg-status-healthy/5";
 // The clear branch of SeverityMarks. It used to be a solid green band and is now an empty
 // spacer, so the marker is the attribute rather than a colour class.
 const BAND = 'data-state="clear"';
+
+// The server renders this card in UTC and the browser renders it again where the reader is. Fleet's
+// ten cards each printed the scan's time in both zones, which React reports as error 418.
+it("renders the same text whatever the time zone", () => {
+  const view = buildAgentView({
+    agent_id: "iam-auditor",
+    region_runs: [makeRun({ startedAt: "2026-08-12T01:53:00Z" })],
+    lambda: LAMBDA,
+    schedules: [],
+  });
+  try {
+    const [server, browser] = ["UTC", "America/Chicago"].map((tz) => {
+      vi.stubEnv("TZ", tz);
+      return render(view, "daily");
+    });
+    expect(browser).toBe(server);
+    expect(server).toContain("Aug 12, 2026, 01:53 UTC");
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});
 
 describe("AgentCard healthy treatment", () => {
   it("does not badge, tint or band a failed run even though its severity counts are all zero", () => {

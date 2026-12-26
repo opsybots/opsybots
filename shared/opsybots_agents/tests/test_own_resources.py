@@ -41,7 +41,13 @@ def test_every_agent_that_asks_is_told_what_the_install_created():
         for p in (ROOT / "agents").glob("*/src/**/*.py")
         if "own_resources" in p.read_text()
     }
-    assert asks >= {"iam-auditor", "security-scanner", "reliability-scanner", "quantum-scanner"}
+    assert asks >= {
+        "iam-auditor",
+        "performance-scanner",
+        "quantum-scanner",
+        "reliability-scanner",
+        "security-scanner",
+    }
     text = (TEMPLATES / "opsybots-onboarding.yaml").read_text()
     for agent in sorted(asks):
         name = "".join(w.capitalize() for w in agent.split("-")) + "Function"
