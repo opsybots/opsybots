@@ -10,14 +10,15 @@ const input: BriefInput = {
   posture: { status: "risk", totalCritical: 2, headline: "Action needed", allAgentsRan: true },
   stats: { criticals: 2, highs: 1, costUsd: 310, ranCount: 1, totalAgents: 2, actionableTotal: 3, runCostUsd: 0.19 },
   pillars: [
-    { pillarId: "security", label: "Security", status: "risk", crit: 2, high: 1, agentNames: ["Threat Scanner"] },
-    { pillarId: "cost", label: "Cost", status: "healthy", crit: 0, high: 0, agentNames: ["Cost Watchdog"] },
+    { pillarId: "security", label: "Security", status: "risk", crit: 2, high: 1, lesser: 0, fullyChecked: true, agentNames: ["Threat Scanner"] },
+    { pillarId: "cost", label: "Cost", status: "healthy", crit: 0, high: 0, lesser: 1, fullyChecked: true, agentNames: ["Cost Watchdog"] },
   ],
   candidates: [
     // Real resource strings are "aws:<service>:<kind>:<id>", four segments: brief-input.ts
     // joins `${f.resource.type}:${id}` and every agent's Resource.type is itself "aws:<service>:<kind>".
     { findingId: "f1", agentId: "threat-scanner", pillarId: "security", severity: "critical", title: "Patch the base image", recommendation: "Rebuild from a patched base image.", resources: ["aws:ecr:repository:paymentsvc-runtime"], impactUsd: null, tags: [] },
     { findingId: "f2", agentId: "threat-scanner", pillarId: "security", severity: "high", title: "Upgrade the client library", recommendation: "Upgrade to a supported release.", resources: ["aws:lambda:function:qa"], impactUsd: null, tags: [] },
+    { findingId: "f3", agentId: "cost-watchdog", pillarId: "cost", severity: "low", title: "Move old volumes to gp3", recommendation: "Change the volume type.", resources: [], impactUsd: 4, tags: [] },
   ],
   pillarDetail: [],
 };
@@ -57,6 +58,23 @@ describe("enforceBriefContract, structural rules", () => {
     const bad = { ...clean, pillarNotes: { security: "One focus area." } };
     const r = enforceBriefContract(bad, input);
     expect(r.violations).toContainEqual({ rule: "pillar-note-missing", field: "pillarNotes.cost" });
+  });
+
+  it("drops a note about a pillar the model was shown no finding for, which can only be invented", () => {
+    // A real report said "spend is within expected ranges" of a pillar with nothing in it. No agent
+    // compares spend with anything. The card then says what the counts and the status show.
+    const noCost = { ...input, candidates: input.candidates.filter((c) => c.pillarId !== "cost") };
+    const r = enforceBriefContract(
+      { ...clean, pillarNotes: { ...clean.pillarNotes, cost: "Spend is within expected ranges." } }, noCost,
+    );
+    expect(r.narrative.pillarNotes).toEqual({ security: "One focus area." });
+    expect(r.violations).toEqual([{ rule: "pillar-note-without-findings", field: "pillarNotes.cost" }]);
+  });
+
+  it("does not miss a note for a pillar with no finding", () => {
+    const noCost = { ...input, candidates: input.candidates.filter((c) => c.pillarId !== "cost") };
+    const r = enforceBriefContract({ ...clean, pillarNotes: { security: "One focus area." } }, noCost);
+    expect(r.violations).toEqual([]);
   });
 
   it("stores a pillar note trimmed, not the raw whitespace-padded value it tested", () => {
@@ -239,7 +257,7 @@ describe("enforceBriefContract, prose rules", () => {
     const demoInput = {
       ...input,
       pillars: (["security", "cost", "availability", "operations", "performance"] as const).map((id) => ({
-        pillarId: id, label: id, status: "healthy" as const, crit: 0, high: 0, agentNames: [],
+        pillarId: id, label: id, status: "healthy" as const, crit: 0, high: 0, lesser: 0, fullyChecked: true, agentNames: [],
       })),
       candidates: [],
     };

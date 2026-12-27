@@ -2,6 +2,7 @@
 import { z } from "zod";
 import { SUPPORTED_HOME_REGIONS } from "./launch-url";
 import { ONBOARDING_AGENTS } from "./agents";
+import { DEFAULT_ORG_CONTEXT } from "@/lib/org-context";
 import { ConnectionName } from "@/lib/tenancy/connection-name";
 
 const REGIONS = [...SUPPORTED_HOME_REGIONS] as [string, ...string[]];
@@ -18,6 +19,6 @@ export const OnboardingInput = z.object({
     .string()
     .regex(/^[a-z][a-z0-9-]{1,30}$/, "Lowercase, starts with a letter, 2–31 chars"),
   agents: z.array(z.enum(AGENT_IDS)).min(1, "Select at least one agent"),
-  orgContext: z.string().default("an organization running on AWS"),
+  orgContext: z.string().default(DEFAULT_ORG_CONTEXT),
 });
 export type OnboardingInput = z.infer<typeof OnboardingInput>;

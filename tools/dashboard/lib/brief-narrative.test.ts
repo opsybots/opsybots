@@ -34,7 +34,7 @@ const input: BriefInput = {
   posture: { status: "risk", totalCritical: 2, headline: "Action needed", allAgentsRan: true },
   stats: { criticals: 2, highs: 1, costUsd: 310, ranCount: 1, totalAgents: 1, actionableTotal: 3, runCostUsd: 0.19 },
   pillars: PILLARS.map((p) => ({
-    pillarId: p.id, label: p.label, status: "healthy" as const, crit: 0, high: 0, agentNames: [],
+    pillarId: p.id, label: p.label, status: "healthy" as const, crit: 0, high: 0, lesser: 0, fullyChecked: true, agentNames: [],
   })), candidates: [
     { findingId: "f1", agentId: "threat-scanner", pillarId: "security", severity: "critical", title: "Outdated base image", recommendation: "patch", resources: ["ecr:qa"], impactUsd: null, tags: [] },
   ], pillarDetail: [],
@@ -46,10 +46,7 @@ const valid = JSON.stringify({
   complianceClause: null,
   technicalParagraphs: ["Priorities below."],
   priorities: [{ title: "Patch the base image", rationale: "highest risk", findingIds: ["f1"] }],
-  pillarNotes: {
-    security: "One focus area.", cost: "Nothing pressing.", availability: "Backups are in place.",
-    operations: "Currency is drifting.", performance: "Headroom is adequate.",
-  },
+  pillarNotes: { security: "One focus area." },
 });
 
 describe("generateBriefNarrative", () => {
@@ -164,7 +161,7 @@ describe("generateBriefNarrative", () => {
     const fat: BriefInput = {
       ...input,
       pillars: input.pillars.map((p) => ({
-        ...p, crit: 3, high: 4, agentNames: ["Cost Watchdog"],
+        ...p, crit: 3, high: 4, lesser: 5, agentNames: ["Cost Watchdog"],
       })),
       candidates: [{ ...input.candidates[0]!, impactUsd: 412, tags: ["cve-tag"] }],
       pillarDetail: [
@@ -192,7 +189,11 @@ describe("generateBriefNarrative", () => {
       "posture",
       "stats",
     ]);
+    // findings is what tells the model a pillar holds more than the candidates it was shown.
+    expect((payload.pillars as Record<string, unknown>[])[0]).toMatchObject({ findings: 12, fullyChecked: true });
     expect(Object.keys((payload.pillars as Record<string, unknown>[])[0]!).sort()).toEqual([
+      "findings",
+      "fullyChecked",
       "label",
       "pillarId",
       "status",
@@ -301,12 +302,27 @@ describe("the brief prompt asks for pillar notes", () => {
     }
   });
 
-  it("shows every pillar id in the output shape, so the model fills all five", async () => {
-    const user = await capture("user");
-    const shape = user.slice(user.indexOf('"pillarNotes"'));
-    for (const p of PILLARS) {
-      expect(shape).toContain(p.id);
-    }
+  const askedFor = async (over: Partial<BriefInput>) => {
+    let user = "";
+    await generateBriefNarrative({ ...input, ...over }, {
+      invoke: async (_system, u) => {
+        user = u;
+        return { text: valid, modelId: MODEL_ID };
+      },
+    });
+    const parsed = JSON.parse(user) as { outputShape: { pillarNotes: Record<string, string> } };
+    return Object.keys(parsed.outputShape.pillarNotes).sort();
+  };
+  const inPillar = (pillarId: (typeof PILLARS)[number]["id"]) => ({ ...input.candidates[0]!, pillarId });
+
+  it("shows every pillar with a finding in the output shape, so the model fills them all", async () => {
+    const stderrSpy = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
+    expect(await askedFor({ candidates: PILLARS.map((p) => inPillar(p.id)) })).toEqual(PILLARS.map((p) => p.id).sort());
+    stderrSpy.mockRestore();
+  });
+
+  it("asks for no note on a pillar with no finding, which the model could only invent", async () => {
+    expect(await askedFor({})).toEqual(["security"]);
   });
 
   it("states the one-note-per-pillar rule in the system prompt", async () => {
@@ -314,22 +330,32 @@ describe("the brief prompt asks for pillar notes", () => {
   });
 
   it("on a partial fleet, lists only the pillars actually in the payload, not the full catalog", async () => {
-    const subsetInput: BriefInput = {
-      ...input,
-      pillars: [
-        { pillarId: "security", label: "Security", status: "healthy" as const, crit: 0, high: 0, agentNames: [] },
-        { pillarId: "cost", label: "Cost", status: "healthy" as const, crit: 0, high: 0, agentNames: [] },
-      ],
-    };
-    let user = "";
-    await generateBriefNarrative(subsetInput, {
-      invoke: async (_system, u) => {
-        user = u;
-        return { text: valid, modelId: MODEL_ID };
-      },
-    });
-    const parsed = JSON.parse(user) as { outputShape: { pillarNotes: Record<string, string> } };
-    expect(Object.keys(parsed.outputShape.pillarNotes).sort()).toEqual(["cost", "security"]);
+    const stderrSpy = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
+    expect(
+      await askedFor({
+        pillars: input.pillars.filter((p) => p.pillarId === "security" || p.pillarId === "cost"),
+        candidates: [inPillar("security"), inPillar("cost"), inPillar("operations")],
+      }),
+    ).toEqual(["cost", "security"]);
+    stderrSpy.mockRestore();
+  });
+});
+
+describe("the brief prompt keeps the prose to the facts", () => {
+  // What the code cannot check in the paragraphs, the prompt has to ask for, so each request is held here.
+  it.each([
+    ["compliance only when the reader named a framework", "only when orgContext names one"],
+    ["and otherwise nowhere", "leave them out of every field"],
+    ["the most severe priority first", "Order by the worst severity in each"],
+    ["nothing more severe left out", "Never leave out a finding more severe than one you include"],
+    ["a note only where there is a finding", "shown under pillarNotes in outputShape, keyed by that exact lowercase id, and for no other"],
+    ["a reply that is never empty", "never send an empty list"],
+    ["only what the facts show", "Say only what the facts show."],
+    ["a failed scan said as one", "When its status is failed, say that a scan in it did not finish"],
+    ["a part that was not checked said as one", "when fullyChecked is false, that not all of it was checked"],
+    ["no claim that something is as it should be", "or is normal, expected or within a range"],
+  ])("asks for %s", async (_what, words) => {
+    expect(await capture("system")).toContain(words);
   });
 });
 

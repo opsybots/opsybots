@@ -14,6 +14,7 @@ const input: BriefInput = {
     pillarId: p.id, label: p.label,
     status: p.id === "security" ? ("risk" as const) : ("healthy" as const),
     crit: p.id === "security" ? 2 : 0, high: p.id === "security" ? 1 : 0,
+    lesser: p.id === "cost" ? 2 : 0, fullyChecked: p.id !== "operations",
     agentNames: p.id === "security" ? ["Threat Scanner"] : [],
   })),
   candidates: [
@@ -57,11 +58,54 @@ describe("composeReport with a narrative", () => {
     expect(composeReport(input, bad, account, "m").priorities).toHaveLength(0);
   });
 
+  it("puts the most severe priority first, whatever order the model chose", () => {
+    const finding = (findingId: string, severity: "critical" | "high" | "medium" | "low") => ({
+      ...input.candidates[0]!, findingId, severity,
+    });
+    const mixed: BriefInput = {
+      ...input,
+      candidates: [finding("crit", "critical"), finding("high-1", "high"), finding("high-2", "high"), finding("med", "medium"), finding("low", "low")],
+    };
+    const priority = (title: string, ...findingIds: string[]) => ({ title, rationale: "why", findingIds });
+    const m = composeReport(
+      mixed,
+      {
+        ...narrative,
+        // A low item third and a high one fourth is what a real report did, and the Overview shows only three.
+        priorities: [
+          priority("Detection", "crit"), priority("Audit trail", "high-1"),
+          priority("Scanning", "low"), priority("Password policy", "med", "high-2"),
+        ],
+      },
+      account, "m",
+    );
+    // Within one severity the model's own order stands.
+    expect(m.priorities.map((p) => [p.rank, p.title, p.severity])).toEqual([
+      [1, "Detection", "critical"], [2, "Audit trail", "high"], [3, "Password policy", "high"], [4, "Scanning", "low"],
+    ]);
+  });
+
+  it("keeps the six most severe priorities, not the first six the model wrote", () => {
+    const lows = Array.from({ length: 7 }, (_, i) => ({ ...input.candidates[0]!, findingId: `low-${i}`, severity: "low" as const }));
+    const m = composeReport(
+      { ...input, candidates: [...lows, input.candidates[0]!] },
+      { ...narrative, priorities: [...lows.map((c) => c.findingId), "f1"].map((id) => ({ title: id, rationale: "why", findingIds: [id] })) },
+      account, "m",
+    );
+    expect(m.priorities.map((p) => p.title)).toEqual(["f1", "low-0", "low-1", "low-2", "low-3", "low-4"]);
+  });
+
   it("surfaces compliance clause when orgContext is set", () => {
     const withOrg = { ...input, orgContext: "HIPAA-regulated" };
     const clause = { ...narrative, complianceClause: "A regulated clause." };
     const m = composeReport(withOrg, clause, account, "m");
     expect(m.executive.complianceClause).toBe("A regulated clause.");
+  });
+
+  it("drops the compliance clause when the description names no framework", () => {
+    const clause = { ...narrative, complianceClause: "Common frameworks require these controls." };
+    const m = composeReport({ ...input, orgContext: "a small online shop" }, clause, account, "m");
+    expect(m.executive.complianceClause).toBeNull();
   });
 
   it("nulls compliance clause when orgContext is null even if narrative provides one", () => {
@@ -82,6 +126,13 @@ describe("composeReport with a narrative", () => {
     const sec = m.pillars.find((p) => p.pillarId === "security")!;
     expect(sec.crit).toBe(2);
     expect(sec.high).toBe(1);
+  });
+
+  it("carries what a pillar holds below high, and whether it was all checked, with or without a narrative", () => {
+    for (const m of [composeReport(input, narrative, account, "m"), composeReport(input, null, account, null)]) {
+      expect(m.pillars.find((p) => p.pillarId === "cost")).toMatchObject({ lesser: 2, fullyChecked: true });
+      expect(m.pillars.find((p) => p.pillarId === "operations")).toMatchObject({ lesser: 0, fullyChecked: false });
+    }
   });
 
   it("carries a note onto every pillar", () => {

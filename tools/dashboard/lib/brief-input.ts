@@ -5,6 +5,8 @@ import { createHash } from "node:crypto";
 import type { AgentView, AgentViewFull, PillarId, AgentStatus, Posture } from "@/lib/pillars";
 import { rollupPillars, overallPosture, fleetRunCostUsd, PILLARS } from "@/lib/pillars";
 import { rollupPractices, summarizePractices, type PracticeCounts } from "@/lib/practices";
+import { DEFAULT_ORG_CONTEXT } from "@/lib/org-context";
+import { hasUnverifiedCheck } from "@/lib/check-coverage";
 import type { Severity } from "@/lib/schema/findings";
 import { weekStartOf, weekLabelOf } from "@/lib/week";
 
@@ -33,6 +35,11 @@ export interface PillarLine {
   status: AgentStatus;
   crit: number;
   high: number;
+  /** Medium and low findings together, from the run summaries. */
+  lesser: number;
+  /** False when an agent here has no run in the report's week, or a check could not look. `status`
+   *  reads "healthy" either way, so this is what stops the report clearing a pillar nobody finished. */
+  fullyChecked: boolean;
   agentNames: string[];
 }
 
@@ -99,8 +106,10 @@ function startedWithin(v: AgentView, now: Date): boolean {
 // cached before it has empty notes baked into pillars[].note). 4 to 5: the posture headline can say
 // "some checks could not run" (#903), so a brief cached before it holds the old headline. 5 to 6:
 // findings are ordered by the size of their amount, so a brief cached before it can have left the
-// biggest savings out of its pillar detail and its priorities.
-export const BRIEF_SCHEMA_VERSION = "6";
+// biggest savings out of its pillar detail and its priorities. 6 to 7: priorities are ordered by
+// severity, and the prose must not mention compliance nobody named or describe a pillar with no
+// finding, so a brief cached before it can get all three wrong.
+export const BRIEF_SCHEMA_VERSION = "7";
 
 export function dataVersionOf(views: AgentView[], schemaVersion: string = BRIEF_SCHEMA_VERSION): string {
   const pairs = views
@@ -110,12 +119,20 @@ export function dataVersionOf(views: AgentView[], schemaVersion: string = BRIEF_
   return createHash("sha256").update(`${schemaVersion}:${pairs}`).digest("hex").slice(0, 16);
 }
 
+/** What the reader said about their organization, or null. The stock text counts as null: it is on
+ *  every install where nobody typed one, and passing it on let the model add a compliance sentence. */
 export function orgContextOf(views: AgentView[]): string | null {
   for (const v of views) {
-    const oc = v.lambda.org_context;
-    if (oc) return oc;
+    const oc = v.lambda.org_context?.trim();
+    if (oc && oc !== DEFAULT_ORG_CONTEXT) return oc;
   }
   return null;
+}
+
+/** The pillars the model is shown at least one finding for: the only ones it can say anything about. */
+export function pillarsWithCandidates(input: Pick<BriefInput, "pillars" | "candidates">): PillarId[] {
+  const shown = new Set(input.candidates.map((c) => c.pillarId));
+  return input.pillars.map((p) => p.pillarId).filter((id) => shown.has(id));
 }
 
 function candidatesFrom(views: AgentViewFull[]): Candidate[] {
@@ -181,6 +198,8 @@ export function buildBriefCore(views: AgentView[], now: Date): BriefCore {
       status: p.status,
       crit: p.agents.reduce((s, a) => s + a.aggregate.severityCounts.critical, 0),
       high: p.agents.reduce((s, a) => s + a.aggregate.severityCounts.high, 0),
+      lesser: p.agents.reduce((s, a) => s + a.aggregate.severityCounts.medium + a.aggregate.severityCounts.low, 0),
+      fullyChecked: p.agents.every((a) => startedWithin(a, now) && !hasUnverifiedCheck(a.regionRuns)),
       agentNames: p.agents.map((a) => a.displayName),
     }));
 

@@ -15,7 +15,7 @@ const model: ReportModel = {
   priorities: [],
   pillars: [
     { pillarId: "security", label: "Security", status: "risk", note: "One focus area.", crit: 2, high: 1 },
-    { pillarId: "cost", label: "Cost", status: "healthy", note: "", crit: 0, high: 0 },
+    { pillarId: "cost", label: "Cost", status: "healthy", note: "", crit: 0, high: 0, lesser: 0, fullyChecked: true },
     { pillarId: "operations", label: "Operations", status: "attention", note: "", crit: 0, high: 3 },
   ],
   pillarDetail: [],
@@ -48,6 +48,19 @@ describe("ReportView posture by pillar", () => {
     const html = render(model);
     expect(html).toContain("Nothing outstanding");
     expect(html).toContain("3 high");
+  });
+
+  it("says nothing is outstanding only when nothing was found and everything was checked", () => {
+    const cost = (over: Partial<ReportModel["pillars"][number]>) =>
+      render({ ...model, pillars: [{ pillarId: "cost", label: "Cost", status: "healthy", note: "", crit: 0, high: 0, ...over }] });
+    expect(cost({ lesser: 0, fullyChecked: true })).toContain("Nothing outstanding.");
+    expect(cost({ lesser: 2, fullyChecked: true })).toContain("Nothing critical or high.");
+    // An agent that never ran, a run older than the report's window and a refused AWS read all leave
+    // the pillar "healthy".
+    expect(cost({ lesser: 0, fullyChecked: false })).toContain("Nothing outstanding in what was checked.");
+    expect(cost({ lesser: 2, fullyChecked: false })).toContain("Nothing critical or high in what was checked.");
+    // A report stored before the two fields says only what its counts show.
+    expect(cost({})).toContain("Nothing critical or high.");
   });
 
   it("does not claim a failed pillar has nothing outstanding, even with zero counts", () => {

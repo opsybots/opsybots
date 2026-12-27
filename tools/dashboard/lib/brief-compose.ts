@@ -5,9 +5,11 @@ import type { BriefNarrative } from "@/lib/brief-schema";
 import type { Severity } from "@/lib/schema/findings";
 import type { PillarId, AgentStatus, Posture } from "@/lib/pillars";
 import { PILLARS } from "@/lib/pillars";
+import { namesComplianceFramework } from "@/lib/org-context";
 
 const SEV_RANK: Record<Severity, number> = { critical: 4, high: 3, medium: 2, low: 1, info: 0 };
 const FALLBACK_PRIORITIES = 4;
+const MAX_PRIORITIES = 6;
 
 export interface PriorityRow {
   rank: number;
@@ -54,7 +56,12 @@ export interface ReportModel extends ReportSections {
   practices?: BriefInput["practices"];
   stats: BriefInput["stats"];
   priorities: PriorityRow[];
-  pillars: { pillarId: PillarId; label: string; status: AgentStatus; note: string; crit: number; high: number }[];
+  /** `lesser` and `fullyChecked` are absent on a report composed before they existed, which reads as
+   *  unknown, never as zero or as checked. */
+  pillars: {
+    pillarId: PillarId; label: string; status: AgentStatus; note: string; crit: number; high: number;
+    lesser?: number; fullyChecked?: boolean;
+  }[];
   pillarDetail: BriefInput["pillarDetail"];
 }
 
@@ -99,12 +106,14 @@ function pillarRows(input: BriefInput, notes: Record<string, string>): ReportMod
     note: notes[p.pillarId] ?? "",
     crit: p.crit,
     high: p.high,
+    lesser: p.lesser,
+    fullyChecked: p.fullyChecked,
   }));
 }
 
 /**
  * Compose the executive and technical prose. Reads only the core packet (posture drives the
- * no-model verdict, orgContext gates the compliance clause), never candidates, so the Overview
+ * no-model verdict, a framework named in orgContext gates the compliance clause), never candidates, so the Overview
  * can render a cached narrative from header-tier views alone.
  */
 export function composeSections(
@@ -116,7 +125,8 @@ export function composeSections(
       executive: {
         verdict: narrative.executiveVerdict,
         paragraphs: narrative.executiveParagraphs,
-        complianceClause: core.orgContext ? narrative.complianceClause : null,
+        complianceClause:
+          core.orgContext && namesComplianceFramework(core.orgContext) ? narrative.complianceClause : null,
       },
       technical: { paragraphs: narrative.technicalParagraphs },
     };
@@ -148,12 +158,19 @@ export function composeReport(
   };
 
   if (narrative) {
-    const priorities: PriorityRow[] = [];
+    const rows: PriorityRow[] = [];
     for (const p of narrative.priorities) {
       const group = p.findingIds.map((id) => byId.get(id)).filter((c): c is Candidate => !!c);
       if (group.length === 0) continue;
-      priorities.push(rowFromGroup(priorities.length + 1, p.title, p.rationale, group));
+      rows.push(rowFromGroup(0, p.title, p.rationale, group));
     }
+    // By severity, never the model's order alone: the Overview, email and Slack show only the first
+    // three, so a low item placed third hid a high one. The sort is stable, so within one severity
+    // the model's order stands.
+    const priorities = rows
+      .sort((a, b) => SEV_RANK[b.severity] - SEV_RANK[a.severity])
+      .slice(0, MAX_PRIORITIES)
+      .map((row, i) => ({ ...row, rank: i + 1 }));
     return {
       ...base,
       modelId,

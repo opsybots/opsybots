@@ -13,7 +13,7 @@ const input: BriefInput = {
   weekStart: "2026-12-21", orgContext: null,
   posture: { status: "risk", totalCritical: 0, headline: "Findings need attention", allAgentsRan: true },
   stats: { criticals: 0, highs: 1, costUsd: 12.5, ranCount: 1, totalAgents: 1, actionableTotal: 1, runCostUsd: 0.02 },
-  pillars: [{ pillarId: "security", label: "Security", status: "risk", crit: 0, high: 1, agentNames: ["IAM Auditor"] }],
+  pillars: [{ pillarId: "security", label: "Security", status: "risk", crit: 0, high: 1, lesser: 3, fullyChecked: false, agentNames: ["IAM Auditor"] }],
   practices: { inPlace: 1, gaps: 1, accepted: 0, notVerified: 0, notChecked: 0 },
   candidates: [candidate],
   pillarDetail: [{ pillarId: "security", label: "Security", findings: [candidate] }],
@@ -36,10 +36,14 @@ describe("parseStoredReport", () => {
     const old = stored({ technical: { intro: "An older, single paragraph." }, posture: { status: "risk", headline: "x" } });
     delete old.practices;
     delete old.stats.runCostUsd;
+    delete old.pillars[0].lesser;
+    delete old.pillars[0].fullyChecked;
     const back = parseStoredReport(old);
     expect(back?.technical).toEqual({ paragraphs: ["An older, single paragraph."] });
     expect(back?.stats.runCostUsd).toBe(0);
     expect(back?.practices).toBeUndefined();
+    expect(back?.pillars[0]?.lesser).toBeUndefined();
+    expect(back?.pillars[0]?.fullyChecked).toBeUndefined();
     expect(back?.posture.allAgentsRan).toBe(false);
   });
 

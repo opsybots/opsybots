@@ -168,6 +168,32 @@ describe("buildBriefInput", () => {
     expect(security!.high).toBe(1);
   });
 
+  it("counts what a pillar holds below high from the run summary, so an unread finding body still counts", () => {
+    const v = view({ agentId: "cost-watchdog", pillarId: "cost", lastRun: run({
+      agent_id: "cost-watchdog", findings: [],
+      summary: { findings_count: 6, severity_counts: { critical: 0, high: 0, medium: 2, low: 1, info: 3 }, headline: "6" },
+    }) });
+    expect(buildBriefInput([v], NOW).pillars.find((p) => p.pillarId === "cost")!.lesser).toBe(3);
+  });
+
+  describe("says whether everything in a pillar was checked", () => {
+    const ran = view({ agentId: "security-scanner", lastRun: run({ agent_id: "security-scanner" }) });
+    const checkedWith = (other: AgentViewFull) =>
+      buildBriefInput([ran, other], NOW).pillars.find((p) => p.pillarId === "security")!;
+
+    it("is true when every agent ran this week and every check could look", () => {
+      expect(checkedWith(view({ agentId: "iam-auditor", lastRun: run({ agent_id: "iam-auditor" }) })).fullyChecked).toBe(true);
+    });
+
+    it.each([
+      ["an agent has never run", view({ agentId: "iam-auditor" })],
+      ["an agent last ran before the report's week", view({ agentId: "iam-auditor", lastRun: run({ agent_id: "iam-auditor", run_started_at: "2026-06-01T00:00:00Z" }) })],
+      ["AWS refused a check its read", view({ agentId: "iam-auditor", lastRun: { ...run({ agent_id: "iam-auditor" }), checks: [{ name: "password_policy", status: "error", findings_count: 0 }] } as AgentRun })],
+    ])("is false when %s, though the pillar still reads healthy", (_why, other) => {
+      expect(checkedWith(other)).toMatchObject({ status: "healthy", fullyChecked: false });
+    });
+  });
+
   it("actionableTotal mixes a parsed headline count with a fallback crit+high count", () => {
     const parsed = view({ agentId: "threat-scanner", pillarId: "security", lastRun: run({
       agent_id: "threat-scanner",
@@ -304,7 +330,7 @@ describe("dataVersionOf", () => {
   });
 
   it("pins the brief schema version, so a contract change invalidates cached briefs", () => {
-    expect(BRIEF_SCHEMA_VERSION).toBe("6");
+    expect(BRIEF_SCHEMA_VERSION).toBe("7");
   });
 });
 
@@ -314,6 +340,20 @@ describe("orgContextOf", () => {
     const reg = view({ agentId: "b" });
     (reg.lambda as { org_context?: string }).org_context = "HIPAA-regulated";
     expect(orgContextOf([reg])).toBe("HIPAA-regulated");
+  });
+
+  it("reads the template's own default as nothing said, and keeps looking", () => {
+    // Every install that leaves the field alone carries this text. Handed to the brief as if someone
+    // had written it, it let the model add a compliance sentence nobody asked for.
+    const withContext = (agentId: string, org_context: string) => {
+      const v = view({ agentId });
+      (v.lambda as { org_context?: string }).org_context = org_context;
+      return v;
+    };
+    const stock = withContext("a", "an organization running on AWS");
+    expect(orgContextOf([stock])).toBeNull();
+    expect(orgContextOf([withContext("a", "  ")])).toBeNull();
+    expect(orgContextOf([stock, withContext("b", "a HIPAA-regulated clinic")])).toBe("a HIPAA-regulated clinic");
   });
 });
 
@@ -337,7 +377,8 @@ describe("buildBriefCore practice coverage", () => {
     // serve stale CONTENT, and no content moved. `practices` is additive and absent reads as
     // unknown, so an older report renders no coverage line rather than a wrong one. Bumping would
     // cost one Bedrock regeneration per account-week to make one line appear a few days earlier.
-    // "5" was the posture headline (#903) and "6" the order of the findings, never practices.
-    expect(BRIEF_SCHEMA_VERSION).toBe("6");
+    // "5" was the posture headline (#903), "6" the order of the findings and "7" the order of the
+    // priorities with what the prose may claim, never practices.
+    expect(BRIEF_SCHEMA_VERSION).toBe("7");
   });
 });

@@ -26,7 +26,11 @@ const SEV_CLASS: Record<Severity, string> = {
  *  findings still resolves the whole pillar to "failed". Reporting only "Scan did not complete."
  *  in that case would silently drop the sibling's real counts, so both are said together: the
  *  scan-did-not-complete wording still leads (a run failure is the more urgent fact), followed by
- *  the count clause when there is one to report. */
+ *  the count clause when there is one to report.
+ *
+ *  A "healthy" pillar can still hold medium and low findings, an agent that did not run this week or a
+ *  check AWS refused, so it says nothing is outstanding only of what was checked, and only when nothing
+ *  at all was found. */
 function pillarNote(p: ReportModel["pillars"][number]): string {
   if (p.note) return p.note;
   if (p.status === "none") return "No agent has reported yet.";
@@ -38,7 +42,9 @@ function pillarNote(p: ReportModel["pillars"][number]): string {
   if (p.status === "failed") {
     return counts ? `Scan did not complete. ${counts}` : "Scan did not complete.";
   }
-  return counts ?? "Nothing outstanding.";
+  if (counts) return counts;
+  const clear = p.lesser === 0 ? "Nothing outstanding" : "Nothing critical or high";
+  return p.fullyChecked === false ? `${clear} in what was checked.` : `${clear}.`;
 }
 
 export function ReportView({

@@ -9,7 +9,7 @@
  * throws and never sets `degraded`, which keeps its meaning of "no narrative at all".
  */
 import type { BriefNarrative } from "@/lib/brief-schema";
-import type { BriefInput } from "@/lib/brief-input";
+import { pillarsWithCandidates, type BriefInput } from "@/lib/brief-input";
 import { PILLARS } from "@/lib/pillars";
 import { verdictForPosture } from "@/lib/brief-compose";
 import { bareResourceId, containsToken } from "@/lib/resource-tokens";
@@ -17,6 +17,7 @@ import { bareResourceId, containsToken } from "@/lib/resource-tokens";
 export type ViolationRule =
   | "pillar-note-unknown-key"
   | "pillar-note-missing"
+  | "pillar-note-without-findings"
   | "priority-unknown-finding-id"
   | "priority-all-finding-ids-unknown"
   | "resource-id-in-prose"
@@ -48,7 +49,9 @@ export interface ContractResult {
 
 const PILLAR_IDS = new Set<string>(PILLARS.map((p) => p.id));
 
-/** Keep only notes keyed by a real pillar id and carrying real text, then run each surviving note
+/** Keep only notes keyed by a real pillar id and carrying real text, on a pillar the model was shown
+ *  a finding for: a note on any other can only be invented ("spend is within expected ranges"), and
+ *  the report card writes its own line from the status and counts. Then run each surviving note
  *  through the same prose rules as every other model-authored field: a resource identifier drops
  *  the note (the later missing-note fallback covers it), everything else is repaired in place. */
 function enforcePillarNotes(
@@ -58,6 +61,7 @@ function enforcePillarNotes(
   out: Violation[],
 ): BriefNarrative["pillarNotes"] {
   const kept: Record<string, string> = {};
+  const withFindings = new Set<string>(pillarsWithCandidates(input));
   const droppedForResource = new Set<string>();
   for (const [key, note] of Object.entries(notes)) {
     if (!PILLAR_IDS.has(key)) {
@@ -66,6 +70,10 @@ function enforcePillarNotes(
     }
     const trimmed = note.trim();
     if (!trimmed) continue;
+    if (!withFindings.has(key)) {
+      out.push({ rule: "pillar-note-without-findings", field: `pillarNotes.${key}` });
+      continue;
+    }
     const hit = firstToken(trimmed, tokens);
     if (hit) {
       out.push({ rule: "resource-id-in-prose", field: `pillarNotes.${key}`, matchLength: hit.length });
@@ -74,9 +82,9 @@ function enforcePillarNotes(
     }
     kept[key] = cleanProse(trimmed, `pillarNotes.${key}`, out);
   }
-  for (const p of input.pillars) {
-    if (!kept[p.pillarId] && !droppedForResource.has(p.pillarId)) {
-      out.push({ rule: "pillar-note-missing", field: `pillarNotes.${p.pillarId}` });
+  for (const id of withFindings) {
+    if (!kept[id] && !droppedForResource.has(id)) {
+      out.push({ rule: "pillar-note-missing", field: `pillarNotes.${id}` });
     }
   }
   return kept;

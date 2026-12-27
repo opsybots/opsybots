@@ -33,12 +33,12 @@ describe("BriefNarrative schema", () => {
     expect(() => BriefNarrative.parse({ ...base(), executiveParagraphs: [] })).toThrow();
   });
 
-  it("trims more than 6 priorities instead of rejecting", () => {
+  it("keeps every priority, because only composeReport knows which are the most severe", () => {
     const out = BriefNarrative.parse({
       ...base(),
       priorities: [1, 2, 3, 4, 5, 6, 7, 8].map(priority),
     });
-    expect(out.priorities).toHaveLength(6);
+    expect(out.priorities).toHaveLength(8);
   });
 
   it("trims more than 5 technical paragraphs instead of rejecting", () => {

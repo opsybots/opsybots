@@ -83,7 +83,10 @@ const StoredReport = z.object({
     }),
   ),
   pillars: list(
-    z.object({ pillarId: PillarId, label: text, status: AgentStatus, note: text, crit: count, high: count }),
+    z.object({
+      pillarId: PillarId, label: text, status: AgentStatus, note: text, crit: count, high: count,
+      lesser: count.optional(), fullyChecked: z.boolean().optional(),
+    }),
   ),
   pillarDetail: list(z.object({ pillarId: PillarId, label: text, findings: list(Candidate) })),
 });
