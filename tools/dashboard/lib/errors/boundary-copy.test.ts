@@ -17,7 +17,7 @@ describe("boundaryCopy", () => {
     const c = boundaryCopy({ name: "AwsAccessError", origin: "platform" });
     expect(`${c.title} ${c.body} ${c.hint ?? ""}`).not.toContain("still connected");
     expect(`${c.title} ${c.body} ${c.hint ?? ""}`).not.toContain("trust policy");
-    expect(c.body).toContain("The dashboard hit an error");
+    expect(c.body).toContain("OpsyBots hit an error");
     expect(c.body).not.toContain("on our side");
     expect(c.body).toContain("not affected");
     expect(c.hint).toContain("Try again");

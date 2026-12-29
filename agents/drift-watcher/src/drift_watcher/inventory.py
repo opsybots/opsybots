@@ -3,6 +3,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from opsybots_agents.own_resources import OwnResources
+
 # Global-service resources are tracked ONLY in the us-east-1 pass so they do not
 # thrash every region's diff.
 GLOBAL_SERVICES: frozenset[str] = frozenset(
@@ -26,6 +28,7 @@ DENY_TYPES: frozenset[str] = frozenset(
 )
 
 _AUTOSCALING_TAG = "aws:autoscaling:groupName"
+_STACK_TAG = "aws:cloudformation:stack-id"
 
 
 def service_of(arn: str) -> str:
@@ -60,9 +63,10 @@ def is_denied(arn: str, tags: list[dict]) -> bool:
     return resource_type_of(arn) in DENY_TYPES
 
 
-def enumerate_resources(region: str, tagging: Any) -> set[str]:
+def enumerate_resources(region: str, tagging: Any) -> dict[str, str | None]:
+    """Each resource's ARN, to the CloudFormation stack that made it, if one did."""
     include_global = region == "us-east-1"
-    arns: set[str] = set()
+    resources: dict[str, str | None] = {}
     for page in tagging.get_paginator("get_resources").paginate():
         for m in page.get("ResourceTagMappingList", []):
             arn = m.get("ResourceARN", "")
@@ -70,7 +74,21 @@ def enumerate_resources(region: str, tagging: Any) -> set[str]:
                 continue
             if not include_global and service_of(arn) in GLOBAL_SERVICES:
                 continue
-            if is_denied(arn, m.get("Tags", [])):
+            tags = m.get("Tags", [])
+            if is_denied(arn, tags):
                 continue
-            arns.add(arn)
-    return arns
+            resources[arn] = next(
+                (t.get("Value") for t in tags if t.get("Key") == _STACK_TAG), None
+            )
+    return resources
+
+
+def own_arns(resources: dict[str, str | None], own: OwnResources) -> set[str]:
+    """What OpsyBots created: what its name shows, the stacks that made those, and all else in them.
+
+    Most of what the dashboard's stack creates has a generated name (the database, the sign-in
+    pool, the APIs), and only the stack says whose it is.
+    """
+    named = {arn for arn in resources if own.resource(arn)}
+    stacks = {resources[arn] for arn in named} - {None}
+    return named | {arn for arn, stack in resources.items() if stacks & {arn, stack}}

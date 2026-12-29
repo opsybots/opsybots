@@ -5,13 +5,13 @@
 //
 // Pure leaf. It reads the PillarCardView the Technical grid already builds (header tier) and the
 // Best Practices card's view (full tier, streamed in later). It derives no status of its own:
-// every claim a tile makes is one the pillar card already makes, including the four conditions
+// every claim a tile makes is one the pillar card already makes, including the five conditions
 // PillarCard withholds its healthy treatment on, so the two modes can never disagree about
 // whether a pillar is clean.
 import type { PillarCardView } from "@/lib/pillar-cards";
 import type { PracticeCardView } from "@/lib/practice-card";
 import type { PillarId } from "@/lib/pillars";
-import { NO_RUNS_DETAIL, STATUS_LABEL } from "@/lib/pillars";
+import { lesserCount, NO_RUNS_DETAIL, STATUS_LABEL } from "@/lib/pillars";
 
 /** The tile's colour. "muted" is everything that is neither a finding nor a verified clean scan. */
 export type ExecTone = "risk" | "attention" | "healthy" | "muted";
@@ -44,6 +44,8 @@ export interface ExecPillarTile {
 export const PARTLY_CHECKED = "Partly checked";
 /** A healthy-status pillar whose clean result is older than its schedule allows (#788). */
 export const OUT_OF_DATE = "Out of date";
+/** A healthy-status pillar with medium or low findings open. The figure under it says how many. */
+export const NOTHING_URGENT = "Nothing urgent";
 
 function plural(n: number, one: string, many: string): string {
   return n === 1 ? one : many;
@@ -59,12 +61,13 @@ function toneOf(card: PillarCardView): { tone: ExecTone; statusLabel: string } {
     case "none":
       return { tone: "muted", statusLabel: STATUS_LABEL.none };
     case "healthy":
-      // A clean result counts as Healthy only under all four of PillarCard's conditions. Never
+      // A clean result counts as Healthy only under all five of PillarCard's conditions. Never
       // having run is the broader gap, so it names the tile before staleness does.
       if (!card.allAgentsRan || !card.allAgentsVerified) {
         return { tone: "muted", statusLabel: PARTLY_CHECKED };
       }
       if (!card.allAgentsCurrent) return { tone: "muted", statusLabel: OUT_OF_DATE };
+      if (lesserCount(card.severityCounts) > 0) return { tone: "muted", statusLabel: NOTHING_URGENT };
       return { tone: "healthy", statusLabel: STATUS_LABEL.healthy };
   }
 }
@@ -93,6 +96,14 @@ function severityFigure(card: PillarCardView): ExecFigure | null {
       value: `${high}`,
       unit: null,
       label: plural(high, "high-severity issue", "high-severity issues"),
+    };
+  }
+  const lesser = lesserCount(card.severityCounts);
+  if (lesser > 0) {
+    return {
+      value: `${lesser}`,
+      unit: null,
+      label: plural(lesser, "medium or low issue", "medium or low issues"),
     };
   }
   // Zero is a fact about what ran. A failed scan or one that never ran has no such fact to state.

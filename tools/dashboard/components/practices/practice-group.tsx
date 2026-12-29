@@ -29,7 +29,7 @@ export function PracticeGroupCard({
 
   return (
     <section className="rounded-2xl border border-line bg-surface p-5 shadow-xs">
-      <div className="flex items-baseline justify-between gap-3">
+      <div className="flex flex-wrap items-baseline justify-between gap-x-3">
         <h2 className="text-sm font-bold tracking-tight text-fg">{group.label}</h2>
         {/* Counts the rows THIS CARD holds, never the split halves, so in the All view it
             describes the whole pillar and in a filtered view it captions what is shown. The
@@ -44,7 +44,7 @@ export function PracticeGroupCard({
       </div>
       {collapsed.length > 0 ? (
         <details className="group/disclosure mt-3 border-t border-line pt-2.5">
-          <summary className="flex cursor-pointer list-none items-center gap-1.5 text-fg-faint hover:text-fg-muted [&::-webkit-details-marker]:hidden">
+          <summary className="flex cursor-pointer list-none items-center gap-1.5 py-1 text-fg-faint hover:text-fg-muted [&::-webkit-details-marker]:hidden">
             <span
               aria-hidden="true"
               className="transition-transform group-open/disclosure:rotate-90"

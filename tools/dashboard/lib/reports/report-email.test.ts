@@ -42,7 +42,7 @@ describe("buildReportEmail", () => {
     );
     expect(subject).toBe("Weekly brief: Acme Retail (111122223333) - Week of June 15");
     expect(text).toContain("Acme Retail (111122223333) - Week of June 15");
-    expect(html).toContain(">Acme Retail (111122223333)</h1>");
+    expect(html).toContain(">Acme Retail (111122223333)</p>");
     expect(html).toContain("weekly brief for Acme Retail (111122223333).");
   });
 
@@ -62,59 +62,68 @@ describe("buildReportEmail", () => {
     expect(text).toContain("5 high");
   });
 
-  it("renders the stats as labelled cells in the html", () => {
+  it("leads with the verdict, then names the account, with the week in the band", () => {
+    const { html } = buildReportEmail(model(), LINKS, ACCOUNT);
+    const verdict = html.indexOf(">Mostly steady this week.</h1>");
+    expect(verdict).toBeGreaterThan(html.indexOf(">Week of June 15</td>"));
+    expect(html.indexOf(">Acme prod (111122223333)</p>")).toBeGreaterThan(verdict);
+    expect(html.match(/<h1/g)).toHaveLength(1);
+  });
+
+  // The headline already carries the verdict, so an inbox preview that repeated it would say nothing.
+  it("previews the first paragraph in the inbox, or the verdict when there is none", () => {
+    const preview = (html: string) => /opacity:0">([^<]*)</.exec(html)![1];
+    expect(preview(buildReportEmail(model(), LINKS, ACCOUNT).html)).toBe("First para.");
+    const bare = model({ executive: { verdict: "All quiet.", paragraphs: [], complianceClause: null } });
+    expect(preview(buildReportEmail(bare, LINKS, ACCOUNT).html)).toBe("All quiet.");
+  });
+
+  it("renders the stats as labelled figures in the html", () => {
     const { html } = buildReportEmail(model(), { view: "v", unsubscribe: "u" }, ACCOUNT);
     expect(html).toContain(">2<");          // criticals count cell
-    expect(html).toContain("Critical");     // its label
+    expect(html).toContain(">critical<");   // its label
     expect(html).toContain(">5<");          // highs count cell
-    expect(html).toContain("High");
-    expect(html).toContain("9/9");          // agents ran
+    expect(html).toContain(">high<");
+    expect(html).toContain("9 of 9");       // agents ran
   });
 
   it("renders through the shared shell as a full document", () => {
     const { html } = buildReportEmail(model(), { view: "v", unsubscribe: "u" }, ACCOUNT);
     expect(html.startsWith("<!doctype html>")).toBe(true);
-    expect(html).toContain("Weekly brief"); // the band badge
+    expect(html).toContain("Opsy<span"); // the band's wordmark
   });
 
-  it("colours the priority card's left border by severity", () => {
-    const { html } = buildReportEmail(model(), { view: "v", unsubscribe: "u" }, ACCOUNT);
-    // border-left:3px solid ... only priorityCard emits this; the stat strip's borders are
-    // always 1px and never coloured by severity, so this fails if priorityCard's severity
-    // lookup breaks.
-    expect(html).toContain("border-left:3px solid #dc2626");
+  it("numbers each priority and names its severity in that severity's colour", () => {
+    const { html } = buildReportEmail(
+      model({ priorities: [model().priorities[0]!, { ...model().priorities[0]!, rank: 2, severity: "high" }] }),
+      LINKS,
+      ACCOUNT,
+    );
+    expect(html).toContain('color:#991b1b">Critical.</span> Quick to fix.');
+    expect(html).toContain('color:#9a3412">High.</span> Quick to fix.');
+    expect(html.indexOf(">1</td>")).toBeLessThan(html.indexOf(">2</td>"));
+  });
+
+  it("keeps each figure with its label when the row wraps on a phone", () => {
+    const { html } = buildReportEmail(model(), LINKS, ACCOUNT);
+    expect(html.match(/<span style="display:inline-block;white-space:nowrap;/g)).toHaveLength(4);
   });
 
   // formatUsdMonthly(null) returns an em dash, which would trip the no-em-dash guard.
-  it("omits the savings cell entirely when costUsd is null", () => {
+  it("omits the savings figure entirely when costUsd is null", () => {
     const { html } = buildReportEmail(
       model({ stats: { criticals: 2, highs: 5, costUsd: null, ranCount: 9, totalAgents: 9, actionableTotal: 7, runCostUsd: 0.23 } }),
       { view: "v", unsubscribe: "u" },
       ACCOUNT,
     );
-    expect(html).not.toContain("Savings");
+    expect(html).not.toContain("savings");
     expect(html).not.toContain("—");
   });
 
-  it("shows the savings cell when costUsd is present", () => {
+  it("shows the savings figure when costUsd is present", () => {
     const { html } = buildReportEmail(model(), { view: "v", unsubscribe: "u" }, ACCOUNT);
-    expect(html).toContain("Savings");
+    expect(html).toContain("savings/mo");
     expect(html).toContain("$1,200");
-  });
-
-  it("adapts the stat strip cell width to the actual cell count", () => {
-    const threeCells = buildReportEmail(
-      model({ stats: { criticals: 2, highs: 5, costUsd: null, ranCount: 9, totalAgents: 9, actionableTotal: 7, runCostUsd: 0.23 } }),
-      { view: "v", unsubscribe: "u" },
-      ACCOUNT,
-    ).html;
-    expect((threeCells.match(/<td width="\d+%"/g) ?? []).length).toBe(3);
-    expect(threeCells).not.toContain('width="25%"');
-    expect(threeCells).toContain('width="33%"');
-
-    const fourCells = buildReportEmail(model(), { view: "v", unsubscribe: "u" }, ACCOUNT).html;
-    expect((fourCells.match(/<td width="\d+%"/g) ?? []).length).toBe(4);
-    expect(fourCells).toContain('width="25%"');
   });
 
   it("escapes html and uses no em dashes", () => {

@@ -81,15 +81,16 @@ export function TeardownPanel({
         ) : null}
 
         {!tearingDown && !links ? (
-          <div className="space-y-2">
-            <label className="block text-xs text-fg-muted">
+          <div className="space-y-2.5">
+            <label htmlFor="teardown-confirm" className="block text-xs text-fg-muted">
               Type the account id <code>{accountId}</code> to confirm:
             </label>
             <input
+              id="teardown-confirm"
+              autoComplete="off"
               value={confirmText}
               onChange={(e) => setConfirmText(e.target.value)}
-              className="w-full max-w-xs rounded-lg border border-line bg-surface px-2.5 py-1.5 text-sm text-fg focus:border-accent focus:outline-hidden focus:ring-1 focus:ring-accent"
-              placeholder={accountId}
+              className="block w-full max-w-xs rounded-lg border border-line bg-surface px-2.5 py-1.5 text-sm text-fg focus:border-accent focus:outline-hidden focus:ring-1 focus:ring-accent"
             />
             <Button
               variant="danger"
@@ -145,11 +146,14 @@ export function TeardownPanel({
                 disabled={isPending}
                 onClick={() =>
                   start(async () => {
-                    await cancelTeardown(accountId);
+                    setMsg(null);
+                    const r = await cancelTeardown(accountId);
+                    if (!r.ok) return setMsg(r.message ?? "Couldn't cancel. Try again.");
+                    setLinks(null);
                     router.refresh();
                   })
                 }
-                className="text-xs text-fg-muted underline hover:text-fg disabled:opacity-50"
+                className="py-1 text-xs text-fg-muted underline hover:text-fg disabled:opacity-50"
               >
                 Cancel teardown
               </button>
@@ -157,7 +161,7 @@ export function TeardownPanel({
           </div>
         ) : null}
 
-        {msg ? <p className="text-xs text-status-risk">{msg}</p> : null}
+        {msg ? <p role="status" className="text-xs text-status-risk">{msg}</p> : null}
       </div>
     </DisclosureRow>
   );

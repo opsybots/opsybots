@@ -15,7 +15,9 @@ import { listOf, listOfText } from "@/lib/schema/lists";
  * still read. The lengths are far above anything composeReport writes; they only bound what is rendered.
  */
 const text = z.string().max(20_000);
-const count = z.number().nonnegative();
+/** Bounded because the pages add counts up and draw them: two that each pass as numbers can still add
+ *  up to Infinity. */
+const count = z.number().int().nonnegative().max(1_000_000);
 const list = <T extends z.ZodType>(item: T) => listOf(item, 100);
 const paragraphs = listOf(text, 20);
 const resources = listOfText(10_000);
@@ -65,7 +67,7 @@ const StoredReport = z.object({
     ranCount: count,
     totalAgents: count,
     actionableTotal: count,
-    runCostUsd: count.default(0),
+    runCostUsd: z.number().nonnegative().default(0),
   }),
   executive: z.object({ verdict: text, paragraphs, complianceClause: text.nullable() }),
   technical: Technical,

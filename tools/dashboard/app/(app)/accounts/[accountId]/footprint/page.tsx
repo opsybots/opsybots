@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { FOOTPRINT_TITLE } from "@/lib/footprint/title";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { resolveTenant } from "@/lib/tenancy/current-tenant";
@@ -58,7 +59,7 @@ export default async function FootprintPage({
         >
           ← {account.label}
         </Link>
-        <h1 className="text-lg font-semibold text-fg">What OpsyBots has in this account</h1>
+        <h2 className="text-lg font-semibold text-fg">{FOOTPRINT_TITLE}</h2>
         <div className="space-y-1">
           {view.notes.map((n) => (
             <p key={n} className="text-sm text-fg-muted">{n}</p>

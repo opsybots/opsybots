@@ -39,6 +39,18 @@ describe("the finding-id scope wiring", () => {
     expect(src).toMatch(/<IdScopeBanner\b[^>]*\bcappedNote=\{cappedNote\}/);
   });
 
+  // An emailed link to one informational finding, or an agent that reports nothing else (Drift
+  // Watcher), would otherwise open on a list that hides all it was opened for.
+  it("starts with informational findings showing where hiding them would leave nothing", () => {
+    const read = (file: string) => readFileSync(new URL(`../${file}`, import.meta.url), "utf8");
+    expect(read("app/(app)/findings/page.tsx")).toContain(
+      "showInfoByDefault={findingIds.length > 0 || Boolean(practiceId)}",
+    );
+    expect(read("app/(app)/agents/[agent_id]/page.tsx")).toContain(
+      "showInfoByDefault={findings.every(isInformational)}",
+    );
+  });
+
   it("agrees on one parameter name", () => {
     expect(FINDING_IDS_PARAM).toBe("ids");
     expect(findingsHrefForIds(["a"])).toContain(`${FINDING_IDS_PARAM}=a`);

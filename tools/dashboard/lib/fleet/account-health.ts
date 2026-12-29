@@ -137,7 +137,7 @@ export const getAccountHealth = cache(async function getAccountHealth(
   return {
     rows,
     badge: rollupAccountBadge(rows, inference),
-    summary: accountSummaryParts(rows, severity),
+    summary: accountSummaryParts(rows, severity, inference),
     severity,
     deployedConfig: cfg,
     inference,

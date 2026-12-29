@@ -39,12 +39,23 @@ describe("renderEmail", () => {
   });
 
   it("renders the badge only when given", () => {
-    expect(renderEmail({ ...base, badge: "Weekly brief" })).toContain("Weekly brief");
-    expect(renderEmail(base)).not.toContain("Weekly brief");
+    expect(renderEmail({ ...base, badge: "Week of June 15" })).toContain("Week of June 15");
+    expect(renderEmail(base)).not.toContain("Week of June 15");
+  });
+
+  // A fixed width with `max-width:100%` stayed 600px wide on a phone, because a percentage max-width
+  // does nothing in an auto-sized table cell. Outlook ignores max-width here, so it alone gets a fixed one.
+  it("fits a phone, and is 600px wide in Outlook", () => {
+    const html = renderEmail(base);
+    expect(html).toContain('style="max-width:600px;');
+    const outlookOnly = /<!--\[if mso\]>.*?<!\[endif\]-->/g;
+    expect(html.match(outlookOnly)).toHaveLength(2);
+    expect(html).toContain('<!--[if mso]><table role="presentation" width="600"');
+    expect(html.replace(outlookOnly, "")).not.toMatch(/(?<!max-)width[:=]"?600/);
   });
 
   it("uses no em dash or en dash in the chrome", () => {
-    const html = renderEmail({ ...base, badge: "Weekly brief" });
+    const html = renderEmail({ ...base, badge: "Week of June 15" });
     expect(html).not.toContain("—");
     expect(html).not.toContain("–");
   });

@@ -7,7 +7,8 @@
 // here reads AgentView.aggregate, which is populated at the HEADER parse tier, so the Overview
 // still never parses a finding body. Do not reach for findings[] from this module.
 import type { PillarRollup, PillarId, AgentView, AgentStatus } from "@/lib/pillars";
-import { STATUS_LABEL } from "@/lib/pillars";
+import { findingsWord, STATUS_LABEL } from "@/lib/pillars";
+import { SEVERITY_ORDER } from "@/lib/findings";
 import type { SeverityCounts } from "@/lib/schema/findings";
 import { formatRelativeTo, formatUsdMonthly } from "@/lib/format";
 import { currencyGap, currencyNote } from "@/lib/fleet/currency";
@@ -29,7 +30,7 @@ export const OVERVIEW_PILLAR_ORDER: PillarId[] = [
   "performance",
 ];
 
-export type ChipTone = "risk" | "attention" | "muted" | "info" | "cost";
+export type ChipTone = "risk" | "attention" | "muted" | "cost";
 export type HeroTone = "risk" | "attention" | "cost" | "neutral";
 
 export interface Chip {
@@ -98,23 +99,22 @@ export interface PillarCardView {
   agents: PillarCardAgent[];
 }
 
-const SEVERITY_ORDER = ["critical", "high", "medium", "low", "info"] as const;
-type SeverityKey = (typeof SEVERITY_ORDER)[number];
+/** The severities a chip can name. An informational one is not a finding to act on, so it has none. */
+const CHIP_SEVERITIES = ["critical", "high", "medium", "low"] as const;
+type ChipSeverity = (typeof CHIP_SEVERITIES)[number];
 
-const SEVERITY_ABBREV: Record<SeverityKey, string> = {
+const SEVERITY_ABBREV: Record<ChipSeverity, string> = {
   critical: "crit",
   high: "high",
   medium: "med",
   low: "low",
-  info: "info",
 };
 
-const SEVERITY_TONE: Record<SeverityKey, ChipTone> = {
+const SEVERITY_TONE: Record<ChipSeverity, ChipTone> = {
   critical: "risk",
   high: "attention",
   medium: "muted",
   low: "muted",
-  info: "info",
 };
 
 /** Chips shown before the overflow chip. Three total is the hard ceiling on a row. */
@@ -160,7 +160,7 @@ export function agentChips(view: AgentView, kind: "issues" | "cost"): Chip[] {
   }
   const counts = view.aggregate.severityCounts;
   let hidden = 0;
-  for (const k of SEVERITY_ORDER) {
+  for (const k of CHIP_SEVERITIES) {
     const n = counts[k];
     if (n === 0) continue;
     if (chips.length < CHIP_BUDGET) {
@@ -240,7 +240,7 @@ function buildHero(
     return { hero: { value: `${counts.high}`, label: "high" }, heroTone: "attention" };
   }
   if (findingsCount > 0) {
-    return { hero: { value: `${findingsCount}`, label: "findings" }, heroTone: "neutral" };
+    return { hero: { value: `${findingsCount}`, label: findingsWord(findingsCount) }, heroTone: "neutral" };
   }
   // Status, not an unconditional "Healthy": a failed run, a never-run pillar and a partly-scanned
   // one can all land here with zero findings, and the badge that would otherwise replace this text

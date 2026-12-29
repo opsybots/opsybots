@@ -85,8 +85,8 @@ describe("currentWeekStatus", () => {
 
 describe("formatGeneratedAt", () => {
   it("renders a fixed UTC form, so the server render is deterministic", () => {
-    expect(formatGeneratedAt("2026-09-23T09:12:00Z")).toBe("Wed 23 Sep, 09:12 UTC");
-    expect(formatGeneratedAt("2026-01-05T00:07:00Z")).toBe("Mon 5 Jan, 00:07 UTC");
+    expect(formatGeneratedAt("2026-09-23T09:12:00Z")).toBe("Wed Sep 23, 09:12 UTC");
+    expect(formatGeneratedAt("2026-01-05T00:07:00Z")).toBe("Mon Jan 5, 00:07 UTC");
   });
 
   it("does not throw on an unreadable stamp", () => {
@@ -132,7 +132,7 @@ describe("statusCopy", () => {
   });
 
   it("says when the report was generated", () => {
-    expect(statusCopy(all[1]!).text).toBe("This week's report was generated Wed 23 Sep, 09:12 UTC. Up to date.");
+    expect(statusCopy(all[1]!).text).toBe("This week's report was generated Wed Sep 23, 09:12 UTC. Up to date.");
   });
 
   it("uses no em dashes anywhere", () => {

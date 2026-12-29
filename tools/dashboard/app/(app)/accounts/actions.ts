@@ -226,7 +226,7 @@ export async function renameConnection(accountId: string, name: string): Promise
   );
   revalidatePath(`/accounts/${accountId}`);
   revalidatePath("/accounts");
-  revalidatePath("/", "layout"); // the rail's account switcher shows the label
+  revalidatePath("/", "layout"); // the top bar's account switcher shows the label
   return { ok: true };
 }
 
@@ -345,7 +345,7 @@ export async function confirmTeardown(accountId: string): Promise<TeardownCheck>
     revalidatePath("/accounts");
     return { state: "torn_down" };
   }
-  return { state: "still_present", message: "Agents still present — delete the stack, then recheck." };
+  return { state: "still_present", message: "The agents are still there. Delete the stack, then recheck." };
 }
 
 /** Cancel an in-progress teardown (tearing_down → active). */
@@ -367,6 +367,9 @@ export async function cancelTeardown(accountId: string): Promise<{ ok: boolean; 
   revalidatePath(`/accounts/${accountId}`);
   return { ok: true };
 }
+
+/** What to do when the role that runs and schedules agents could not be used. */
+const RETRY_OR_UPDATE = "Try again, and if it keeps failing, update this account's OpsyBots stack.";
 
 export type RunNowResult =
   | { ok: true; baselineKey: string | null }
@@ -406,13 +409,13 @@ export async function triggerRun(
   const lastAt = lastRunAt(recentKeys(keys, Date.now(), RUN_COOLDOWN_MS));
   const remaining = runCooldownRemainingMs(lastAt, Date.now(), RUN_COOLDOWN_MS);
   if (remaining > 0) {
-    return { ok: false, message: `Just ran — try again in ${Math.ceil(remaining / 60_000)} min.` };
+    return { ok: false, message: `This agent just ran. Try again in ${Math.ceil(remaining / 60_000)} min.` };
   }
 
   try {
     await invokeAgentAsync(agentId, managerContextForAccount(account), {});
   } catch {
-    return { ok: false, message: "Couldn't start the run — is the manager role deployed?" };
+    return { ok: false, message: `Couldn't start the run. ${RETRY_OR_UPDATE}` };
   }
   await auditBestEffort(AUDIT_ACTIONS.agentRunTriggered, () =>
     recordFor(
@@ -493,7 +496,7 @@ export async function setAgentPaused(
       }
     }
   } catch {
-    return { ok: false, message: "Couldn't update the schedule — is the manager role deployed?" };
+    return { ok: false, message: `Couldn't change the schedule. ${RETRY_OR_UPDATE}` };
   }
   const outcome: AuditOutcome = toggled > 0 ? "success" : "failed";
   const detail: Record<string, unknown> =
@@ -651,7 +654,7 @@ export async function confirmDisconnect(accountId: string): Promise<DisconnectCh
     // Reader role not assumable — can't tell "agents removed" from "role broke". Don't mark disabled.
     return {
       state: "still_present",
-      message: "Can't reach this account's reader role — apply the update (or use Teardown if you deleted the stack), then recheck.",
+      message: "Can't reach this account. Apply the update, or use Tear down if you deleted the stack, then recheck.",
     };
   }
 
@@ -683,7 +686,7 @@ export async function confirmDisconnect(accountId: string): Promise<DisconnectCh
     revalidatePath(`/accounts/${accountId}`);
     return { state: "disconnected" };
   }
-  return { state: "still_present", message: "Agents still present — apply the update, then recheck." };
+  return { state: "still_present", message: "The agents are still there. Apply the update, then recheck." };
 }
 
 /** Cancel an in-progress disconnect (disconnecting → active). */
@@ -740,7 +743,7 @@ export async function setRuleCadence(
     });
     appliedExpr = nextExpr;
   } catch {
-    return { ok: false, message: "Couldn't retune the schedule — is the manager role deployed?" };
+    return { ok: false, message: `Couldn't change the schedule. ${RETRY_OR_UPDATE}` };
   }
   await auditBestEffort(AUDIT_ACTIONS.agentCadenceChanged, () =>
     recordFor(

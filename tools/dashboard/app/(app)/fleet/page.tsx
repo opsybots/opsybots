@@ -9,9 +9,9 @@ export const revalidate = 0;
 
 export default function FleetPage() {
   return (
-    <div className="space-y-6">
+    <div className="space-y-8">
       <div>
-        <h1 className="text-lg font-bold tracking-tight text-fg">Fleet</h1>
+        <h2 className="text-lg font-bold tracking-tight text-fg">Fleet</h2>
         <p className="mt-1 text-sm text-fg-muted">
           What is watching this account, what it found, and when it runs.
         </p>
@@ -31,7 +31,8 @@ export default function FleetPage() {
 function AgentGridSkeleton() {
   return (
     <div className="space-y-3">
-      <div className="flex gap-2">
+      <Skeleton className="h-5 w-16" />
+      <div className="flex flex-wrap gap-2">
         {Array.from({ length: 6 }).map((_, i) => (
           <Skeleton key={i} className="h-8 w-24 rounded-full" />
         ))}
@@ -47,11 +48,9 @@ function AgentGridSkeleton() {
 
 function ScheduleSkeleton() {
   return (
-    <div className="space-y-4">
+    <div className="space-y-3">
       <Skeleton className="h-5 w-24" />
-      {Array.from({ length: 3 }).map((_, i) => (
-        <Skeleton key={i} className="h-28 rounded-2xl" />
-      ))}
+      <Skeleton className="h-52 rounded-2xl" />
     </div>
   );
 }

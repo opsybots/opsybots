@@ -13,7 +13,7 @@ export function PracticesUnavailable({
   const version = behind?.latest ?? "the current release";
   return (
     <section className="rounded-2xl border border-line bg-surface p-5 shadow-xs">
-      <h1 className="text-sm font-bold tracking-tight text-fg">Best Practices</h1>
+      <h2 className="text-sm font-bold tracking-tight text-fg">Best Practices</h2>
       <p className="mt-2 text-sm text-fg-muted">
         Best-practice status needs agent {version} or later.
         {behind?.current ? ` Your agents are on ${behind.current}.` : null}

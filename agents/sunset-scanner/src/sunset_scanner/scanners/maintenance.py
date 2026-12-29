@@ -6,11 +6,12 @@ from datetime import date, datetime, timezone
 
 from botocore.exceptions import ClientError
 
+from opsybots_agents.own_resources import OwnResources
 from opsybots_agents.refusals import skip_if_refused
 from opsybots_agents.schema import Finding, Severity
 
 from ..severity import base_severity
-from ._common import EC2_STOP_WARNING, _candidate, signals_for
+from ._common import EC2_STOP_WARNING, _candidate, own_deadline, signals_for, stable_id
 
 
 def _as_date(value) -> date | None:
@@ -318,7 +319,46 @@ _HEALTH_RESOURCE_KIND = {
 }
 
 
-def scan_aws_health_deprecations(health, now: date | None = None) -> list[Finding]:
+def _own_event_finding(
+    code: str, arn: str, start: date | None, days_until: int | None, entities: list[str]
+) -> Finding:
+    """What an event says about resources OpsyBots created. A release makes any change they need."""
+    graded = own_deadline(days_until)
+    return _candidate(
+        **{
+            **graded,
+            "metadata": {
+                **graded["metadata"],
+                "eol_date": start.isoformat() if start else None,
+                "event_type_code": code,
+            },
+        },
+        finding_id=stable_id("sun-health-opsybots", arn),
+        title=(
+            f"AWS Health scheduled change for OpsyBots' own resources: {code}"
+            + (f" (effective {start.isoformat()})" if start else "")
+        ),
+        description=(
+            f"AWS Health has an open or upcoming '{code}' scheduled-change event that affects "
+            f"{len(entities)} resource(s) OpsyBots created. Its releases make any change they need."
+        ),
+        resource_type="aws:lambda:function",
+        resource_ids=entities,
+        region=None,
+        evidence_query="health.describe_events(eventTypeCategories=[scheduledChange])",
+        evidence_raw={
+            "event_type_code": code,
+            "event_arn": arn,
+            "days_until": days_until,
+            "entity_count": len(entities),
+        },
+        tags=["health", "maintenance", "opsybots"],
+    )
+
+
+def scan_aws_health_deprecations(
+    health, now: date | None = None, own: OwnResources = OwnResources()
+) -> list[Finding]:
     """AWS Health scheduled-change / deprecation events (account-global; us-east-1 pass only).
 
     One finding per event, because the event is the remediation unit. Grouping by eventTypeCode
@@ -364,6 +404,15 @@ def scan_aws_health_deprecations(health, now: date | None = None) -> list[Findin
 
         failed = arn in unresolved
         values = entities.get(arn, [])
+        # Lambda only: a function is the one thing we create that a Health event names in a way
+        # that says it is ours, and a runtime change is the event it is named in. Never from a list
+        # that was not read to the end, because the rest of it could be the customer's.
+        ours = [v for v in values if service == "lambda" and not failed and own.resource(v)]
+        if ours:
+            out.append(_own_event_finding(code, arn, start, days_until, ours))
+            values = [v for v in values if v not in ours]
+            if not values:
+                continue
         account_level = not failed and (
             not values or all(_is_account_level_entity(v) for v in values)
         )

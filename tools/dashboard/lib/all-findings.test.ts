@@ -235,6 +235,7 @@ describe("summarize", () => {
   it("empty list → zeroed summary", () => {
     expect(summarize([])).toEqual({
       total: 0,
+      informational: 0,
       severityCounts: { critical: 0, high: 0, medium: 0, low: 0, info: 0 },
       agentCount: 0,
       regionCount: 0,

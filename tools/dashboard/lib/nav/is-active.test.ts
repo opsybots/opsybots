@@ -21,31 +21,11 @@ describe("isActive", () => {
     expect(isActive("/findingsX", "/findings")).toBe(false);
   });
 
-  describe("exclude", () => {
-    it("yields a descendant route to the entry that owns it", () => {
-      expect(isActive("/settings/profile", "/settings", { exclude: ["/settings/profile"] })).toBe(
-        false,
-      );
-    });
-
-    it("still matches the route itself and its other descendants", () => {
-      expect(isActive("/settings", "/settings", { exclude: ["/settings/profile"] })).toBe(true);
-      expect(
-        isActive("/settings/workspace", "/settings", { exclude: ["/settings/profile"] }),
-      ).toBe(true);
-    });
-
-    it("yields the excluded route's own descendants too", () => {
-      expect(
-        isActive("/settings/profile/edit", "/settings", { exclude: ["/settings/profile"] }),
-      ).toBe(false);
-    });
-
-    it("does not yield a sibling that merely shares the excluded prefix", () => {
-      expect(isActive("/settings/profileX", "/settings", { exclude: ["/settings/profile"] })).toBe(
-        true,
-      );
-    });
+  /** Profile has no rail entry of its own (it is in the top bar's user menu), so Settings, whose
+   *  page also lists it, is where you are. */
+  it("lights Settings on every page under it, Profile included", () => {
+    expect(isActive("/settings/profile", "/settings")).toBe(true);
+    expect(isActive("/settings/workspace", "/settings")).toBe(true);
   });
 });
 
@@ -73,14 +53,5 @@ describe("isActive with match", () => {
   /** A match prefix must not swallow a sibling that merely shares a string prefix. */
   it("does not activate on a lookalike prefix", () => {
     expect(isActive("/agents-archive", "/fleet", { match: ["/agents"] })).toBe(false);
-  });
-
-  it("exclude still wins over match", () => {
-    expect(
-      isActive("/agents/cost-watchdog", "/fleet", {
-        match: ["/agents"],
-        exclude: ["/agents/cost-watchdog"],
-      }),
-    ).toBe(false);
   });
 });

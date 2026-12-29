@@ -74,10 +74,10 @@ describe("ErrorBanner platform origin", () => {
 
   // Customer-edition spec 4.8: the dashboard itself runs in the customer's own AWS account, so
   // "on our side, not in your AWS account" is untrue.
-  it("says the dashboard hit an error and the findings are unaffected, without claiming it is on our side", () => {
+  it("says OpsyBots hit an error and the findings are unaffected, without claiming it is on our side", () => {
     const html = render(platform);
     expect(html).toContain(
-      "The dashboard hit an error reading this data. Your AWS accounts and findings are not affected.",
+      "OpsyBots hit an error reading this data. Your AWS accounts and findings are not affected.",
     );
     expect(html).not.toContain("on our side");
     expect(html).not.toContain("not in your AWS account");
@@ -96,7 +96,7 @@ describe("ErrorBanner platform origin", () => {
   it("leaves the customer-origin copy alone", () => {
     const html = render({ ...platform, origin: "customer" });
     expect(html).toContain("still connected");
-    expect(html).not.toContain("The dashboard hit an error");
+    expect(html).not.toContain("OpsyBots hit an error");
     expect(html).not.toContain("contact support with the code below");
   });
 });

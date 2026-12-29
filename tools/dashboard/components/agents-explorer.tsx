@@ -87,6 +87,13 @@ export function AgentsExplorer({
 
   return (
     <div className="space-y-3">
+      <div className="flex items-baseline gap-2">
+        <AgentsHeading />
+        {active ? (
+          <span className="text-xs font-semibold text-fg-faint">{`${filtered.length} of ${views.length}`}</span>
+        ) : null}
+      </div>
+
       <div className="flex flex-wrap gap-2" aria-label="Filter agents by pillar" role="group">
         <Chip active={active === null} onClick={() => select(null)}>
           All
@@ -98,13 +105,6 @@ export function AgentsExplorer({
             {c.label}
           </Chip>
         ))}
-      </div>
-
-      <div className="flex items-baseline px-0.5">
-        <AgentsHeading />
-        <span className="ml-2 text-xs font-semibold text-fg-faint">
-          {active ? `${filtered.length} of ${views.length}` : `${views.length} active`}
-        </span>
       </div>
 
       <div className="grid grid-cols-1 gap-3 md:grid-cols-2">

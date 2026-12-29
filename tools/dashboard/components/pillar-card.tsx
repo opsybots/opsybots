@@ -4,7 +4,7 @@ import { cn } from "@/lib/utils";
 import { StatusDot } from "@/components/status-indicator";
 import { SeverityBar } from "@/components/severity-bar";
 import { ClearBadge } from "@/components/clear-badge";
-import { NO_RUNS_DETAIL, STATUS_LABEL } from "@/lib/pillars";
+import { findingsWord, lesserCount, NO_RUNS_DETAIL, STATUS_LABEL } from "@/lib/pillars";
 import type { PillarCardView, ChipTone, HeroTone } from "@/lib/pillar-cards";
 
 // Full class strings, never interpolated, so Tailwind's scanner keeps them.
@@ -12,7 +12,6 @@ const CHIP: Record<ChipTone, string> = {
   risk: "bg-status-risk/15 text-status-risk",
   attention: "bg-status-attention/15 text-status-attention",
   muted: "bg-fg-muted/15 text-fg-muted",
-  info: "bg-status-idle/25 text-fg-faint",
   cost: "bg-accent/15 text-accent-text",
 };
 
@@ -81,11 +80,15 @@ export function PillarCard({ card }: { card: PillarCardView }) {
   // `allAgentsVerified` is the fourth (#903): a check that crashed or was refused an AWS read has
   // verified nothing, so its silence is not a clean scan. The row note says "Couldn't check
   // everything".
+  //
+  // Open findings are the fifth, as on Fleet's agent card: "healthy" means nothing critical or
+  // high, so a medium finding stood under a tick that hid its count.
   const isHealthy =
     card.status === "healthy" &&
     card.allAgentsRan &&
     card.allAgentsCurrent &&
-    card.allAgentsVerified;
+    card.allAgentsVerified &&
+    lesserCount(card.severityCounts) === 0;
 
   return (
     <div
@@ -124,7 +127,7 @@ export function PillarCard({ card }: { card: PillarCardView }) {
       <SeverityBar counts={card.severityCounts} variant="bar" clear={isHealthy} className="mt-2.5" />
 
       <p className="mt-1.5 text-xs text-fg-muted">
-        {card.findingsCount} finding{card.findingsCount === 1 ? "" : "s"} · {card.agentCount} agent
+        {card.findingsCount} {findingsWord(card.findingsCount)} · {card.agentCount} agent
         {card.agentCount === 1 ? "" : "s"} ·{" "}
         {card.regionCount} region{card.regionCount === 1 ? "" : "s"}
         {card.lastRunRelative ? <span className="text-fg-faint"> · {card.lastRunRelative}</span> : null}

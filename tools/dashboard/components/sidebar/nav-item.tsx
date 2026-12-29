@@ -8,57 +8,24 @@ import { isActive } from "@/lib/nav/is-active";
 import { NavIcon } from "./icons";
 import type { NavItemDef } from "@/lib/nav/config";
 
-export function NavItem({
-  label,
-  href,
-  icon,
-  disabled,
-  exclude,
-  match,
-  nested,
-}: NavItemDef & { nested?: boolean }) {
-  const pathname = usePathname();
-  const base = cn(
-    "flex items-center gap-2.5 rounded-md px-2 py-1.5 text-sm",
-    nested && "pl-9 text-[0.8125rem]",
-  );
-
-  // Planned destination: dimmed, non-interactive, with a "soon" badge.
-  if (disabled) {
-    return (
-      <span className={cn(base, "cursor-default text-sidebar-muted")}>
-        {icon && <NavIcon name={icon} />}
-        <span className="flex-1">{label}</span>
-        <span className="rounded-sm border border-sidebar-line px-1 text-[0.625rem] uppercase tracking-wide">
-          soon
-        </span>
-      </span>
-    );
-  }
-
-  // No href: a non-interactive group label (e.g. the "Agents" parent).
-  if (!href) {
-    return (
-      <span className={cn(base, "cursor-default text-sidebar-fg")}>
-        {icon && <NavIcon name={icon} />}
-        <span>{label}</span>
-      </span>
-    );
-  }
-
-  const active = isActive(pathname, href, { exclude, match });
+/** One place in the rail. The icon stays quieter than the label until the row is the current page,
+ *  where it takes the brand teal: one lit mark says where you are without a loud block of colour. */
+export function NavItem({ label, href, icon, match }: Omit<NavItemDef, "key">) {
+  const active = isActive(usePathname(), href, { match });
   return (
     <Link
       href={href}
       aria-current={active ? "page" : undefined}
       className={cn(
-        base,
+        "group flex items-center gap-2.5 rounded-md px-2 py-3 text-sm transition-colors md:py-2",
         active
-          ? "bg-sidebar-active-bg font-medium text-sidebar-active-fg"
+          ? "bg-sidebar-active-bg font-medium text-sidebar-fg-strong"
           : "text-sidebar-fg hover:bg-sidebar-hover hover:text-sidebar-fg-strong",
       )}
     >
-      {icon && <NavIcon name={icon} />}
+      <span className={active ? "text-sidebar-active-fg" : "text-sidebar-muted group-hover:text-sidebar-fg"}>
+        <NavIcon name={icon} />
+      </span>
       <span>{label}</span>
     </Link>
   );

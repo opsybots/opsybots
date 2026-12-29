@@ -7,14 +7,13 @@ import {
   applyFilters,
   findingsByIds,
   type AggregatedFinding,
-  type FindingFilters,
 } from "@/lib/all-findings";
 import { overlaySuppressions } from "@/lib/suppression-overlay";
 import { findingsToCsv } from "@/lib/findings-csv";
 import { findingsForPractice } from "@/lib/practices";
 import { parseFindingIds } from "@/lib/brief-actions";
 import { todayIso } from "@/lib/format";
-import { Severity } from "@/lib/schema/findings";
+import { parseFindingFilters } from "@/lib/findings-filter-url";
 import { AwsAccessError } from "@/lib/aws/s3";
 import { resolveTenant } from "@/lib/tenancy/current-tenant";
 import { NoAccessError } from "@/lib/auth/errors";
@@ -49,18 +48,8 @@ export async function GET(request: Request): Promise<Response> {
   const practiceId = q.get("practice") ?? undefined;
   const findingIds = parseFindingIds(q.get("ids") ?? undefined);
 
-  const rawSeverity = q.get("severity");
-  const severity =
-    rawSeverity && Severity.safeParse(rawSeverity).success
-      ? (rawSeverity as FindingFilters["severity"])
-      : undefined;
-  const filters: FindingFilters = {
-    agent: q.get("agent") ?? undefined,
-    region: q.get("region") ?? undefined,
-    severity,
-    showSuppressed: q.get("showSuppressed") === "1",
-    focus: q.get("focus") === "actionable" ? "actionable" : undefined,
-  };
+  // The page's own parser, so a filtered page and its CSV cannot read one address differently.
+  const filters = parseFindingFilters(q);
 
   let complete: AggregatedFinding[];
   try {

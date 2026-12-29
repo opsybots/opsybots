@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+from dataclasses import dataclass
 from typing import Any
 
 from botocore.exceptions import ClientError
@@ -11,11 +12,20 @@ from . import AGENT_ID, SCHEMA_VERSION
 _NOT_FOUND = {"NoSuchKey", "404", "NoSuchBucket"}
 
 
+@dataclass(frozen=True)
+class Snapshot:
+    """`own` is the part of `arns` OpsyBots created: once a resource is gone, only the snapshot can
+    say. A snapshot an earlier version wrote has none."""
+
+    arns: set[str]
+    own: set[str]
+
+
 def snapshot_key(account_id: str, region: str) -> str:
     return f"_inventory/{AGENT_ID}/account_id={account_id}/region={region}/latest.json"
 
 
-def read_snapshot(bucket: str, account_id: str, region: str, s3: Any) -> set[str] | None:
+def read_snapshot(bucket: str, account_id: str, region: str, s3: Any) -> Snapshot | None:
     key = snapshot_key(account_id, region)
     try:
         obj = s3.get_object(Bucket=bucket, Key=key)
@@ -36,7 +46,7 @@ def read_snapshot(bucket: str, account_id: str, region: str, s3: Any) -> set[str
             f"corrupt drift snapshot at s3://{bucket}/{key}: expected a JSON object, "
             f"got {type(payload).__name__}"
         )
-    return set(payload.get("resource_arns", []))
+    return Snapshot(set(payload.get("resource_arns", [])), set(payload.get("opsybots_arns", [])))
 
 
 def write_snapshot(
@@ -47,6 +57,7 @@ def write_snapshot(
     captured_at: str,
     s3: Any,
     kms_key_id: str | None = None,
+    own: set[str] = frozenset(),
 ) -> str:
     key = snapshot_key(account_id, region)
     body = json.dumps(
@@ -56,6 +67,7 @@ def write_snapshot(
             "region": region,
             "captured_at": captured_at,
             "resource_arns": sorted(arns),
+            "opsybots_arns": sorted(own),
         },
         indent=2,
     ).encode("utf-8")

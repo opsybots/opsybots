@@ -34,6 +34,9 @@
   --color-sev-low: #65a30d;
   --color-sev-info: #64748b;
 
+  --color-trend-critical: rgb(var(--trend-critical));
+  --color-trend-high: rgb(var(--trend-high));
+
   --color-sidebar: rgb(var(--sidebar-bg));
   --color-sidebar-fg: rgb(var(--sidebar-fg));
   --color-sidebar-fg-strong: rgb(var(--sidebar-fg-strong));
@@ -102,14 +105,19 @@
   --status-attention-text: 180 83 9;
   --status-healthy: 22 163 74;
   --status-idle: 203 213 225;
+  /* The stacked columns on /reports. sev-critical on sev-high is too close to tell apart even with
+     full colour vision (OKLab distance 8.7, and 15 is the floor), so a chart has its own pair per
+     theme, chosen with a colour-blindness check against that theme's surface. */
+  --trend-critical: 153 27 27;
+  --trend-high: 234 88 12;
   /* Sidebar rail — theme-independent (intentionally NOT re-declared in .dark). */
   --sidebar-bg: 15 23 42;
   --sidebar-fg: 203 213 225;
   --sidebar-fg-strong: 255 255 255;
-  --sidebar-active-bg: 19 78 74;
+  --sidebar-active-bg: 19 66 70;
   --sidebar-active-fg: 94 234 212;
   --sidebar-line: 30 41 59;
-  --sidebar-muted: 100 116 139;
+  --sidebar-muted: 148 163 184;
   --sidebar-hover: 30 41 59;
 }
 
@@ -132,6 +140,14 @@
   --status-attention-text: 251 191 36;
   --status-healthy: 134 239 172;
   --status-idle: 71 85 105;
+  --trend-critical: 225 29 72;
+  --trend-high: 232 113 10;
+}
+
+/* The top bar is always over the top of the page, so scrolling to something, by a link or by Tab,
+   stops below it: its 4rem on a phone, plus a little air. */
+html {
+  scroll-padding-top: 5rem;
 }
 
 html,

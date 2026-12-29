@@ -41,15 +41,35 @@ function Field({
   );
 }
 
+function Toggle({
+  label,
+  checked,
+  onChange,
+}: {
+  label: string;
+  checked: boolean;
+  onChange: (v: boolean) => void;
+}) {
+  return (
+    <label className="inline-flex cursor-pointer items-center gap-1.5 text-fg-muted">
+      <input
+        type="checkbox"
+        checked={checked}
+        onChange={(e) => onChange(e.target.checked)}
+        className="h-3.5 w-3.5 rounded-sm border-line accent-accent"
+      />
+      {label}
+    </label>
+  );
+}
+
 /**
  * One toolbar over the findings list.
  *
  * It was three rows of chips, one per value: the agent set alone was ten chips wrapping to two
- * lines (spec section 3). The props are UNCHANGED from the chip version on purpose, because this
- * is a presentation swap and nothing about what a filter MEANS moves. In particular no predicate
- * is added: FindingFilters has five and lib/findings-histogram.ts has five matching dimensions,
- * and a sixth here without a sixth there would make the summary bar count findings the list is
- * hiding.
+ * lines (spec section 3). FindingFilters has six predicates and lib/findings-histogram.ts has six
+ * matching dimensions, and a seventh here without a seventh there would make the summary bar count
+ * findings the list is hiding.
  *
  * A dimension with one value is not a choice and stays hidden, the same rule the chip version had.
  * `alwaysShowRegion` overrides that for /agents/[agent_id], where the control is expected.
@@ -61,10 +81,13 @@ export function FindingsFilterBar({
   agent,
   region,
   severity,
+  showInfo,
+  infoCount,
   showSuppressed,
   onAgent,
   onRegion,
   onSeverity,
+  onShowInfo,
   onShowSuppressed,
   alwaysShowRegion = false,
 }: {
@@ -74,10 +97,14 @@ export function FindingsFilterBar({
   agent?: string;
   region?: string;
   severity?: Severity;
+  showInfo: boolean;
+  /** How many informational ones the other filters leave, shown or not. */
+  infoCount: number;
   showSuppressed: boolean;
   onAgent: (v: string | undefined) => void;
   onRegion: (v: string | undefined) => void;
   onSeverity: (v: Severity | undefined) => void;
+  onShowInfo: (v: boolean) => void;
   onShowSuppressed: (v: boolean) => void;
   alwaysShowRegion?: boolean;
 }) {
@@ -107,15 +134,14 @@ export function FindingsFilterBar({
           options={severities.map((s) => ({ value: s, label: s }))}
         />
       ) : null}
-      <label className="ml-auto inline-flex cursor-pointer items-center gap-1.5 text-fg-muted">
-        <input
-          type="checkbox"
-          checked={showSuppressed}
-          onChange={(e) => onShowSuppressed(e.target.checked)}
-          className="h-3.5 w-3.5 rounded-sm border-line accent-accent"
+      <div className="ml-auto flex flex-wrap items-center gap-x-4 gap-y-2">
+        <Toggle
+          label={infoCount > 0 ? `Show informational (${infoCount})` : "Show informational"}
+          checked={showInfo}
+          onChange={onShowInfo}
         />
-        show suppressed
-      </label>
+        <Toggle label="Show suppressed" checked={showSuppressed} onChange={onShowSuppressed} />
+      </div>
     </div>
   );
 }

@@ -189,6 +189,6 @@ export const AUDIT_COVERAGE: Record<string, Record<string, AuditAction | AuditAc
     setSelectedAccount: null,
     // Same shape as setSelectedAccount: sets the view-only cookie and navigates. Nothing changes
     // for any other member, and no decision here is one an audit trail would need to explain.
-    openFleetForAccount: null,
+    openInAccount: null,
   },
 };

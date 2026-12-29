@@ -6,7 +6,7 @@ short weekly brief by email and Slack.
 
 It all runs in your own AWS account. The agents never change a resource they scan.
 
-![The dashboard's overview page, showing the weekly brief and five areas: security, operations, cost, availability and performance](docs/images/dashboard.png)
+![The dashboard's home page, showing the weekly brief and five areas: security, operations, cost, availability and performance](docs/images/dashboard.png)
 
 *The dashboard, with made-up findings.*
 

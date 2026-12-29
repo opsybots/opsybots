@@ -43,6 +43,11 @@ DASHBOARD_STACK_NAMES = (
     "dashboard-web",
 )
 
+# Lambda made a log group, with no retention, for each of these two functions before the template
+# gave them one of their own. An update leaves the old one there, with nothing writing to it.
+_UNUSED_LOG_GROUPS = ("empty-findings-bucket", "first-run-kickoff")
+_LAMBDA_LOGS = "/aws/lambda/"
+
 # CloudFormation names the dashboard's assets bucket `<stack>-assetsbucket-<random>`, and the stack's
 # name is the customer's choice, so the template tags the bucket too.
 ASSETS_BUCKET_TAG = ("opsybots:resource", "dashboard-assets")
@@ -116,6 +121,37 @@ class OwnResources:
         made in its outputs."""
         return str(stack.get("Description") or "").startswith("OpsyBots ") and any(
             self.principal(o.get("OutputValue")) for o in stack.get("Outputs") or []
+        )
+
+    def log_group(self, name: str) -> bool:
+        """The log group of one of our functions, two of which are named `<function>/stack`."""
+        return name.startswith(_LAMBDA_LOGS) and self.named(
+            name.removeprefix(_LAMBDA_LOGS).removesuffix("/stack")
+        )
+
+    def unused_log_group(self, name: str) -> bool:
+        """A log group an earlier version left behind."""
+        return bool(self.resource_prefix) and name in {
+            f"{_LAMBDA_LOGS}{self.resource_prefix}-{n}" for n in _UNUSED_LOG_GROUPS
+        }
+
+    def resource(self, arn: str, read_tags: Callable[[], list[dict]] = list) -> bool:
+        """The ARN of a function, its log group, a role or one of the two buckets. Nothing else we
+        create has a name that says so. `read_tags` is as in `assets_bucket`."""
+        parts = arn.split(":", 5)
+        if len(parts) < 6:
+            return False
+        service, account, rest = parts[2], parts[4], parts[5]
+        if service == "s3":
+            return self.findings_bucket(rest) or self.assets_bucket(rest, read_tags)
+        if service == "iam":
+            return self.principal(arn)
+        if self.account_id not in (None, account):
+            return False
+        kind, _, name = rest.partition(":")
+        name = name.split(":", 1)[0]
+        return (service == "lambda" and kind == "function" and self.named(name)) or (
+            service == "logs" and kind == "log-group" and self.log_group(name)
         )
 
     def findings_bucket(self, name: str) -> bool:

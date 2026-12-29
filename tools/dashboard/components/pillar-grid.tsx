@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import Link from "next/link";
 import { PillarCard } from "@/components/pillar-card";
+import { findingsWord } from "@/lib/pillars";
 import type { PillarCardView } from "@/lib/pillar-cards";
 
 /** The five pillar cards plus the doorway to the full agents view, three across.
@@ -29,7 +30,7 @@ export function PillarGrid({
         <p className="mt-3">
           <span className="text-xl font-extrabold tracking-tight text-fg">{agentCount}</span>
           <span className="ml-1 text-xs font-bold text-fg-muted">
-            agents · {findingsCount} findings
+            agents · {findingsCount} {findingsWord(findingsCount)}
           </span>
         </p>
         <p className="mt-1.5 text-xs leading-relaxed text-fg-faint">

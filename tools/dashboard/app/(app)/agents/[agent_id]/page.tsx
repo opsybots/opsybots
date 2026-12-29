@@ -12,6 +12,7 @@ import { AwsAccessError } from "@/lib/aws/s3";
 import { loadAgentFull } from "@/lib/agent-runs";
 import { agentDef, buildAgentView, representativeRun } from "@/lib/pillars";
 import { aggregateFindings } from "@/lib/all-findings";
+import { isInformational } from "@/lib/findings";
 import { buildExplorerProps } from "@/lib/findings-explorer-props";
 import { gatherSuppressions } from "@/lib/findings-source";
 import { overlaySuppressions } from "@/lib/suppression-overlay";
@@ -38,7 +39,7 @@ export default async function AgentPage({ params }: PageProps) {
   const displayName = agentDef(agent_id).displayName;
   return (
     <div className="space-y-4">
-      <Breadcrumb items={[{ label: "Overview", href: "/" }, { label: displayName }]} />
+      <Breadcrumb items={[{ label: "Dashboard", href: "/" }, { label: displayName }]} />
       <Suspense fallback={<AgentSkeleton />}>
         <AgentDetail agent_id={agent_id} />
       </Suspense>
@@ -136,6 +137,7 @@ async function AgentDetail({ agent_id }: { agent_id: string }) {
           agentId={agent_id}
           hideAgentCount
           alwaysShowRegion
+          showInfoByDefault={findings.every(isInformational)}
         />
       );
       // Without the provider a viewer gets no per-finding Suppress button.

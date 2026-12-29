@@ -6,7 +6,7 @@ import { PracticeFilter } from "./practice-filter";
 import type { PracticeView } from "@/lib/practice-filter";
 
 function html(active: PracticeView) {
-  return renderToStaticMarkup(createElement(PracticeFilter, { active }));
+  return renderToStaticMarkup(createElement(PracticeFilter, { active, counts: { all: 46, attention: 14, "in-place": 31 } }));
 }
 
 describe("PracticeFilter", () => {
@@ -22,6 +22,10 @@ describe("PracticeFilter", () => {
     expect(out).toContain('href="/practices"');
     expect(out).toContain('href="/practices?only=gaps"');
     expect(out).toContain('href="/practices?only=in-place"');
+  });
+
+  it("says how many practices each view holds", () => {
+    expect(html("all")).toMatch(/>46<.*>14<.*>31</);
   });
 
   it("marks the active segment for assistive technology, not by colour alone", () => {

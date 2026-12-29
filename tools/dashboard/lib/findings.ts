@@ -144,6 +144,45 @@ export function isSuppressionPending(f: HasMetadata): boolean {
   return meta(f)?.suppression_pending === true;
 }
 
+/**
+ * The severity this finding would carry if nothing had been suppressed.
+ *
+ * An `ack` suppression coerces the STORED severity down to "info" and records what it was under
+ * `metadata.suppression.original_severity` (see `suppressions.py`'s `apply`); the display-time
+ * overlay rewrites only the amount and the `suppressed` / `partially_suppressed` /
+ * `suppression_pending` flags and spreads the rest of `metadata` through, so that record is still
+ * here to read. A `drop` suppression removes the finding outright and a `partial` one leaves
+ * severity alone, so neither writes the key.
+ *
+ * Reading the stored severity alone would therefore treat every ack-suppressed finding as info and
+ * break the accepted-back-to-gap transition on a DELETED suppression, which is the one case where
+ * the stored severity is a lie the overlay cannot correct.
+ *
+ * A value that is not one of the five severities cannot occur from the agent, and if it somehow
+ * did it reads as actionable, which can only produce a gap. Nothing here can invent a green tick.
+ *
+ * THE KEY THIS READS IS PINNED AGENT-SIDE, and it has to be: nothing in this repo's TypeScript can
+ * see a Python refactor rename it, and the resulting failure is a silent false green rather than an
+ * error. `shared/opsybots_agents/tests/test_suppressions_load.py` asserts the exact key names the
+ * ack branch writes, and says why. Change either side and change both.
+ */
+export function effectiveSeverityOf(f: HasMetadata & { severity: Severity }): string {
+  const suppression = meta(f)?.suppression as Record<string, unknown> | null | undefined;
+  const original = suppression?.original_severity;
+  return typeof original === "string" ? original : f.severity;
+}
+
+/**
+ * A finding that asks for nothing: an inventory, or a setting OpsyBots chose for its own resources.
+ *
+ * An accepted one is stored as info too but is not one of these, whatever it was graded: "Show
+ * suppressed" is the control for it. Nor is one whose acceptance was just removed, which stays
+ * stored as info until the next scan, so this reads the severity from before the acceptance.
+ */
+export function isInformational(f: HasMetadata & { severity: Severity }): boolean {
+  return !isSuppressed(f) && effectiveSeverityOf(f) === "info";
+}
+
 export const acceptedOf = (f: HasMetadata): "no" | "partly" | "yes" =>
   isSuppressed(f) ? "yes" : isPartiallySuppressed(f) ? "partly" : "no";
 

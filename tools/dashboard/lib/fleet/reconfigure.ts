@@ -84,7 +84,7 @@ export function diffReconfigure(current: DeployedConfig, form: ReconfigureForm):
   const org = form.orgContext.trim();
   if (org !== (current.orgContext ?? "").trim()) {
     change.OrgContext = org;
-    humanDiff.push("Org context: changed");
+    humanDiff.push("About your organization: changed");
   }
 
   return { ok: true, noop: Object.keys(change).length === 0, change, humanDiff };

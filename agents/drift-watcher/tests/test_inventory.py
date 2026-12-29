@@ -78,7 +78,7 @@ def test_enumerate_filters_denylist_and_global_outside_us_east_1():
         {"ResourceARN": "arn:aws:iam::1:role/R", "Tags": []},  # global, dropped outside us-east-1
     ]
     got = enumerate_resources("us-west-2", _FakeTagging(mappings))
-    assert got == {"arn:aws:rds:us-west-2:1:db:d1"}
+    assert set(got) == {"arn:aws:rds:us-west-2:1:db:d1"}
 
 
 def test_enumerate_keeps_global_in_us_east_1():
@@ -87,4 +87,4 @@ def test_enumerate_keeps_global_in_us_east_1():
         {"ResourceARN": "arn:aws:s3:::b", "Tags": []},
     ]
     got = enumerate_resources("us-east-1", _FakeTagging(mappings))
-    assert got == {"arn:aws:iam::1:role/R", "arn:aws:s3:::b"}
+    assert set(got) == {"arn:aws:iam::1:role/R", "arn:aws:s3:::b"}

@@ -2,7 +2,7 @@
 import { describe, it, expect } from "vitest";
 import { buildPillarCards, OVERVIEW_PILLAR_ORDER } from "./pillar-cards";
 import type { AgentView, AgentStatus, PillarRollup, PillarId } from "./pillars";
-import { PILLARS, STATUS_LABEL } from "./pillars";
+import { openCount, PILLARS, STATUS_LABEL } from "./pillars";
 import type { CheckResult, SeverityCounts } from "./schema/findings";
 import type { ScheduleRule } from "./aws/eventbridge";
 
@@ -31,7 +31,7 @@ function makeView(
   const sev: SeverityCounts = {
     critical: 0, high: 0, medium: 0, low: 0, info: 0, ...over.sev,
   };
-  const findingsCount = sev.critical + sev.high + sev.medium + sev.low + sev.info;
+  const findingsCount = openCount(sev);
   const status = over.status ?? "healthy";
   return {
     agentId: over.agentId ?? "iam-auditor",
@@ -126,8 +126,10 @@ describe("buildPillarCards hero metric", () => {
       [rollup("operations", "issues", [makeView({ sev: { medium: 1, low: 2, info: 3 } })])],
       NOW,
     );
-    expect(cards[0]!.hero).toEqual({ value: "6", label: "findings" });
+    expect(cards[0]!.hero).toEqual({ value: "3", label: "findings" });
     expect(cards[0]!.heroTone).toBe("neutral");
+    const one = buildPillarCards([rollup("operations", "issues", [makeView({ sev: { low: 1, info: 3 } })])], NOW);
+    expect(one[0]!.hero).toEqual({ value: "1", label: "finding" });
   });
 
   it("says Healthy when a genuinely healthy pillar has no findings at all", () => {
@@ -363,6 +365,13 @@ describe("buildPillarCards agent rows", () => {
       { label: "5 med", tone: "muted" },
       { label: "3 more", tone: "muted" },
     ]);
+  });
+
+  it("leaves informational findings out of the chips and the overflow", () => {
+    const chips = (sev: Partial<SeverityCounts>) =>
+      buildPillarCards([rollup("security", "issues", [makeView({ sev })])], NOW)[0]!.agents[0]!.chips;
+    expect(chips({ info: 4 })).toEqual([]);
+    expect(chips({ critical: 1, high: 1, low: 1, info: 4 }).at(-1)).toEqual({ label: "1 more", tone: "muted" });
   });
 
   it("omits the overflow chip when two chips cover everything", () => {

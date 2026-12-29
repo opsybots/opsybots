@@ -21,10 +21,12 @@ export function FindingsSummaryBar({
   asOf: string | null;
   hideAgentCount?: boolean;
 }) {
+  // Informational ones have their own chip, so the heading counts what there is to act on.
+  const open = summary.total - summary.informational;
   return (
     <div className="flex flex-wrap items-baseline gap-x-3 gap-y-2">
       <span className="text-lg font-bold tracking-tight text-fg">
-        {summary.total} {summary.total === 1 ? "finding" : "findings"}
+        {open} {open === 1 ? "finding" : "findings"}
       </span>
       <div className="flex flex-wrap items-center gap-2">
         {CHIPS.filter((c) => summary.severityCounts[c.sev] > 0).map((c) => (

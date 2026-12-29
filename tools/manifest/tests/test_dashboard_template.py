@@ -1237,17 +1237,29 @@ def test_the_user_pool_is_admin_only_case_insensitive_and_uses_cognitos_own_send
     assert p["AccountRecoverySetting"] == {"RecoveryMechanisms": [{"Name": "admin_only", "Priority": 1}]}
     pw = p["Policies"]["PasswordPolicy"]
     assert (pw["MinimumLength"], pw["RequireUppercase"], pw["RequireLowercase"], pw["RequireNumbers"], pw["TemporaryPasswordValidityDays"]) == (12, True, True, True, 7)
-    invite = p["AdminCreateUserConfig"]["InviteMessageTemplate"]
-    assert invite["EmailSubject"] == "Your OpsyBots dashboard login"
-    for branch in invite["EmailMessage"]["Fn::If"][1:]:
-        text = branch["Fn::Sub"]
-        assert "{username}" in text and "{####}" in text and "/app/login" in text and "7 days" in text and "<" not in text
     client = R["UserPoolClient"]["Properties"]
     assert client["GenerateSecret"] is True
     assert client["ExplicitAuthFlows"] == ["ALLOW_USER_PASSWORD_AUTH", "ALLOW_REFRESH_TOKEN_AUTH"]
     assert client["PreventUserExistenceErrors"] == "ENABLED"
     assert "Name" not in R["CognitoClientSecret"]["Properties"]  # CloudFormation names it: a fixed name stays reserved for 30 days after a delete
     assert R["CognitoClientSecret"]["Properties"]["SecretString"] == {"Fn::GetAtt": "UserPoolClient.ClientSecret"}
+
+
+def test_the_emails_cognito_sends_carry_the_address_and_what_cognito_fills_in():
+    # What they look like is tools/dashboard/lib/email/cognito-messages.test.ts, which holds both to the
+    # dashboard's shared email layout.
+    p = R["UserPool"]["Properties"]
+    invite, verify = p["AdminCreateUserConfig"]["InviteMessageTemplate"], p["VerificationMessageTemplate"]
+    assert invite["EmailSubject"] == "Your OpsyBots dashboard login"
+    assert verify["EmailSubject"] == "Your OpsyBots verification code"
+    for message, wanted in ((invite["EmailMessage"], ("{username}", "7 days")), (verify["EmailMessage"], ())):
+        text, values = message["Fn::Sub"]
+        assert text.count("{####}") == 1 and all(w in text for w in wanted)
+        assert '"${DashboardUrl}/login"' in text and set(re.findall(r"\$\{(\w+)\}", text)) == {"DashboardUrl"}
+        # The same address the functions are given, so the link and the logo open on this install.
+        assert values == {"DashboardUrl": R["WebFunction"]["Properties"]["Environment"]["Variables"]["APP_BASE_URL"]}
+        # Cognito's limit is 20,000 characters, counted after the address is filled in.
+        assert len(text) < 10_000
 
 
 # ---- agent access: people connect their own AI agents ------------------------------------------------
@@ -1679,6 +1691,13 @@ def test_the_alarms_exist_only_with_an_alarm_email():
         # missing data as not breaching, and an all-clear mail for an alarm that never fired is noise.
         expected_ok = [{"Ref": "AlarmTopic"}] if name == "JobsHeartbeatAlarm" else None
         assert a["Properties"].get("OKActions") == expected_ok, name
+        # The description is the only part of the email this template writes: it has to say what to do.
+        text = a["Properties"]["AlarmDescription"]
+        text = text["Fn::Sub"] if isinstance(text, dict) else text
+        assert "log group" in text or "Lambda function" in text or "nothing to do" in text, name
+        assert len(text) < 1024 and "\u2014" not in text and "\u2013" not in text, name
+    for topic in (R["AlarmTopic"], ONBOARDING["Resources"]["FindingsKeyAlertTopic"]):
+        assert topic["Properties"]["DisplayName"] == "OpsyBots alerts"
     dims = {d["Name"] for d in alarms["WafBlockedAlarm"]["Properties"]["Dimensions"]}
     assert dims == {"WebACL", "Rule", "Region"}
 

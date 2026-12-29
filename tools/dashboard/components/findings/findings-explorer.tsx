@@ -122,7 +122,7 @@ export interface RowsResync {
  * re-render always produces a brand new array, so identity is exactly the signal "the data
  * changed." Two real paths land a fresh `rows` prop on an already-mounted `FindingsExplorer` while
  * preserving React state, and both are reachable from `/findings`: the account switcher
- * (`components/account-switcher.tsx`), mounted in the sidebar on every authed page, calls
+ * (`components/account-switcher.tsx`), mounted in the top bar on every authed page, calls
  * `router.refresh()`; and suppressing a finding calls `revalidatePath`
  * (`app/(app)/agents/[agent_id]/suppressions/actions.ts`). Without this guard, `loaded` freezes on
  * whatever `rows` the component first mounted with (`useState(rows)` only seeds the INITIAL
@@ -154,6 +154,7 @@ export function FindingsExplorer({
   showExport = false,
   practiceId,
   findingIds,
+  showInfoByDefault = false,
 }: {
   rows: SlimFinding[];
   /** Over the COMPLETE set, not `rows`. See `ExplorerProps.pendingCount`. */
@@ -175,6 +176,9 @@ export function FindingsExplorer({
    */
   practiceId?: string;
   findingIds?: string[];
+  /** Starts with the informational ones showing: a page opened on particular findings, or on an
+   *  agent that reports nothing else, would otherwise open on an empty list. */
+  showInfoByDefault?: boolean;
 }) {
   const searchParams = useSearchParams();
   // Read ONCE, at mount. The URL is a MIRROR of this state, not its source (see the effect below),
@@ -183,7 +187,7 @@ export function FindingsExplorer({
   // default filter would otherwise render "No findings match these filters" under a banner naming
   // the practice.
   const [initial] = useState(() =>
-    parseFindingFilters(new URLSearchParams(searchParams.toString())),
+    parseFindingFilters(new URLSearchParams(searchParams.toString()), showInfoByDefault),
   );
   // The SCOPE params (app/(app)/findings/page.tsx reads `practice` and `ids`) say which set this
   // page is over, which no control here changes, so they are preserved through every mirror write.
@@ -200,6 +204,7 @@ export function FindingsExplorer({
   const [region, setRegion] = useState<string | undefined>(initial.region);
   const [severity, setSeverity] = useState<Severity | undefined>(initial.severity);
   const [showSuppressed, setShowSuppressed] = useState(initial.showSuppressed);
+  const [hideInfo, setHideInfo] = useState(initial.hideInfo ?? false);
   const [loaded, setLoaded] = useState<SlimFinding[]>(rows);
   const [loadFailed, setLoadFailed] = useState(false);
   // See resyncLoadedRows above for why this exists: without it, `loaded` freezes on whatever
@@ -215,7 +220,7 @@ export function FindingsExplorer({
   const [loading, startLoading] = useTransition();
   const [focus, setFocus] = useState<"actionable" | undefined>(initial.focus);
 
-  const filters: FindingFilters = { agent, region, showSuppressed, focus, severity };
+  const filters: FindingFilters = { agent, region, showSuppressed, focus, severity, hideInfo };
 
   // The URL follows the controls, so a filtered view can be shared, bookmarked, and survives
   // leaving the page and coming back.
@@ -229,7 +234,10 @@ export function FindingsExplorer({
   // say which set this page is over, which no control here changes. Dropping them would silently
   // widen the page on the next load.
   useEffect(() => {
-    const q = findingFilterParams({ agent, region, showSuppressed, focus, severity });
+    const q = findingFilterParams(
+      { agent, region, showSuppressed, focus, severity, hideInfo },
+      showInfoByDefault,
+    );
     for (const [key, value] of scope) q.set(key, value);
     const query = q.toString();
     window.history.replaceState(null, "", query ? `?${query}` : window.location.pathname);
@@ -239,20 +247,25 @@ export function FindingsExplorer({
     // an error but a page that renders correctly and then ignores every click, because hydration
     // completes and the loop starves it. `scope` is captured once at mount instead, which is
     // sound because those params change only by navigation, and a navigation remounts.
-  }, [agent, region, showSuppressed, focus, severity, scope]);
+  }, [agent, region, showSuppressed, focus, severity, hideInfo, showInfoByDefault, scope]);
   const filtered = useMemo(
     () => applyFilters(loaded, filters),
-    [loaded, agent, region, showSuppressed, focus, severity],
+    [loaded, agent, region, showSuppressed, focus, severity, hideInfo],
   );
   // Counts come from the histogram, which was built over the COMPLETE set, so the summary bar
   // stays exact even when the list below it is capped. Never summarize(filtered) here.
   const summary = useMemo(
     () => summaryFromHistogram(histogram, filters),
+    [histogram, agent, region, showSuppressed, focus, severity, hideInfo],
+  );
+  // Whether they show or not, so the control can say what it would bring in.
+  const infoCount = useMemo(
+    () => summaryFromHistogram(histogram, { ...filters, hideInfo: false }).informational,
     [histogram, agent, region, showSuppressed, focus, severity],
   );
   const notice = useMemo(
     () => truncationNotice(histogram, filters, filtered),
-    [histogram, filtered, agent, region, showSuppressed, focus, severity],
+    [histogram, filtered, agent, region, showSuppressed, focus, severity, hideInfo],
   );
   function loadMore() {
     setLoadFailed(false);
@@ -302,15 +315,33 @@ export function FindingsExplorer({
         agent={agent}
         region={region}
         severity={severity}
+        showInfo={!hideInfo}
+        infoCount={infoCount}
         showSuppressed={showSuppressed}
         onAgent={setAgent}
         onRegion={setRegion}
-        onSeverity={setSeverity}
+        onSeverity={(v) => {
+          setSeverity(v);
+          if (v === "info") setHideInfo(false);
+        }}
+        onShowInfo={(show) => setHideInfo(!show)}
         onShowSuppressed={setShowSuppressed}
         alwaysShowRegion={alwaysShowRegion}
       />
       {filtered.length > 0 ? (
         <FindingsList findings={filtered} agentId={agentId} />
+      ) : hideInfo && infoCount > 0 ? (
+        <p className="text-sm text-fg-muted">
+          No findings to show. {infoCount} informational {infoCount === 1 ? "one is" : "ones are"}{" "}
+          hidden.{" "}
+          <button
+            type="button"
+            onClick={() => setHideInfo(false)}
+            className="font-medium text-accent-text hover:underline"
+          >
+            Show {infoCount === 1 ? "it" : "them"}
+          </button>
+        </p>
       ) : (
         <p className="text-sm text-fg-muted">No findings match these filters.</p>
       )}

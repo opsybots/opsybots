@@ -17,6 +17,7 @@ function makeRun(
     sev?: Partial<SeverityCounts>;
     startedAt?: string;
     checks?: CheckResult[];
+    headline?: string;
   } = {},
 ): AgentRun {
   const sev: SeverityCounts = { critical: 0, high: 0, medium: 0, low: 0, info: 0, ...over.sev };
@@ -32,7 +33,7 @@ function makeRun(
     summary: {
       findings_count: sev.critical + sev.high + sev.medium + sev.low + sev.info,
       severity_counts: sev,
-      headline: "headline",
+      headline: over.headline ?? "headline",
     },
     metrics: { tokens_input: 0, tokens_output: 0, model_cost_usd: 0, duration_seconds: 0 },
     findings: [],
@@ -50,7 +51,7 @@ function render(view: AgentView, cadence?: string): string {
 // Exact literal from clear-badge.tsx / severity-marks.tsx, chosen because both also appear
 // (with a slash suffix, or via the unrelated Lambda-health ring) elsewhere on this card, so a
 // bare "bg-status-healthy" substring check would false-positive on the technical strip.
-const BADGE_LABEL = 'aria-label="Nothing critical or high"';
+const BADGE_LABEL = 'aria-label="Nothing outstanding"';
 const TINT_BORDER = "border-status-healthy/40";
 const TINT_BG = "bg-status-healthy/5";
 // The clear branch of SeverityMarks. It used to be a solid green band and is now an empty
@@ -134,7 +135,7 @@ describe("AgentCard healthy treatment", () => {
   });
 
   /**
-   * The marks tail line reads "2 medium and below" on an info-only agent, and the technical strip
+   * The marks tail line reads "2 informational" on an info-only agent, and the technical strip
    * right beneath it read "0 crit · 0 high · 0 med · 0 low", so the two contradicted each other on
    * the same card. The strip counts info too.
    */
@@ -146,7 +147,7 @@ describe("AgentCard healthy treatment", () => {
       schedules: [],
     });
     const html = render(view);
-    expect(html).toContain("2 medium and below");
+    expect(html).toContain("2 informational");
     expect(html).toContain("0 crit · 0 high · 0 med · 0 low · 2 info");
   });
 
@@ -288,5 +289,67 @@ describe("AgentCard unverified checks", () => {
     const html = render(build("2026-07-01T06:00:00Z"));
     expect(html).toContain("Stale, last run 42d ago");
     expect(html).not.toContain("check everything");
+  });
+});
+
+/** A medium finding is open work. The card was green with a tick over it, and its count hidden. */
+describe("AgentCard with open findings and nothing critical or high", () => {
+  const card = (sev: Partial<SeverityCounts>) => {
+    const view = buildAgentView({
+      agent_id: "iam-auditor",
+      region_runs: [makeRun({ sev })],
+      lambda: LAMBDA,
+      schedules: [],
+    });
+    expect(view.status).toBe("healthy");
+    return render(view);
+  };
+
+  it.each([{ medium: 1 }, { low: 1 }])("shows the count, not the tick, for %o", (sev) => {
+    const html = card(sev);
+    expect(html).not.toContain(BADGE_LABEL);
+    expect(html).not.toContain(TINT_BORDER);
+    expect(html).not.toContain(TINT_BG);
+    expect(html).toContain('1 <span class="text-xs font-medium text-fg-faint">finding</span>');
+  });
+
+  it("keeps the tick for an informational finding, which is not a gap", () => {
+    expect(card({ info: 1 })).toContain(BADGE_LABEL);
+  });
+});
+
+describe("AgentCard says each thing once", () => {
+  const html = (headline: string, cadence?: string, startedAt?: string) =>
+    render(
+      buildAgentView({
+        agent_id: "iam-auditor",
+        region_runs: [makeRun({ headline, startedAt, sev: { high: 2 } })],
+        lambda: LAMBDA,
+        schedules: [{ name: "x-weekly", schedule_expression: "cron(0 13 ? * MON *)", state: "ENABLED" }],
+      }),
+      cadence,
+    );
+
+  it("does not repeat the count the agent's own headline opens with", () => {
+    const out = html("2 IAM findings (2 high) — 2 actionable. Rotate the old keys.");
+    expect(out).not.toContain("2 IAM findings");
+    // The rest of it is still there in the technical view, on a line of its own.
+    expect(out).toMatch(/<p class="[^"]*technical-only[^"]*"><span class="technical-only">2 actionable\. Rotate/);
+  });
+
+  it("keeps what the headline adds to the count", () => {
+    expect(html("Sunset posture: 2 end-of-support findings in us-east-1 (2 high); 1 forced within 90 days")).toContain(
+      ">1 forced within 90 days<",
+    );
+  });
+
+  it("puts the last run and the schedule on one line", () => {
+    expect(html("headline", "weekly (Mon)")).toContain("Last run 6h ago · Runs weekly (Mon)");
+  });
+
+  it("gives a stale run's age once", () => {
+    const out = html("headline", "weekly (Mon)", "2026-07-01T06:00:00Z");
+    expect(out.match(/42d ago/g)).toHaveLength(1);
+    expect(out).toContain("Runs weekly (Mon)");
   });
 });

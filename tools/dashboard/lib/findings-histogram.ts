@@ -2,17 +2,17 @@
 // Exact filter counts without shipping the findings. Pure, no I/O; safe to import from
 // client code.
 //
-// The findings list is capped, so the client cannot count what it does not hold. The five
-// dimensions here are exactly the five predicates applyFilters supports, so any filter
+// The findings list is capped, so the client cannot count what it does not hold. The six
+// dimensions here are exactly the six predicates applyFilters supports, so any filter
 // combination is answerable by summing the matching cells. Cell count is bounded by distinct
 // tuples (a few hundred in practice), not by finding count.
 //
-// If a sixth filter is ever added to applyFilters, it MUST be added here as a sixth dimension
+// If a seventh filter is ever added to applyFilters, it MUST be added here as a seventh dimension
 // or the summary bar silently starts counting findings the list is hiding.
 
 import type { Severity, ActionType } from "@/lib/schema/findings";
 import type { AggregatedFinding, FindingFilters, FindingsSummary } from "@/lib/all-findings";
-import { isSuppressed } from "@/lib/findings";
+import { isInformational, isSuppressed } from "@/lib/findings";
 
 export interface HistogramCell {
   /** Index into FilterHistogram.agents. */
@@ -23,6 +23,8 @@ export interface HistogramCell {
   /** isSuppressed, matching applyFilters. Partially-suppressed is NOT suppressed. */
   sup: boolean;
   at: ActionType;
+  /** isInformational. Not readable off `s`: an accepted finding is stored as info too. */
+  info: boolean;
   n: number;
 }
 
@@ -52,10 +54,11 @@ export function buildHistogram(findings: AggregatedFinding[]): FilterHistogram {
     }
     const sup = isSuppressed(f);
     const at = f.recommendation.action_type;
-    const key = `${a}|${r}|${f.severity}|${sup ? 1 : 0}|${at}`;
+    const info = isInformational(f);
+    const key = `${a}|${r}|${f.severity}|${sup ? 1 : 0}|${at}|${info ? 1 : 0}`;
     const cell = cells.get(key);
     if (cell) cell.n++;
-    else cells.set(key, { a, r, s: f.severity, sup, at, n: 1 });
+    else cells.set(key, { a, r, s: f.severity, sup, at, info, n: 1 });
   }
 
   return { agents, regions, cells: Array.from(cells.values()) };
@@ -79,6 +82,7 @@ export function summaryFromHistogram(
   const agents = new Set<string>();
   const regions = new Set<string>();
   let total = 0;
+  let informational = 0;
 
   for (const c of h.cells) {
     const agentId = h.agents[c.a]!;
@@ -88,11 +92,13 @@ export function summaryFromHistogram(
     if (filters.severity && c.s !== filters.severity) continue;
     if (!filters.showSuppressed && c.sup) continue;
     if (filters.focus === "actionable" && c.at === "informational") continue;
+    if (filters.hideInfo && c.info) continue;
     total += c.n;
+    if (c.info) informational += c.n;
     severityCounts[c.s] += c.n;
     agents.add(agentId);
     regions.add(region);
   }
 
-  return { total, severityCounts, agentCount: agents.size, regionCount: regions.size };
+  return { total, informational, severityCounts, agentCount: agents.size, regionCount: regions.size };
 }

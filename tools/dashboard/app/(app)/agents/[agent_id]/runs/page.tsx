@@ -28,7 +28,7 @@ export default async function RunsPage({ params, searchParams }: PageProps) {
     <div className="space-y-4">
       <Breadcrumb
         items={[
-          { label: "Overview", href: "/" },
+          { label: "Dashboard", href: "/" },
           { label: displayName, href: `/agents/${agent_id}` },
           { label: "Run history" },
         ]}

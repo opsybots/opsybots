@@ -3,6 +3,7 @@ import boto3
 
 from performance_scanner import runner, scanners
 from opsybots_agents import compute_optimizer as co
+from opsybots_agents.own_resources import OwnResources
 from opsybots_agents.schema import Evidence, Finding, Recommendation, Resource
 
 
@@ -39,6 +40,37 @@ def test_under_provisioned_becomes_perf_finding_no_dollars(monkeypatch):
     assert rds.recommendation.estimated_impact_usd_monthly is None
     assert "direction:under" in rds.tags and "source:compute-optimizer" in rds.tags
     assert rds.metadata is not None and "prod_signal" in rds.metadata
+
+
+def test_memory_opsybots_sets_is_apart_from_the_customers(monkeypatch):
+    acct = "111122223333"
+    own = OwnResources(acct, "acme", f"arn:aws:iam::{acct}:role/ops-dashboard")
+    arns = {
+        n: f"arn:aws:lambda:us-east-1:{acct}:function:{n}" for n in ("orders", "ops-dashboard-web")
+    }
+    recs = [_under("lambda", a) for a in arns.values()]
+    monkeypatch.setattr(co, "fetch_recommendations", lambda client, region: recs)
+    found = scanners.scan_compute_optimizer_underprovisioned("us-east-1", _FakeCO(), own)
+    by_id = {f.finding_id: f for f in runner._dedupe_compute_optimizer(found)}
+    theirs = by_id["perf-co-underprovisioned-lambda-us-east-1"]
+    ours = by_id["perf-co-underprovisioned-lambda-opsybots-us-east-1"]
+    assert theirs.resource.ids == [arns["orders"]]
+    assert ours.resource.ids == [arns["ops-dashboard-web"]]
+    assert (ours.severity, ours.metadata["severity_ceiling"]) == ("info", "info")
+
+
+def test_the_plan_tells_the_check_what_opsybots_created(monkeypatch):
+    seen = []
+    monkeypatch.setattr(
+        scanners,
+        "scan_compute_optimizer_underprovisioned",
+        lambda region, client, own: seen.append(own) or [],
+    )
+    monkeypatch.setenv("RESOURCE_PREFIX", "acme")
+    session = boto3.Session(region_name="us-east-1")
+    plan = runner._build_plan("us-east-1", session, account_id="111122223333")
+    next(p for p in plan if p.name == "compute_optimizer_underprovisioned").fn()
+    assert seen == [OwnResources.from_env("111122223333")]
 
 
 def test_not_enrolled_returns_empty_no_nudge(monkeypatch):

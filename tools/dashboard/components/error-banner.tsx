@@ -4,7 +4,7 @@ import type { AwsAccessOrigin } from "@/lib/aws/errors";
 /** The platform-origin sentence. The dashboard runs in the customer's own account, so it never says
  *  the problem is "on our side". */
 const PLATFORM_BODY =
-  "The dashboard hit an error reading this data. Your AWS accounts and findings are not affected.";
+  "OpsyBots hit an error reading this data. Your AWS accounts and findings are not affected.";
 
 /**
  * Rendered when a page catches an AwsAccessError and can still show its chrome.

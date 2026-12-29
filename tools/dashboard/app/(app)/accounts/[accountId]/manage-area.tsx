@@ -8,7 +8,7 @@ import { DisconnectPanel } from "./disconnect";
 import { TeardownPanel } from "./teardown";
 import { RenameForm } from "./rename-form";
 
-/** The per-account management surface: a calm "Manage" group (Rename, the update line and Settings)
+/** The per-account management surface: a calm "Manage" group (the update line, Settings and the name)
  *  and a separated red "Danger zone" (Disconnect + Teardown). Admin-only; render conditions mirror
  *  the prior page. Rename is unconditional: it is a control-plane label, so unlike the panels beside
  *  it, it stays available when the account is unreachable (when a relabel is most likely).
@@ -54,7 +54,6 @@ export function ManageArea({
       <section className="space-y-2">
         <h2 className="text-sm font-medium text-fg-muted">Manage</h2>
         <div className="space-y-2">
-          <RenameForm accountId={accountId} initial={label} />
           {knownBehind ? (
             <p className="rounded-lg border border-line bg-surface p-4 text-sm text-fg">
               {accountPartOfUpdate()}{" "}
@@ -85,6 +84,7 @@ export function ManageArea({
             </p>
           ) : null}
           {!stackManaged && deployedConfig ? <ReconfigurePanel accountId={accountId} current={deployedConfig} /> : null}
+          <RenameForm accountId={accountId} initial={label} />
         </div>
       </section>
 

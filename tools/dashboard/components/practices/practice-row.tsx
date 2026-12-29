@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
-import { StatusDot } from "@/components/status-indicator";
+import { PracticeMark } from "./practice-mark";
 import { SeverityChip } from "@/components/severity-bar";
-import type { AgentStatus } from "@/lib/pillars";
 import { gapEvidence, refusedActions, type PracticeRow, type PracticeStatus } from "@/lib/practices";
 import { appPath } from "@/lib/front-door";
+import { cn } from "@/lib/utils";
 
 export const STATUS_LABEL: Record<PracticeStatus, string> = {
   // Not "In place": an account with no databases passes every database check, and a practice about
@@ -14,14 +14,6 @@ export const STATUS_LABEL: Record<PracticeStatus, string> = {
   not_verified: "Not verified",
   accepted: "Accepted",
   not_checked: "Not checked",
-};
-
-const STATUS_TONE: Record<PracticeStatus, AgentStatus> = {
-  in_place: "healthy",
-  gap: "risk",
-  not_verified: "failed",
-  accepted: "attention",
-  not_checked: "none",
 };
 
 const EMPTY: ReadonlySet<string> = new Set();
@@ -46,11 +38,11 @@ export function PracticeRowItem({
   row: PracticeRow;
   outdatedAgents?: ReadonlySet<string>;
 }) {
-  const regions = [...new Set(row.states.map((s) => s.region))].sort();
   const notRunOnOldAgent = row.checksNotRun.some((c) => outdatedAgents.has(c.agentId));
   // Only a GAP earns the extra weight in the summary row. An in-place row stays one quiet line,
   // which is what makes the actionable minority legible in a list where sixteen green rows sit
-  // above four red ones.
+  // above four red ones. Its severity and count say what is wrong, so the word "Gap" is left to
+  // the mark, and to a screen reader.
   const refused = refusedActions(row);
   const evidence = row.status === "gap" ? gapEvidence(row) : null;
   // An accepted row's evidence IS its suppressed findings, and the explorer hides suppressed rows
@@ -60,21 +52,28 @@ export function PracticeRowItem({
     `/findings?practice=${encodeURIComponent(row.id)}` +
       (row.status === "accepted" ? "&showSuppressed=1" : ""),
   );
+  // A passing or unverified row has no findings to show, and its link landed on an empty list.
+  const hasFindings =
+    row.status === "gap" || row.status === "accepted" || row.states.some((s) => s.findingsCount > 0);
   return (
-    <details className="group border-t border-line py-2.5 first:border-t-0">
-      <summary className="flex cursor-pointer list-none items-baseline gap-2.5 text-sm [&::-webkit-details-marker]:hidden">
-        <StatusDot status={STATUS_TONE[row.status]} className="mt-1.5 h-2 w-2 shrink-0" />
-        <span className="font-medium text-fg">{row.label}</span>
-        <span className="ml-auto flex shrink-0 items-baseline gap-2">
-          {/* No chip when nothing reported a severity: an empty one would imply a severity that
-              does not exist. Same rule the status ranking follows one layer down. */}
-          {evidence?.worstSeverity ? <SeverityChip severity={evidence.worstSeverity} /> : null}
-          {evidence && evidence.findingsCount > 0 ? (
-            <span className="text-xs font-medium text-fg-muted">
-              {evidence.findingsCount} finding{evidence.findingsCount === 1 ? "" : "s"}
+    <details className="group border-t border-line-subtle first:border-t-0">
+      <summary className="-mx-2 flex cursor-pointer list-none items-start gap-2.5 rounded-lg px-2 py-2.5 text-sm hover:bg-surface-2 [&::-webkit-details-marker]:hidden">
+        <PracticeMark status={row.status} className="mt-0.5" />
+        <span className="flex min-w-0 flex-1 flex-col gap-1 sm:flex-row sm:items-baseline sm:justify-between sm:gap-4">
+          <span className="font-medium text-fg">{row.label}</span>
+          <span className="flex shrink-0 items-baseline gap-2 empty:hidden">
+            {/* No chip when nothing reported a severity: an empty one would imply a severity that
+                does not exist. Same rule the status ranking follows one layer down. */}
+            {evidence?.worstSeverity ? <SeverityChip severity={evidence.worstSeverity} /> : null}
+            {evidence && evidence.findingsCount > 0 ? (
+              <span className="text-xs font-medium text-fg-muted">
+                {evidence.findingsCount} finding{evidence.findingsCount === 1 ? "" : "s"}
+              </span>
+            ) : null}
+            <span className={row.status === "gap" ? "sr-only" : "text-xs font-medium text-fg-faint"}>
+              {STATUS_LABEL[row.status]}
             </span>
-          ) : null}
-          <span className="text-xs font-medium text-fg-faint">{STATUS_LABEL[row.status]}</span>
+          </span>
         </span>
         <span
           aria-hidden="true"
@@ -84,20 +83,27 @@ export function PracticeRowItem({
         </span>
       </summary>
 
-      <div className="mt-2 space-y-2 pl-[18px]">
+      <div className="space-y-2 pb-3 pl-[1.625rem]">
         <p className="text-xs text-fg-muted">{row.why}</p>
 
         {row.references.length > 0 ? (
-          <p className="text-[0.625rem] uppercase tracking-wider text-fg-faint">
+          <p className="text-xs text-fg-faint">
             {row.references.map((r) => `${r.framework} ${r.id}`).join(" · ")}
           </p>
         ) : null}
 
         {row.states.length > 0 ? (
-          <ul className="space-y-1 text-xs text-fg-faint">
+          // The check names are for whoever maintains the account's agents. An unverified row keeps
+          // them in both modes, because there they are the only account of what went wrong.
+          <ul
+            className={cn(
+              "space-y-1 text-xs text-fg-faint",
+              row.status === "not_verified" ? null : "technical-only",
+            )}
+          >
             {row.states.map((s) => (
-              <li key={`${s.agentId}:${s.check}:${s.region}`} className="flex gap-2">
-                <span className="font-mono">{s.check}</span>
+              <li key={`${s.agentId}:${s.check}:${s.region}`} className="flex flex-wrap gap-x-2">
+                <span className="break-all font-mono">{s.check}</span>
                 <span>{s.region}</span>
                 <span className="ml-auto">
                   {s.status === "pass" ? "passed" : null}
@@ -146,12 +152,13 @@ export function PracticeRowItem({
           </p>
         ) : null}
 
-        {regions.length > 0 ? (
+        {hasFindings ? (
           <a
-            className="inline-block text-xs font-medium text-accent-text hover:underline"
+            className="inline-block py-1 text-xs font-medium text-accent-text hover:underline"
             href={evidenceHref}
           >
             View the findings behind this
+            <span className="sr-only"> {row.label}</span>
           </a>
         ) : null}
       </div>

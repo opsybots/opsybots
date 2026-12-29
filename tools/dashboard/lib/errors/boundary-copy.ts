@@ -35,7 +35,7 @@ export function boundaryCopy(error: {
     if (error.origin === "platform") {
       return {
         title: "OpsyBots could not finish loading this page",
-        body: "The dashboard hit an error loading this page. Your AWS accounts and findings are not affected.",
+        body: "OpsyBots hit an error loading this page. Your AWS accounts and findings are not affected.",
         hint: "Try again in a moment. If it keeps happening, contact support with the reference below.",
       };
     }

@@ -4,7 +4,7 @@ import { parseIdentifiedUsd, parseActionable } from "./pillars";
 import { deriveAgentStatus, worstStatus, type AgentStatus } from "./pillars";
 import { buildAgentView, agentDef, PILLARS } from "./pillars";
 import { rollupPillars, overallPosture, pillarChips, filterByPillar } from "./pillars";
-import { splitHeadline } from "./pillars";
+import { leadBeyondCount, splitHeadline } from "./pillars";
 import {
   latestRunPerRegion,
   representativeRun,
@@ -202,15 +202,25 @@ describe("buildAgentView lead stat", () => {
     expect(v.displayName).toBe("Cost Watchdog");
     expect(v.pillarId).toBe("cost");
     expect(v.leadStat.value).toBe("$1,104/mo");
-    expect(v.leadStat.label).toBe("18 findings");
+    expect(v.leadStat.label).toBe("15 findings");
   });
-  it("security agent leads with findings + actionable", () => {
+  it("security agent leads with its findings, the informational ones left out", () => {
     const run = makeRun({ sev: { critical: 3, high: 2, medium: 6, low: 6, info: 3 } });
     run.summary.headline = "20 IAM findings — 17 actionable.";
     const v = buildAgentView(makeSummary({ agent_id: "iam-auditor", last_run: run }));
     expect(v.status).toBe("risk");
-    expect(v.leadStat.value).toBe("20");
-    expect(v.leadStat.label).toBe("findings · 17 actionable");
+    expect(v.leadStat.value).toBe("17");
+    expect(v.leadStat.label).toBe("findings");
+  });
+  it("says one finding, not one findings", () => {
+    const label = (agent_id: string, headline: string) => {
+      const run = makeRun({ sev: { high: 1 } });
+      run.summary.headline = headline;
+      return buildAgentView(makeSummary({ agent_id, last_run: run })).leadStat.label;
+    };
+    expect(label("iam-auditor", "1 IAM findings (1 high)")).toBe("finding");
+    expect(label("cost-watchdog", "1 findings in us-east-1 (1 high)")).toBe("finding");
+    expect(label("cost-watchdog", "1 findings — ~$40/mo identified waste")).toBe("1 finding");
   });
   it("no run -> placeholder lead stat", () => {
     const v = buildAgentView(makeSummary({ agent_id: "iam-auditor", last_run: null }));
@@ -368,6 +378,42 @@ describe("overallPosture", () => {
   });
 });
 
+describe("leadBeyondCount", () => {
+  // The leads are the agents' own, from each runner's headline.
+  it.each([
+    "20 IAM findings (4 high, 5 medium)",
+    "18 findings in us-east-1 (4 high, 5 medium)",
+    "1 performance findings in eu-west-1 (1 high)",
+    "Commitment posture: 3 findings",
+    "Quantum readiness: 4 post-quantum findings in us-east-1 (1 high, 3 low)",
+  ])("is empty when the lead only counts findings: %s", (lead) => {
+    expect(leadBeyondCount(lead)).toBe("");
+  });
+
+  it.each([
+    [
+      "Sunset posture: 5 end-of-support findings in us-east-1 (2 high, 3 low); 2 forced within 90 days, 1 already past due",
+      "2 forced within 90 days, 1 already past due",
+    ],
+    [
+      "Quantum readiness: 3 post-quantum findings in us-east-1 (3 high); 2 certificates before Chrome's P-256 cutoff",
+      "2 certificates before Chrome's P-256 cutoff",
+    ],
+  ])("keeps what follows the count: %s", (lead, rest) => {
+    expect(leadBeyondCount(lead)).toBe(rest);
+  });
+
+  it.each([
+    "No IAM findings",
+    "No resource changes in us-east-1",
+    "3 resource(s) appeared, 1 disappeared in us-east-1",
+    "Quantum readiness: 2 of 12 checks in us-east-1 could not be verified",
+    "Commitment posture: ~$702/mo identified savings across 2 opportunities",
+  ])("leaves a lead that is not a count of findings alone: %s", (lead) => {
+    expect(leadBeyondCount(lead)).toBe(lead);
+  });
+});
+
 describe("splitHeadline", () => {
   it("splits on the em dash into lead + detail (trimmed)", () => {
     expect(
@@ -498,7 +544,7 @@ describe("region-complete agent view", () => {
 describe("aggregateAgentRuns", () => {
   it("sums severities, findings, dollars and actionable across regions", () => {
     const agg = aggregateAgentRuns([
-      runAt({ region: "us-east-1", startedAt: "2026-05-01T00:00:00Z", sev: { critical: 2, high: 1 }, findings_count: 3, headline: "3 findings — ~$100/mo identified. 2 actionable." }),
+      runAt({ region: "us-east-1", startedAt: "2026-05-01T00:00:00Z", sev: { critical: 2, high: 1, info: 5 }, findings_count: 8, headline: "3 findings — ~$100/mo identified. 2 actionable." }),
       runAt({ region: "sa-east-1", startedAt: "2026-05-02T00:00:00Z", sev: { high: 1 }, findings_count: 1, headline: "1 finding — ~$50/mo identified. 1 actionable." }),
     ]);
     expect(agg.regions).toEqual(["sa-east-1", "us-east-1"]);

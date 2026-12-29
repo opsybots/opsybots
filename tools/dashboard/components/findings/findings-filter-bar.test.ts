@@ -15,10 +15,13 @@ function html(over: Partial<Props> = {}) {
       ],
       regions: ["us-east-1", "eu-west-1"],
       severities: ["critical", "high"],
+      showInfo: false,
+      infoCount: 0,
       showSuppressed: false,
       onAgent: () => {},
       onRegion: () => {},
       onSeverity: () => {},
+      onShowInfo: () => {},
       onShowSuppressed: () => {},
       ...over,
     } as Props),
@@ -45,8 +48,10 @@ describe("FindingsFilterBar", () => {
     expect(html({ agent: "iam-auditor" })).toMatch(/<option[^>]*selected[^>]*>IAM Auditor/);
   });
 
-  it("keeps the suppressed toggle", () => {
-    expect(html()).toContain("show suppressed");
+  it("offers both toggles, and says how many informational ones there are", () => {
+    expect(html()).toContain("Show suppressed");
+    expect(html()).toMatch(/Show informational</);
+    expect(html({ infoCount: 13 })).toContain("Show informational (13)");
   });
 
   it("hides a dimension with nothing to choose between", () => {

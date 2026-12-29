@@ -5,6 +5,7 @@ import re
 
 from botocore.exceptions import ClientError
 
+from opsybots_agents.own_resources import OwnResources
 from opsybots_agents.refusals import skip_if_refused
 from opsybots_agents.schema import Finding
 from opsybots_agents.severity import SEVERITY_CEILING_KEY, max_severity
@@ -122,7 +123,49 @@ def _control_id(f: dict) -> str:
     return f.get("GeneratorId", "unknown")
 
 
-def scan_securityhub_controls(region: str, sh) -> list[Finding]:
+def _is_own(resource: dict, own: OwnResources) -> bool:
+    """`resource` is one of a finding's Resources, which carry the resource's own tags."""
+    tags = [{"Key": k, "Value": v} for k, v in (resource.get("Tags") or {}).items()]
+    return own.resource(resource.get("Id") or "", lambda: tags)
+
+
+def _own_controls_finding(region: str, minor: list[dict]) -> list[Finding]:
+    """Lower-severity controls that fail on nothing but what OpsyBots created."""
+    if not minor:
+        return []
+    return [
+        _candidate(
+            finding_id=f"threat-control-minor-opsybots-{region}",
+            severity_str="info",
+            title=(
+                f"{len(minor)} lower-severity control(s) fail only on OpsyBots' own resources in "
+                f"{region}"
+            ),
+            description=(
+                "OpsyBots created every resource these Security Hub controls fail on, and its "
+                "CloudFormation template sets how they are configured."
+            ),
+            resource_type=_CONTROL_TYPE,
+            resource_ids=sorted(m["cid"] for m in minor),
+            region=region,
+            evidence_query=(
+                "securityhub.get_findings(ComplianceStatus=FAILED) (minor bucket), controls "
+                "failing only on OpsyBots' own resources"
+            ),
+            evidence_raw={
+                "controls": len(minor),
+                "by_severity": tier_mix(m["sev"] for m in minor),
+                "failed_resources": sorted({r for m in minor for r in m["resources"]}),
+            },
+            rec_summary="No change needed.",
+            action_type="informational",
+            tags=["securityhub", "controls", "opsybots"],
+            metadata={SEVERITY_CEILING_KEY: "info"},
+        )
+    ]
+
+
+def scan_securityhub_controls(region: str, sh, own: OwnResources = OwnResources()) -> list[Finding]:
     try:
         sh.describe_hub()
     except ClientError as e:
@@ -188,12 +231,13 @@ def scan_securityhub_controls(region: str, sh) -> list[Finding]:
         cid = _control_id(f)
         sev = securityhub_severity((f.get("Severity", {}) or {}).get("Label", "INFORMATIONAL"))
         g = by_control.setdefault(
-            cid, {"sev": sev, "title": f.get("Title") or cid, "resources": set()}
+            cid, {"sev": sev, "title": f.get("Title") or cid, "resources": set(), "theirs": False}
         )
         g["sev"] = max_severity(g["sev"], sev)
-        for r in f.get("Resources", []):
-            if r.get("Id"):
-                g["resources"].add(r["Id"])
+        resources = [r for r in f.get("Resources", []) if r.get("Id")]
+        g["resources"].update(r["Id"] for r in resources)
+        # A failure that names no resource says nothing about whose it is, so it is the customer's.
+        g["theirs"] |= not resources or not all(_is_own(r, own) for r in resources)
 
     out: list[Finding] = []
     minor: list[dict] = []
@@ -231,8 +275,13 @@ def scan_securityhub_controls(region: str, sh) -> list[Finding]:
                 )
             )
         else:
-            minor.append({"cid": cid, "sev": g["sev"]})
+            minor.append({"cid": cid, **g})
 
+    # Only when every failure was read: past the cap, one of the customer's could be among the rest.
+    # A serious control is never set apart, because OpsyBots leaves none failing on purpose.
+    ours = [] if stopped_at_cap else [m for m in minor if not m["theirs"]]
+    out += _own_controls_finding(region, ours)
+    minor = [m for m in minor if m not in ours]
     if minor:
         has_medium = any(m["sev"] == "medium" for m in minor)
         out.append(

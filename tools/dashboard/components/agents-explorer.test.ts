@@ -53,7 +53,7 @@ describe("AgentsExplorer", () => {
     const html = renderToStaticMarkup(
       createElement(AgentsExplorer, { views: [], chips: [], nowMs: 0 }),
     );
-    expect(html).toContain("AGENTS");
+    expect(html).toContain("Agents</h2>");
     expect(usePathname).toHaveBeenCalled();
   });
 });

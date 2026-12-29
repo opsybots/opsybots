@@ -10,6 +10,7 @@ from ulid import ULID
 from opsybots_agents import inference
 from opsybots_agents import output_contract
 from opsybots_agents import suppressions as suppressions_module
+from opsybots_agents.own_resources import OwnResources
 from opsybots_agents.scanning import (
     PlannedScan,
     ScannerResult,
@@ -36,7 +37,10 @@ from . import scanners as scanners
 UTC = timezone.utc
 
 
-def _build_plan(region: str, session: boto3.Session) -> list[PlannedScan]:
+def _build_plan(
+    region: str, session: boto3.Session, account_id: str | None = None
+) -> list[PlannedScan]:
+    own = OwnResources.from_env(account_id)
     gd = session.client("guardduty", region_name=region)
     inspector = session.client("inspector2", region_name=region)
     sh = session.client("securityhub", region_name=region)
@@ -47,12 +51,12 @@ def _build_plan(region: str, session: boto3.Session) -> list[PlannedScan]:
         PlannedScan(
             "inspector_vulnerabilities",
             "vulnerabilities",
-            lambda: scanners.scan_inspector_vulnerabilities(region, inspector),
+            lambda: scanners.scan_inspector_vulnerabilities(region, inspector, own),
         ),
         PlannedScan(
             "securityhub_controls",
             "controls",
-            lambda: scanners.scan_securityhub_controls(region, sh),
+            lambda: scanners.scan_securityhub_controls(region, sh, own),
         ),
     ]
 
@@ -67,7 +71,7 @@ def run_region(
 ) -> tuple[AgentRun, list[ScannerResult]]:
     started = datetime.now(UTC)
     session = session or boto3.Session(region_name=region)
-    plan = _build_plan(region, session)
+    plan = _build_plan(region, session, account_id=account_id)
     results = [run_scan(s) for s in plan]
     candidates: list[Finding] = [f for r in results for f in r.findings]
     errors = [r for r in results if r.error]

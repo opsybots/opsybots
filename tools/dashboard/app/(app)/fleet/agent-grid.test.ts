@@ -84,7 +84,7 @@ describe("FleetAgentGrid", () => {
 
     const html = await render();
 
-    expect(html).toContain("AGENTS");
+    expect(html).toContain("Agents</h2>");
     expect(html).toContain("IAM Auditor");
   });
 
@@ -97,7 +97,7 @@ describe("FleetAgentGrid", () => {
 
     const html = await render();
 
-    expect(html).toContain("AGENTS");
+    expect(html).toContain("Agents</h2>");
     expect(html).toContain("AccessDenied");
   });
 
@@ -134,7 +134,7 @@ describe("FleetAgentGrid", () => {
 
     const html = await render();
 
-    expect(html).toContain("AGENTS");
+    expect(html).toContain("Agents</h2>");
     expect(html).toContain("IAM Auditor");
     expect(html).not.toContain("Runs ");
   });

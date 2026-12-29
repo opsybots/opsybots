@@ -824,6 +824,7 @@ _FINDING_ID_TEMPLATES: dict[str, tuple[str, str, str]] = {
     # which is why Check 20 classifies the template and asks a human instead.
     "sun-elasticache-update-{name}-{region}": ("vocabulary", "sunset-scanner", "AWS ServiceUpdateName, not a resource"),
     "sun-lambda-runtime-{rt}-{region}": ("vocabulary", "sunset-scanner", "Lambda runtime id, e.g. python3.9"),
+    "sun-lambda-runtime-opsybots-{rt}-{region}": ("vocabulary", "sunset-scanner", "Lambda runtime id, e.g. python3.9"),
     "threat-vuln-minor-{kind}-{region}": ("vocabulary", "threat-scanner", "finding kind bucket"),
     "threat-vuln-{kind}": ("vocabulary", "threat-scanner", "kind bucket; stable_id hashes the rest of this id"),
 

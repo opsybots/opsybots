@@ -22,6 +22,8 @@ const SIZE = 84;
 const R = 36;
 const STROKE = 9;
 const C = 2 * Math.PI * R;
+/** Blank between two arcs. Drawn edge to edge, the last one overran the first in a jagged wedge. */
+const GAP = 2;
 
 /**
  * The score, as one ring over the checked total.
@@ -41,6 +43,7 @@ export function PracticeRing({
   className?: string;
 }) {
   const inPlace = arcs.find((a) => a.key === "inPlace")?.count ?? 0;
+  const gap = arcs.filter((a) => a.count > 0).length > 1 ? GAP : 0;
   let offset = 0;
   return (
     // Sized in rem, not px, so the ring scales with the wide-screen root size (globals.css) along
@@ -57,13 +60,16 @@ export function PracticeRing({
         aria-label={`${inPlace} of ${checked} checked practices with no gaps`}
       >
         <g transform={`rotate(-90 ${SIZE / 2} ${SIZE / 2})`} fill="none" strokeWidth={STROKE}>
-          <circle cx={SIZE / 2} cy={SIZE / 2} r={R} className="stroke-line" />
+          {/* The empty track, for when there is nothing to draw over it. */}
+          {checked === 0 ? <circle cx={SIZE / 2} cy={SIZE / 2} r={R} className="stroke-line" /> : null}
           {arcs.map((a) => {
             // A zero-count arc is skipped rather than drawn at length 0: the browser still paints
             // the line cap, which reads as a sliver of a category that is not there.
             if (a.count === 0 || checked === 0) return null;
             const len = (a.count / checked) * C;
-            const dashOffset = -offset;
+            // Never thinner than a hairline, so one practice in a hundred still shows.
+            const drawn = Math.max(len - gap, 1);
+            const dashOffset = -(offset + gap / 2);
             offset += len;
             return (
               <circle
@@ -72,7 +78,7 @@ export function PracticeRing({
                 cy={SIZE / 2}
                 r={R}
                 className={ARC_STROKE[a.key]}
-                strokeDasharray={`${len} ${C - len}`}
+                strokeDasharray={`${drawn} ${C - drawn}`}
                 strokeDashoffset={dashOffset}
               />
             );
@@ -83,9 +89,8 @@ export function PracticeRing({
         <span className="text-xl font-extrabold leading-none tracking-tight tabular-nums text-fg">
           {checked}
         </span>
-        <span className="mt-0.5 text-[0.625rem] font-bold uppercase tracking-wider text-fg-faint">
-          checked
-        </span>
+        {/* Lower case on purpose: in capitals the word was as wide as the hole in the ring. */}
+        <span className="mt-0.5 text-[0.6875rem] font-medium text-fg-faint">checked</span>
       </div>
     </div>
   );

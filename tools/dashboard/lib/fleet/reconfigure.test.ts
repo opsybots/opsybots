@@ -97,7 +97,7 @@ describe("diffReconfigure", () => {
     expect(d.ok).toBe(true);
     if (d.ok) {
       expect(d.change.OrgContext).toBe("a HIPAA-regulated health system");
-      expect(d.humanDiff.join(" ")).toMatch(/Org context/);
+      expect(d.humanDiff.join(" ")).toMatch(/About your organization/);
     }
   });
 });

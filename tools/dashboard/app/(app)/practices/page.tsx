@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { Suspense } from "react";
+import Link from "next/link";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ErrorBanner } from "@/components/error-banner";
 import { Breadcrumb } from "@/components/breadcrumb";
@@ -36,7 +37,7 @@ export default async function PracticesPage({
     <div className="space-y-4">
       {/* The breadcrumb's last item names the page and so does the top bar (titleForPath), so the
           card below carries no h1 of its own. Same shape as /findings. */}
-      <Breadcrumb items={[{ label: "Overview", href: "/" }, { label: "Best Practices" }]} />
+      <Breadcrumb items={[{ label: "Dashboard", href: "/" }, { label: "Best Practices" }]} />
       <Suspense fallback={<PracticesSkeleton />}>
         <PracticesBody view={view} />
       </Suspense>
@@ -99,16 +100,23 @@ async function PracticesBody({ view }: { view: PracticeView }) {
               ))}
             </ul>
           </div>
-          <PracticeFilter active={view} />
+          <PracticeFilter
+            active={view}
+            counts={{
+              all: rows.length,
+              attention: filterPracticeRows(rows, "attention").length,
+              "in-place": filterPracticeRows(rows, "in-place").length,
+            }}
+          />
         </div>
         {card.notVerified > 0 || card.notChecked > 0 ? (
-          <p className="mt-3 text-xs text-fg-faint">
-            {[
-              card.notVerified > 0 ? `${card.notVerified} could not be verified` : null,
-              card.notChecked > 0 ? `${card.notChecked} not checked` : null,
-            ]
-              .filter(Boolean)
-              .join(" · ")}
+          <p className="mt-3 flex flex-wrap gap-x-4 text-xs text-fg-muted">
+            {card.notVerified > 0 ? (
+              <Link href="/practices?only=gaps" className="hover:underline">
+                {card.notVerified} could not be verified
+              </Link>
+            ) : null}
+            {card.notChecked > 0 ? <span>{card.notChecked} not checked</span> : null}
           </p>
         ) : null}
       </section>

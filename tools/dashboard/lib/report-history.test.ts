@@ -40,17 +40,16 @@ function fakeDeps(over: Partial<{ list: ArchivedReport[]; nextBefore: string | n
 }
 
 describe("loadReportsPage", () => {
-  it("lists the archive ONCE and derives the list, the trends and this week's snapshot from it", async () => {
+  it("lists the archive ONCE and derives the list and this week's snapshot from it", async () => {
     const c = ctx();
     const deps = fakeDeps();
     const page = await loadReportsPage(c, NOW, {}, deps);
-    // The double read is gone (spec 4.1, D5): one listing serves all three.
+    // The double read is gone (spec 4.1, D5): one listing serves them all.
     expect(deps.archive.listReports).toHaveBeenCalledTimes(1);
     expect(deps.archive.listReports).toHaveBeenCalledWith(c, { limit: REPORT_PAGE_SIZE, before: undefined });
     expect(deps.archive.getReport).not.toHaveBeenCalled();
     expect(page.items.map((i) => i.snapshotDate)).toEqual([THIS_WEEK, "2026-06-29"]);
     expect(page.current?.dataVersion).toBe("this-week");
-    expect(page.trends?.map((t) => t.date)).toEqual(["2026-06-29", THIS_WEEK]); // oldest first
   });
 
   it("reports no current snapshot when this week is not archived yet", async () => {
@@ -59,37 +58,52 @@ describe("loadReportsPage", () => {
     expect(page.current).toBeNull();
   });
 
-  it("a paged view skips the trends and this week, and forwards the cursor", async () => {
+  it("a paged view skips the chart and this week, and forwards the cursor", async () => {
     const c = ctx();
     const deps = fakeDeps({ nextBefore: "2026-05-04" });
     const page = await loadReportsPage(c, NOW, { before: "2026-06-01" }, deps);
     expect(deps.archive.listReports).toHaveBeenCalledWith(c, { limit: REPORT_PAGE_SIZE, before: "2026-06-01" });
-    expect(page.trends).toBeNull();
+    expect(page.trend).toBeNull();
     expect(page.current).toBeNull();
     expect(page.nextBefore).toBe("2026-05-04");
   });
 
-  it("keeps trends inside TREND_WINDOW_DAYS and carries pillar data", async () => {
+  const week = (weekStart: string, criticals: number, highs: number): ArchivedReport => ({
+    weekStart,
+    report: model({ stats: { ...model().stats, criticals, highs } }),
+  });
+
+  it("charts half a year and lists every report", async () => {
     const deps = fakeDeps({
-      list: [
-        { weekStart: THIS_WEEK, report: model() },
-        { weekStart: "2026-06-29", report: model() },
-        { weekStart: "2026-05-04", report: model() }, // older than 30 days before NOW
-      ],
+      list: [week(THIS_WEEK, 0, 6), week("2026-06-29", 0, 10), week("2026-06-22", 1, 8), week("2025-12-29", 9, 9)],
     });
     const page = await loadReportsPage(ctx(), NOW, {}, deps);
-    expect(page.trends?.map((t) => t.date)).toEqual(["2026-06-29", THIS_WEEK]);
-    expect(page.trends?.[0]!.pillars).toEqual([{ pillarId: "cost", crit: 1, high: 0 }]);
-    expect(page.items).toHaveLength(3); // the list itself is not windowed
+    expect(page.trend?.weeks.map((w) => [w.week, w.counts?.total])).toEqual([
+      ["2026-06-22", 9],
+      ["2026-06-29", 10],
+      [THIS_WEEK, 6],
+    ]);
+    expect(page.items).toHaveLength(4);
+  });
+
+  it("compares each report with the one before it, and the oldest with nothing", async () => {
+    const deps = fakeDeps({ list: [week(THIS_WEEK, 0, 6), week("2026-06-29", 2, 8), week("2026-06-22", 2, 8)] });
+    const page = await loadReportsPage(ctx(), NOW, {}, deps);
+    expect(page.items.map((i) => i.change)).toEqual([-4, 0, null]);
+  });
+
+  it("lets a failed read through, because an empty list says there are no reports yet", async () => {
+    const deps = fakeDeps();
+    deps.archive.listReports.mockRejectedValue(new Error("AccessDenied"));
+    await expect(loadReportsPage(ctx(), NOW, {}, deps)).rejects.toThrow("AccessDenied");
   });
 
   it("with no accountId is empty and reads nothing", async () => {
     const deps = fakeDeps();
     const page = await loadReportsPage(ctx({ accountId: null }), NOW, {}, deps);
-    expect(page).toEqual({ items: [], nextBefore: null, trends: [], current: null });
+    expect(page).toEqual({ items: [], nextBefore: null, trend: null, current: null });
     expect(deps.archive.listReports).not.toHaveBeenCalled();
   });
-
 });
 
 describe("loadReportForDate", () => {

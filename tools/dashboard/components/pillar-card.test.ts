@@ -4,6 +4,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { PillarCard } from "./pillar-card";
 import { buildPillarCards } from "@/lib/pillar-cards";
+import { openCount } from "@/lib/pillars";
 import type { AgentView, AgentStatus, PillarRollup, PillarId } from "@/lib/pillars";
 import type { CheckResult, SeverityCounts } from "@/lib/schema/findings";
 
@@ -24,7 +25,7 @@ function makeView(
   } = {},
 ): AgentView {
   const sev: SeverityCounts = { critical: 0, high: 0, medium: 0, low: 0, info: 0, ...over.sev };
-  const findingsCount = sev.critical + sev.high + sev.medium + sev.low + sev.info;
+  const findingsCount = openCount(sev);
   const status = over.status ?? "healthy";
   return {
     agentId: over.agentId ?? "iam-auditor",
@@ -70,7 +71,7 @@ function render(rollups: PillarRollup[]): string {
 // See components/agent-card.test.ts for why these need the slash/no-slash distinction: the
 // StatusDot and the technical strip elsewhere on the page also use suffixed status-healthy
 // classes, and the un-suffixed band literal is the one unique to a genuinely clear card.
-const BADGE_LABEL = 'aria-label="Nothing critical or high"';
+const BADGE_LABEL = 'aria-label="Nothing outstanding"';
 const TINT_BORDER = "border-status-healthy/40";
 const TINT_BG = "bg-status-healthy/5";
 // The clear branch of SeverityMarks. It used to be a solid green band and is now an empty
@@ -196,6 +197,25 @@ describe("PillarCard healthy treatment", () => {
     expect(html).toContain(BADGE_LABEL);
     expect(html).toContain(TINT_BORDER);
     expect(html).toContain(TINT_BG);
+  });
+
+  // "Healthy" means nothing critical or high, so these stood under a tick with their count hidden.
+  it.each([{ medium: 1 }, { low: 1 }])("shows the count, not the tick, while %o is open", (sev) => {
+    const rollups = [rollup("security", [makeView({ status: "healthy", sev })], "healthy")];
+    expect(buildPillarCards(rollups, NOW)[0]!.status).toBe("healthy");
+
+    const html = render(rollups);
+    expect(html).not.toContain(BADGE_LABEL);
+    expect(html).not.toContain(TINT_BORDER);
+    expect(html).not.toContain(TINT_BG);
+    expect(html).not.toContain(BAND);
+    expect(html).toContain("1 medium or low");
+  });
+
+  it("keeps the tick over an informational finding, which is not a gap", () => {
+    const html = render([rollup("security", [makeView({ status: "healthy", sev: { info: 2 } })], "healthy")]);
+    expect(html).toContain(BADGE_LABEL);
+    expect(html).toContain(TINT_BORDER);
   });
 
   it("still exempts the Cost hero from the badge on a genuinely healthy Cost pillar", () => {

@@ -7,6 +7,7 @@ import boto3
 from ulid import ULID
 
 from opsybots_agents import suppressions as suppressions_module
+from opsybots_agents.own_resources import OwnResources
 from opsybots_agents.schema import (
     AgentRun,
     Finding,
@@ -20,7 +21,7 @@ from opsybots_agents.schema import (
 from . import AGENT_ID, __version__
 from . import diff as diff_module
 from . import snapshot as snapshot_module
-from .inventory import enumerate_resources
+from .inventory import enumerate_resources, own_arns
 
 UTC = timezone.utc
 
@@ -49,6 +50,8 @@ def _headline(findings: list[Finding], region: str, baseline: bool, errors: list
     added = sum(_affected(f) for f in findings if f.finding_id.startswith("drift-added-"))
     removed = sum(_affected(f) for f in findings if f.finding_id.startswith("drift-removed-"))
     if not added and not removed:
+        if any(f.finding_id.startswith("drift-opsybots-") for f in findings):
+            return f"Only OpsyBots' own resources changed in {region}"
         return f"No resource changes in {region}"
     return f"{added} resource(s) appeared, {removed} disappeared in {region}"
 
@@ -72,7 +75,7 @@ def run_region(
     baseline = False
 
     try:
-        current = enumerate_resources(region, tagging)
+        resources = enumerate_resources(region, tagging)
     except Exception as e:
         errors.append({"stage": "enumerate", "error": f"{type(e).__name__}: {e}"})
         return _build_run(account_id, region, environment, [], started, errors), errors
@@ -83,15 +86,25 @@ def run_region(
         errors.append({"stage": "read_snapshot", "error": f"{type(e).__name__}: {e}"})
         return _build_run(account_id, region, environment, [], started, errors), errors
 
+    current = set(resources)
+    own = OwnResources.from_env(account_id)
+    current_own = own_arns(resources, own)
     if prior is None:
         baseline = True
         findings = [diff_module.build_baseline_finding(len(current), region)]
     else:
-        added, removed = diff_module.diff_inventory(prior, current)
-        findings = diff_module.build_added_findings(added, region)
-        removed_f = diff_module.build_removed_finding(removed, region)
+        added, removed = diff_module.diff_inventory(prior.arns, current)
+        own_added = [a for a in added if a in current_own]
+        own_removed = [a for a in removed if a in prior.own or own.resource(a)]
+        findings = diff_module.build_added_findings(
+            [a for a in added if a not in current_own], region
+        )
+        removed_f = diff_module.build_removed_finding(
+            [a for a in removed if a not in own_removed], region
+        )
         if removed_f:
             findings.append(removed_f)
+        findings += diff_module.build_own_findings(own_added, own_removed, region)
 
     try:
         snapshot_module.write_snapshot(
@@ -102,6 +115,7 @@ def run_region(
             started.isoformat(),
             s3,
             kms_key_id=kms_key_id,
+            own=current_own,
         )
     except Exception as e:
         errors.append({"stage": "write_snapshot", "error": f"{type(e).__name__}: {e}"})

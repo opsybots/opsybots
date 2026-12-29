@@ -3,8 +3,10 @@ from __future__ import annotations
 
 from botocore.exceptions import ClientError
 
+from opsybots_agents.own_resources import OwnResources
 from opsybots_agents.refusals import skip_if_refused
 from opsybots_agents.schema import Finding
+from opsybots_agents.severity import SEVERITY_CEILING_KEY
 
 from ._aggregations import (
     fetch_aggregation,
@@ -228,7 +230,56 @@ def _layer_assignment(layers: list[dict]) -> dict[str, str]:
     return {fn: arn for fn, (_, arn) in best.items()}
 
 
-def _lambda_findings(region: str, functions: list[dict], layers: list[dict]) -> list[Finding]:
+def _own_functions_finding(region: str, rows: list[dict]) -> list[Finding]:
+    """OpsyBots' own functions, whose code only an OpsyBots release can change.
+
+    A critical or high one is graded like the customer's own, because an update can fix it and the
+    dashboard's web function answers the internet. Below that it is information.
+    """
+    if not rows:
+        return []
+    counts = sum_counts(rows)
+    names = sorted(r.get("functionName") or "(unknown)" for r in rows)
+    serious = counts["critical"] + counts["high"] > 0
+    return [
+        _candidate(
+            finding_id=f"threat-vuln-lambda-opsybots-{region}",
+            severity_str=unit_draft_severity(counts) if serious else "info",
+            title=(
+                f"{len(names)} of OpsyBots' own Lambda functions "
+                f"{'has' if len(names) == 1 else 'have'} vulnerabilities in {region}: "
+                f"{counts['critical']} critical, {counts['high']} high"
+            ),
+            description=(
+                f"OpsyBots created these functions. Inspector reports {counts['all']} active "
+                "findings on them. Only an OpsyBots release can change their code."
+            ),
+            resource_type="aws:lambda:function",
+            resource_ids=names,
+            region=region,
+            evidence_query=(
+                "inspector2.list_finding_aggregations(lambda), OpsyBots' own functions"
+            ),
+            evidence_raw={
+                **{k: counts[k] for k in ("critical", "high", "medium", "all")},
+                "functions": len(names),
+            },
+            rec_summary=(
+                "Update OpsyBots to its latest release. If it is already on that release, the fix "
+                "has to come in a later one."
+                if serious
+                else "No change needed beyond keeping OpsyBots up to date."
+            ),
+            action_type="manual_review" if serious else "informational",
+            tags=["inspector", "vulnerability", "lambda", "opsybots"],
+            metadata=None if serious else {SEVERITY_CEILING_KEY: "info"},
+        )
+    ]
+
+
+def _lambda_findings(
+    region: str, functions: list[dict], layers: list[dict], own: OwnResources
+) -> list[Finding]:
     """Group vulnerable functions by shared layer, falling back to a single-function group.
 
     Counts always come from the AWS_LAMBDA_FUNCTION rows, never the LAMBDA_LAYER rows: a layer
@@ -236,13 +287,15 @@ def _lambda_findings(region: str, functions: list[dict], layers: list[dict]) -> 
     rows would undercount a function with its own stale bundled dependencies, and summing both
     would double count. The layer aggregation decides grouping only, never magnitude.
     """
+    ours = [r for r in functions if own.named(r.get("functionName"))]
+    functions = [r for r in functions if r not in ours]
     assignment = _layer_assignment(layers)
     groups: dict[str, list[dict]] = {}
     for row in functions:
         fn = row.get("functionName") or "(unknown)"
         groups.setdefault(assignment.get(fn, f"function:{fn}"), []).append(row)
 
-    out: list[Finding] = []
+    out: list[Finding] = _own_functions_finding(region, ours)
     minor_units: list[str] = []
     minor_rows: list[dict] = []
     for key, rows in sorted(groups.items()):
@@ -378,7 +431,9 @@ def _reconcile(region: str, inspector, accounted: dict[str, int]) -> Finding | N
     )
 
 
-def scan_inspector_vulnerabilities(region: str, inspector) -> list[Finding]:
+def scan_inspector_vulnerabilities(
+    region: str, inspector, own: OwnResources = OwnResources()
+) -> list[Finding]:
     try:
         status = inspector.batch_get_account_status()
     except ClientError as e:
@@ -482,7 +537,7 @@ def scan_inspector_vulnerabilities(region: str, inspector) -> list[Finding]:
     out: list[Finding] = []
     out += _repository_findings(region, repos)
     out += _ec2_findings(region, instances)
-    out += _lambda_findings(region, functions, layers)
+    out += _lambda_findings(region, functions, layers, own)
 
     accounted = sum_counts(repos + instances + functions)
     gap = _reconcile(region, inspector, accounted)

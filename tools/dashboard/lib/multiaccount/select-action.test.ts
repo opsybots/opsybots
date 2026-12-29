@@ -33,10 +33,10 @@ beforeEach(() => {
   redirect.mockImplementation(throwingRedirect);
 });
 
-describe("openFleetForAccount", () => {
+describe("openInAccount", () => {
   it("revalidates the shared app layout before redirecting, so the rail's account chip updates", async () => {
-    const { openFleetForAccount } = await import("./select-action");
-    await expect(openFleetForAccount(fd("111122223333"))).rejects.toMatchObject({
+    const { openInAccount } = await import("./select-action");
+    await expect(openInAccount(fd("111122223333"))).rejects.toMatchObject({
       digest: "NEXT_REDIRECT;push;/fleet",
     });
     expect(revalidatePath).toHaveBeenCalledWith("/", "layout");
@@ -48,12 +48,26 @@ describe("openFleetForAccount", () => {
   });
 
   it("still redirects (and revalidates) when no accountId is present", async () => {
-    const { openFleetForAccount } = await import("./select-action");
-    await expect(openFleetForAccount(new FormData())).rejects.toMatchObject({
+    const { openInAccount } = await import("./select-action");
+    await expect(openInAccount(new FormData())).rejects.toMatchObject({
       digest: "NEXT_REDIRECT;push;/fleet",
     });
     expect(revalidatePath).toHaveBeenCalledWith("/", "layout");
     expect(cookieSet).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [{ open: "findings" }, "/findings"],
+    [{ agentId: "cost-watchdog" }, "/agents/cost-watchdog"],
+    // Anything else in the form is not a place, so it cannot send the reader somewhere else.
+    [{ open: "https://example.com" }, "/fleet"],
+    [{ agentId: "../settings" }, "/fleet"],
+  ])("opens the page %o asks for", async (fields, url) => {
+    const { openInAccount } = await import("./select-action");
+    const form = fd("111122223333");
+    for (const [k, v] of Object.entries(fields)) form.append(k, v);
+    await expect(openInAccount(form)).rejects.toMatchObject({ digest: `NEXT_REDIRECT;push;${url}` });
+    expect(cookieSet).toHaveBeenCalled();
   });
 });
 

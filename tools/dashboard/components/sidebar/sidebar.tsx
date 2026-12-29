@@ -5,65 +5,46 @@ import { NavGroup } from "./nav-group";
 import { NavItem } from "./nav-item";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { ModeToggle } from "@/components/mode-toggle";
-import { WorkspaceSlot, AccountSwitcherSlot, UserMenu, ManageNav } from "@/components/sidebar-extras";
+import { WorkspaceSlot, ManageNav } from "@/components/sidebar-extras";
 import { MONITOR_ITEMS, SUPPORT_ITEM } from "@/lib/nav/config";
 
+/**
+ * Places only. What you are looking at (the AWS account) and who you are (profile, sign out) are in
+ * the top bar, so every row here is somewhere to go. The one exception is the phone drawer's foot,
+ * which holds the two view controls that do not fit in a phone's top bar.
+ */
 export function Sidebar() {
   return (
-    <div className="flex h-full flex-col gap-1 px-3 py-4">
-      <div className="flex items-center justify-between gap-2 px-2 text-sidebar-fg-strong">
-        <Brand />
-        {/* Toggles live in the desktop top bar; keep them in the mobile drawer only. */}
-        <ThemeToggle className="md:hidden" />
+    <div className="flex min-h-full flex-col">
+      {/* As tall as the top bar, so the two bottom borders are one line across the window. */}
+      <div className="flex h-16 shrink-0 items-center border-b border-sidebar-line pl-5 pr-14 md:h-14 md:pr-5">
+        <Brand>
+          {/* Holds the line's height, so the product name does not move up when the name arrives. */}
+          <Suspense fallback={<span className="h-4" />}>
+            <WorkspaceSlot />
+          </Suspense>
+        </Brand>
       </div>
 
-      <Suspense fallback={null}>
-        <div className="mt-3 px-1">
-          <WorkspaceSlot />
-        </div>
-      </Suspense>
-
-      <Suspense fallback={null}>
-        <div className="mt-1.5 px-1">
-          <AccountSwitcherSlot />
-        </div>
-      </Suspense>
-
-      <div className="mt-2 px-1 md:hidden">
-        <ModeToggle />
-      </div>
-
-      <nav className="mt-4 flex flex-col">
+      <nav aria-label="Main" className="flex flex-1 flex-col gap-6 px-3 py-3">
         <NavGroup>
           {MONITOR_ITEMS.map(({ key, ...item }) => (
             <NavItem key={key} {...item} />
           ))}
         </NavGroup>
 
-        {/* Set the account / session cluster apart from the read surfaces. */}
-        <div className="my-4 border-t border-sidebar-line" />
-
-        <div className="flex flex-col gap-3">
+        <NavGroup className="mt-auto">
           <Suspense fallback={null}>
             <ManageNav />
           </Suspense>
-          {/* Help and the identity block share ONE cluster. The gap-3 on the parent is cluster
-              separation, and Help is a single row rather than a cluster, so as a direct child it
-              took that whitespace on both sides and read as an orphan floating between Settings
-              and the user's name. */}
-          <NavGroup>
-            <NavItem
-              key={SUPPORT_ITEM.key}
-              label={SUPPORT_ITEM.label}
-              href={SUPPORT_ITEM.href}
-              icon={SUPPORT_ITEM.icon}
-            />
-            <Suspense fallback={null}>
-              <UserMenu />
-            </Suspense>
-          </NavGroup>
-        </div>
+          <NavItem label={SUPPORT_ITEM.label} href={SUPPORT_ITEM.href} icon={SUPPORT_ITEM.icon} />
+        </NavGroup>
       </nav>
+
+      <div className="flex shrink-0 items-center gap-2 border-t border-sidebar-line p-3 md:hidden">
+        <ModeToggle />
+        <ThemeToggle className="h-9 w-9" />
+      </div>
     </div>
   );
 }

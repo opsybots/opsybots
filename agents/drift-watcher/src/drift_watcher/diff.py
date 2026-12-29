@@ -93,6 +93,49 @@ def build_removed_finding(removed: list[str], region: str) -> Finding | None:
     )
 
 
+def build_own_findings(added: list[str], removed: list[str], region: str) -> list[Finding]:
+    """What appeared and disappeared among OpsyBots' own resources, whatever their types: an install
+    or an update changes many at once, for one reason."""
+    findings: list[Finding] = []
+    if added:
+        findings.append(
+            _finding(
+                finding_id=f"drift-opsybots-added-{region}",
+                title=f"{len(added)} of OpsyBots' own resources appeared in {region}",
+                description=(
+                    "OpsyBots created these resources. An install or an update adds them, and so "
+                    "does turning on an agent."
+                ),
+                ids=sorted(added),
+                region=region,
+                tags=["drift", "added", "opsybots"],
+                rec_summary=(
+                    "No change needed if somebody installed or updated OpsyBots, or turned on an "
+                    "agent. Otherwise, look in CloudTrail for who created them."
+                ),
+            )
+        )
+    if removed:
+        findings.append(
+            _finding(
+                finding_id=f"drift-opsybots-removed-{region}",
+                title=f"{len(removed)} of OpsyBots' own resources disappeared from {region}",
+                description=(
+                    "OpsyBots created these resources. An update removes what a new release no "
+                    "longer uses, and turning off an agent removes what it ran on."
+                ),
+                ids=sorted(removed),
+                region=region,
+                tags=["drift", "removed", "opsybots"],
+                rec_summary=(
+                    "No change needed if somebody updated OpsyBots or turned off an agent. "
+                    "Otherwise, look in CloudTrail for who deleted them."
+                ),
+            )
+        )
+    return findings
+
+
 def build_baseline_finding(count: int, region: str) -> Finding:
     return _finding(
         finding_id=f"drift-baseline-{region}",

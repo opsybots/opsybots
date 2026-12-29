@@ -32,7 +32,7 @@ export function NameForm({ initial }: { initial: string | null }) {
       <label htmlFor="display-name" className="block text-sm font-medium text-fg">
         Display name
       </label>
-      <p className="text-xs text-fg-muted">Shown in the sidebar and to your teammates.</p>
+      <p className="text-xs text-fg-muted">Shown in the menu at the top right, and to your teammates.</p>
       <div className="flex gap-2">
         <input
           id="display-name"

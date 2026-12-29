@@ -254,7 +254,9 @@ def _own_functions_finding(
             "day or more. AWS stops a function that reaches its timeout, and a scan that is "
             "stopped can leave older results in place."
         )
-        advice.append("If an agent's results look out of date, run it again from the dashboard.")
+        advice.append(
+            "If an agent's results look out of date, open it from the Fleet page and choose Run now."
+        )
     return [
         _candidate(
             finding_id=f"perf-lambda-throttle-timeout-opsybots-{region}",

@@ -22,9 +22,10 @@ import {
   SEVERITY_ORDER,
   acceptedOf,
   affectedTotal,
+  effectiveSeverityOf,
   isSuppressionPending,
 } from "@/lib/findings";
-import { checkNameOf, effectiveSeverityOf, findingsForPractice, rollupPractices } from "@/lib/practices";
+import { checkNameOf, findingsForPractice, rollupPractices } from "@/lib/practices";
 import { cursorOf, sliceAfter, type FindingCursor, type SlimFinding } from "@/lib/findings-slice";
 import type { LoadedAgentFull } from "@/lib/agent-runs";
 import type { OpenedAccount } from "./accounts";

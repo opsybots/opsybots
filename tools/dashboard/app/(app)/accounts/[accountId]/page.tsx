@@ -18,46 +18,81 @@ import { LATEST_ARTIFACT_VERSION } from "@/lib/onboarding/launch-url";
 import { managerAvailable } from "@/lib/fleet/manager-context";
 import { ScheduleCell } from "./schedule-cell";
 import { AgentActions } from "./agent-actions";
-import { fleetVersionSummary } from "@/lib/fleet/health";
+import { fleetVersionSummary, problemsFirst } from "@/lib/fleet/health";
 import { anyKnownBehind } from "@/lib/fleet/upgrade-notice";
+import { FOOTPRINT_TITLE } from "@/lib/footprint/title";
+import { openInAccount } from "@/lib/multiaccount/select-action";
+import { AccountHealthBadge, AccountStatusBadge } from "../account-badge";
 import { OPERATIONAL_STATUS } from "../operational-status";
 import { ROLE_RANK } from "@/lib/auth/roles";
 import type { AgentHealthRow } from "@/lib/fleet/health";
 
-const STATUS_TONE: Record<string, string> = {
-  active: "bg-emerald-500",
-  pending: "bg-amber-500",
-  tearing_down: "bg-red-500",
-  disconnecting: "bg-red-500",
-  disabled: "bg-slate-400",
-};
-
-function AccountStatusBadge({ status }: { status: string }) {
+/** One agent: what state it is in, when it last ran, when it runs, and what can be done about it. A
+ *  block on a phone and a line on a wide screen. It was a table 473px wide, so on a phone every Run
+ *  now and Pause button was off the edge. */
+function AgentRow({
+  row,
+  accountId,
+  oddVersion,
+  canEdit,
+  managerAvailable,
+}: {
+  row: AgentHealthRow;
+  accountId: string;
+  /** Its version, when most of the agents run another. */
+  oddVersion: string | null;
+  canEdit: boolean;
+  managerAvailable: boolean;
+}) {
+  const status = OPERATIONAL_STATUS[row.operational];
   return (
-    <span className="inline-flex items-center gap-1.5 rounded-full border border-line px-2 py-0.5 text-xs font-medium text-fg-muted">
-      <span className={`h-1.5 w-1.5 rounded-full ${STATUS_TONE[status] ?? "bg-slate-400"}`} aria-hidden />
-      {status}
-    </span>
-  );
-}
-
-/** Last-scan cell. One run per agent: nothing is split by tier any more (#359). */
-function LastScanCell({ row }: { row: AgentHealthRow }) {
-  return (
-    <>
-      {row.lastRunLabel}
-      {row.lastError ? <span className="text-status-risk"> · {row.lastError}</span> : null}
-    </>
-  );
-}
-
-function AgentStatusCell({ row }: { row: AgentHealthRow }) {
-  const s = OPERATIONAL_STATUS[row.operational];
-  return (
-    <span className="inline-flex items-center gap-1.5 whitespace-nowrap text-fg-muted">
-      <span className={`h-1.5 w-1.5 rounded-full ${s.dot}`} aria-hidden />
-      {s.label}
-    </span>
+    <li className="flex flex-wrap gap-x-4 gap-y-1.5 px-4 py-3 text-sm lg:grid lg:grid-cols-[minmax(0,1.2fr)_minmax(0,1.3fr)_7.5rem_minmax(0,1.1fr)_9.5rem] lg:items-center">
+      <div className="flex w-full min-w-0 flex-wrap items-baseline gap-x-1.5 lg:w-auto">
+        {/* The agent page shows whichever account is selected, so opening it from here selects this
+            one. It holds what a run could not check, and why. */}
+        <form action={openInAccount}>
+          <input type="hidden" name="accountId" value={accountId} />
+          <input type="hidden" name="agentId" value={row.agentId} />
+          <button type="submit" className="py-0.5 text-left font-medium text-fg hover:underline">
+            {row.displayName}
+          </button>
+        </form>
+        {oddVersion ? (
+          <span className="rounded-sm bg-surface-2 px-1 font-mono text-[0.6875rem] text-fg-muted">
+            {oddVersion}
+          </span>
+        ) : null}
+      </div>
+      <span className="flex items-baseline gap-1.5 text-fg-muted">
+        <span className={`h-1.5 w-1.5 shrink-0 -translate-y-0.5 rounded-full ${status.dot}`} aria-hidden />
+        {status.label}
+      </span>
+      <span className="whitespace-nowrap text-fg-muted">
+        {row.lastRunAgeMs === null ? "Never run" : `Ran ${row.lastRunLabel}`}
+      </span>
+      <div className="w-full lg:w-auto">
+        <ScheduleCell
+          accountId={accountId}
+          agentId={row.agentId}
+          agentName={row.displayName}
+          rules={row.rules}
+          canEdit={canEdit && row.deployed}
+          managerAvailable={managerAvailable}
+        />
+      </div>
+      {row.deployed && canEdit ? (
+        <AgentActions
+          accountId={accountId}
+          agentId={row.agentId}
+          agentName={row.displayName}
+          paused={row.paused}
+          managerAvailable={managerAvailable}
+        />
+      ) : null}
+      {row.lastError ? (
+        <p className="line-clamp-2 w-full break-words text-xs text-fg-muted lg:col-span-full">{row.lastError}</p>
+      ) : null}
+    </li>
   );
 }
 
@@ -146,26 +181,27 @@ export default async function AccountDetailPage({
       <div className="space-y-2">
         <Link
           href="/accounts"
-          className="inline-flex items-center gap-1 text-xs font-medium text-fg-muted hover:text-fg"
+          className="inline-flex items-center gap-1 py-1 text-xs font-medium text-fg-muted hover:text-fg"
         >
           ← AWS Connections
         </Link>
         <div className="flex flex-wrap items-center gap-2.5">
-          <h1 className="text-lg font-semibold text-fg">{summary.label}</h1>
-          <code className="rounded-sm bg-surface-2 px-1.5 py-0.5 text-xs text-fg-muted">
-            {summary.accountId}
-          </code>
-          <AccountStatusBadge status={summary.status} />
+          <h2 className="text-lg font-semibold text-fg">{summary.label}</h2>
+          {health ? <AccountHealthBadge badge={health.badge} /> : <AccountStatusBadge status={summary.status} />}
+        </div>
+        <p className="flex flex-wrap items-baseline gap-x-4 gap-y-1 text-sm text-fg-muted">
+          <span>
+            <code className="text-xs">{summary.accountId}</code> · {summary.region}
+          </span>
           {isAdmin ? (
             <Link
               href={`/accounts/${accountId}/footprint`}
-              className="text-xs font-medium text-fg-muted underline hover:text-fg"
+              className="py-1 text-xs font-medium text-accent-text hover:underline"
             >
-              What we have in this account
+              {FOOTPRINT_TITLE} <span aria-hidden>→</span>
             </Link>
           ) : null}
-        </div>
-        <p className="text-sm text-fg-muted">{summary.region}</p>
+        </p>
       </div>
 
       {health?.inference ? (
@@ -187,66 +223,28 @@ export default async function AccountDetailPage({
           health.rows.length === 0 ? (
             <p className="text-sm text-fg-muted">No agents discovered for this account.</p>
           ) : (
-            <div className="overflow-x-auto rounded-xl border border-line bg-surface shadow-xs">
-              <table className="w-full text-sm">
-                <thead>
-                  <tr className="border-b border-line-subtle bg-surface-2 text-left text-xs font-medium text-fg-muted">
-                    <th scope="col" className="px-4 py-2.5">Agent</th>
-                    <th scope="col" className="px-3 py-2.5">Status</th>
-                    <th scope="col" className="px-3 py-2.5">Last scan</th>
-                    <th scope="col" className="px-3 py-2.5">Schedule</th>
-                    <th scope="col" className="px-3 py-2.5">Actions</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {health.rows.map((r) => (
-                    <tr key={r.agentId} className="border-t border-line-subtle align-top">
-                      <td className="px-4 py-3 font-medium text-fg">
-                        {r.displayName}
-                        {fleet?.mixed && fleet.exceptions.includes(r.agentId) ? (
-                          <span className="ml-1.5 rounded-sm bg-surface-2 px-1 font-mono text-[0.625rem] text-fg-muted">
-                            {r.artifactVersion ?? "unknown"}
-                          </span>
-                        ) : null}
-                      </td>
-                      <td className="px-3 py-3">
-                        <AgentStatusCell row={r} />
-                      </td>
-                      <td className="px-3 py-3 text-fg-muted">
-                        <LastScanCell row={r} />
-                      </td>
-                      <td className="px-3 py-3">
-                        <ScheduleCell
-                          accountId={summary.accountId}
-                          agentId={r.agentId}
-                          rules={r.rules}
-                          canEdit={canEdit && r.deployed}
-                          managerAvailable={canManage}
-                        />
-                      </td>
-                      <td className="px-3 py-3">
-                        {r.deployed && canEdit ? (
-                          <AgentActions
-                            accountId={summary.accountId}
-                            agentId={r.agentId}
-                            paused={r.paused}
-                            managerAvailable={canManage}
-                          />
-                        ) : (
-                          <span className="text-fg-muted">—</span>
-                        )}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+            <ul className="divide-y divide-line-subtle rounded-xl border border-line bg-surface shadow-xs">
+              {problemsFirst(health.rows).map((r) => (
+                <AgentRow
+                  key={r.agentId}
+                  row={r}
+                  accountId={summary.accountId}
+                  oddVersion={
+                    fleet?.mixed && fleet.exceptions.includes(r.agentId)
+                      ? (r.artifactVersion ?? "unknown")
+                      : null
+                  }
+                  canEdit={canEdit}
+                  managerAvailable={canManage ?? false}
+                />
+              ))}
+            </ul>
           )
         ) : (
           <p className="text-sm text-fg-muted">
             {summary.status === "tearing_down"
               ? "Teardown in progress. Finish deleting the stack below, then Recheck."
-              : "This account is not active; agent health is unavailable."}
+              : "This account isn't connected, so its agents can't be read."}
           </p>
         )}
       </section>

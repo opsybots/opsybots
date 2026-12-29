@@ -3,11 +3,55 @@ from __future__ import annotations
 
 from datetime import date, datetime, timezone
 
+from opsybots_agents.own_resources import OwnResources
 from opsybots_agents.schema import Finding
 
 from ..eol_tables import LAMBDA_RUNTIME_DEPRECATION
 from ..severity import base_severity
-from ._common import _candidate, signals_for
+from ._common import _candidate, own_deadline, signals_for
+
+
+def _own_functions_finding(
+    region: str, rt: str, dep: date, days_until: int, versions_by_function: dict[str, list[str]]
+) -> list[Finding]:
+    """OpsyBots' own functions on this runtime. A release moves them, never the customer."""
+    if not versions_by_function:
+        return []
+    names = sorted(versions_by_function)
+    past = days_until <= 0
+    graded = own_deadline(days_until)
+    return [
+        _candidate(
+            **{**graded, "metadata": {**graded["metadata"], "eol_date": dep.isoformat()}},
+            finding_id=f"sun-lambda-runtime-opsybots-{rt}-{region}",
+            title=(
+                f"{len(names)} of OpsyBots' own Lambda functions "
+                f"{'runs' if len(names) == 1 else 'run'} on {rt} in {region}, which AWS "
+                f"{'deprecated' if past else 'deprecates'} on {dep.isoformat()}"
+            ),
+            description=(
+                "OpsyBots created these functions, and its releases move them to newer runtimes. "
+                + (
+                    "That date has passed, so AWS may no longer patch the runtime they use."
+                    if past
+                    else "Nothing changes for them before that date."
+                )
+            ),
+            resource_type="aws:lambda:function",
+            resource_ids=names,
+            region=region,
+            evidence_query=(
+                "lambda.list_functions(FunctionVersion=ALL) filter Runtime in deprecated-runtime "
+                "table, OpsyBots' own functions"
+            ),
+            evidence_raw={
+                "runtime": rt,
+                "deprecation_date": dep.isoformat(),
+                "versions_by_function": versions_by_function,
+            },
+            tags=["lambda", "runtime", "end-of-support", "opsybots"],
+        )
+    ]
 
 
 def scan_lambda_runtimes(
@@ -15,6 +59,7 @@ def scan_lambda_runtimes(
     lambda_client,
     now: date | None = None,
     table: dict | None = None,
+    own: OwnResources = OwnResources(),
 ) -> list[Finding]:
     """Lambda functions on a deprecated (or soon-to-be-deprecated) runtime, grouped by runtime."""
     now = now or datetime.now(timezone.utc).date()
@@ -40,11 +85,16 @@ def scan_lambda_runtimes(
 
     out: list[Finding] = []
     for rt, by_function in sorted(by_runtime.items()):
-        names = sorted(by_function)
-        versions_by_function = {n: sorted(set(by_function[n])) for n in names}
-        version_count = sum(len(v) for v in versions_by_function.values())
         dep = table[rt]
         days_until = (dep - now).days
+        versions = {n: sorted(set(v)) for n, v in sorted(by_function.items())}
+        ours = {n: v for n, v in versions.items() if own.named(n)}
+        out += _own_functions_finding(region, rt, dep, days_until, ours)
+        versions_by_function = {n: v for n, v in versions.items() if n not in ours}
+        if not versions_by_function:
+            continue
+        names = list(versions_by_function)
+        version_count = sum(len(v) for v in versions_by_function.values())
         forced = True  # a deprecated runtime blocks code updates on AWS's schedule
         past = days_until <= 0
         # Only worth saying when versions outnumber functions; otherwise it restates the count.

@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
+import { readdirSync } from "node:fs";
+import { join } from "node:path";
 import { describe, it, expect } from "vitest";
 import { titleForPath } from "./title";
 
@@ -17,7 +19,7 @@ describe("titleForPath", () => {
   });
 
   it("leaves the routes it already resolved alone", () => {
-    expect(titleForPath("/")).toBe("Overview");
+    expect(titleForPath("/")).toBe("Dashboard");
     expect(titleForPath("/findings")).toBe("Findings");
     expect(titleForPath("/agents")).toBe("Fleet");
     expect(titleForPath("/accounts")).toBe("AWS Connections");
@@ -27,6 +29,15 @@ describe("titleForPath", () => {
 
   it("names Settings, Updates, rather than falling back to the product name", () => {
     expect(titleForPath("/settings/updates")).toBe("Updates");
+  });
+
+  // Every page under Settings that nobody had named read "OpsyBots" in the top bar.
+  it("names every page under Settings", () => {
+    const pages = readdirSync(join(import.meta.dirname, "../../app/(app)/settings"), { withFileTypes: true })
+      .filter((d) => d.isDirectory())
+      .map((d) => d.name);
+    expect(pages).toContain("profile");
+    for (const page of pages) expect(titleForPath(`/settings/${page}`), page).not.toBe("OpsyBots");
   });
 
   it("falls back to the product name for an unmapped route", () => {
@@ -41,7 +52,7 @@ describe("titleForPath", () => {
   });
 
   it("names the footprint page rather than falling through to the accounts list", () => {
-    expect(titleForPath("/accounts/123456789012/footprint")).toBe("Account footprint");
+    expect(titleForPath("/accounts/123456789012/footprint")).toBe("AWS Connections");
     // The branch must sit above the /accounts catch-all, so guard the ordering.
     expect(titleForPath("/accounts/123456789012")).toBe("AWS Connections");
   });

@@ -10,6 +10,7 @@ from ulid import ULID
 from opsybots_agents import inference
 from opsybots_agents import output_contract
 from opsybots_agents import suppressions as suppressions_module
+from opsybots_agents.own_resources import OwnResources
 from opsybots_agents.scanning import (
     PlannedScan,
     ScannerResult,
@@ -36,7 +37,10 @@ from . import scanners
 UTC = timezone.utc
 
 
-def _build_plan(region: str, session: boto3.Session) -> list[PlannedScan]:
+def _build_plan(
+    region: str, session: boto3.Session, account_id: str | None = None
+) -> list[PlannedScan]:
+    own = OwnResources.from_env(account_id)
     lambda_client = session.client("lambda", region_name=region)
     rds = session.client("rds", region_name=region)
     eks = session.client("eks", region_name=region)
@@ -49,7 +53,7 @@ def _build_plan(region: str, session: boto3.Session) -> list[PlannedScan]:
         PlannedScan(
             "lambda_runtimes",
             "runtime",
-            lambda: scanners.scan_lambda_runtimes(region, lambda_client),
+            lambda: scanners.scan_lambda_runtimes(region, lambda_client, own=own),
         ),
         PlannedScan("rds_engine_eol", "engine", lambda: scanners.scan_rds_engine_eol(region, rds)),
         PlannedScan(
@@ -99,7 +103,7 @@ def _build_plan(region: str, session: boto3.Session) -> list[PlannedScan]:
             PlannedScan(
                 "aws_health_deprecations",
                 "maintenance",
-                lambda: scanners.scan_aws_health_deprecations(health),
+                lambda: scanners.scan_aws_health_deprecations(health, own=own),
             )
         )
     return plan
@@ -115,7 +119,7 @@ def run_region(
 ) -> tuple[AgentRun, list[ScannerResult]]:
     started = datetime.now(UTC)
     session = session or boto3.Session(region_name=region)
-    plan = _build_plan(region, session)
+    plan = _build_plan(region, session, account_id=account_id)
     results = [run_scan(s) for s in plan]
     candidates: list[Finding] = [f for r in results for f in r.findings]
     candidates = _fold_health_duplicates(candidates)
@@ -250,6 +254,13 @@ _HEALTH_OWNED_ELSEWHERE = {
 }
 
 
+def _subject(f: Finding, prefix: str) -> tuple[str, bool]:
+    """What a finding is about: a lens, and whether its functions are OpsyBots' own. AWS Health also
+    names functions in Regions this run did not list, so a notice about the customer's must never
+    disappear into the finding about ours."""
+    return prefix, "opsybots" in f.tags
+
+
 def _fold_health_duplicates(candidates: list[Finding]) -> list[Finding]:
     """Drop a Health finding when another lens already reports the same deprecation.
 
@@ -266,23 +277,23 @@ def _fold_health_duplicates(candidates: list[Finding]) -> list[Finding]:
     date matches no owning finding, is left alone: this may only ever collapse a pair it can
     prove is a pair.
     """
-    owning_dates: dict[str, set[str]] = {}
+    owning_dates: dict[tuple[str, bool], set[str]] = {}
     for f in candidates:
         eol = (f.metadata or {}).get("eol_date")
         if not eol:
             continue
         for prefix in set(_HEALTH_OWNED_ELSEWHERE.values()):
             if f.finding_id.startswith(prefix):
-                owning_dates.setdefault(prefix, set()).add(eol)
+                owning_dates.setdefault(_subject(f, prefix), set()).add(eol)
 
     kept: list[Finding] = []
-    folded: dict[str, tuple[str, str]] = {}  # prefix -> (event code, eol_date)
+    folded: dict[tuple[str, bool], tuple[str, str]] = {}  # subject -> (event code, eol_date)
     for f in candidates:
         md = f.metadata or {}
         prefix = _HEALTH_OWNED_ELSEWHERE.get(md.get("event_type_code") or "")
         eol = md.get("eol_date")
-        if prefix and eol and eol in owning_dates.get(prefix, set()):
-            folded[prefix] = (md["event_type_code"], eol)
+        if prefix and eol and eol in owning_dates.get(_subject(f, prefix), set()):
+            folded[_subject(f, prefix)] = (md["event_type_code"], eol)
             continue
         kept.append(f)
 
@@ -293,7 +304,11 @@ def _fold_health_duplicates(candidates: list[Finding]) -> list[Finding]:
     for f in kept:
         eol = (f.metadata or {}).get("eol_date")
         stamp = next(
-            (v for prefix, v in folded.items() if f.finding_id.startswith(prefix) and eol == v[1]),
+            (
+                v
+                for (prefix, own), v in folded.items()
+                if f.finding_id.startswith(prefix) and ("opsybots" in f.tags) is own and eol == v[1]
+            ),
             None,
         )
         if stamp is None:

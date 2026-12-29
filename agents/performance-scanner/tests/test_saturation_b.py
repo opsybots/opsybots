@@ -131,7 +131,7 @@ def test_opsybots_own_slow_function_says_only_that():
     assert "AWS stops a function that reaches its timeout" in f.description
     assert "at once" not in f.description
     assert f.recommendation.summary == (
-        "If an agent's results look out of date, run it again from the dashboard."
+        "If an agent's results look out of date, open it from the Fleet page and choose Run now."
     )
 
 

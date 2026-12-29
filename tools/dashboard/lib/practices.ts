@@ -9,7 +9,7 @@ import type { PillarId } from "@/lib/pillars";
 import { PILLARS } from "@/lib/pillars";
 import { OVERVIEW_PILLAR_ORDER } from "@/lib/pillar-cards";
 import { PRACTICES, type GeneratedPractice } from "@/lib/practices.generated";
-import { SEVERITY_ORDER } from "@/lib/findings";
+import { SEVERITY_ORDER, effectiveSeverityOf } from "@/lib/findings";
 
 export const CHECK_TAG_PREFIX = "check:";
 
@@ -251,8 +251,9 @@ export function summarizePractices(rows: PracticeRow[]): PracticeCounts {
   return counts;
 }
 
-// Gaps first. A checklist that makes you scroll past forty green ticks to reach three reds is a
-// worse product than a list of three reds.
+// Gaps first, the worst of them at the top. A checklist that makes you scroll past forty green
+// ticks to reach three reds is a worse product than a list of three reds, and in alphabetical order
+// a pillar's one HIGH gap could sit under its LOW ones.
 const SORT_RANK: Record<PracticeStatus, number> = {
   gap: 0,
   not_verified: 1,
@@ -261,11 +262,23 @@ const SORT_RANK: Record<PracticeStatus, number> = {
   not_checked: 4,
 };
 
+/** Worst first. A gap whose checks reported no severity sorts after every graded one. */
+function severityRank(row: PracticeRow): number {
+  if (row.status !== "gap") return 0;
+  const worst = gapEvidence(row).worstSeverity;
+  return worst === null ? SEVERITY_ORDER.length : SEVERITY_ORDER.indexOf(worst);
+}
+
 export function groupPracticesByPillar(rows: PracticeRow[]): PracticeGroup[] {
   return OVERVIEW_PILLAR_ORDER.map((pillarId) => {
     const inPillar = rows
       .filter((r) => r.pillarId === pillarId)
-      .sort((a, b) => SORT_RANK[a.status] - SORT_RANK[b.status] || a.label.localeCompare(b.label));
+      .sort(
+        (a, b) =>
+          SORT_RANK[a.status] - SORT_RANK[b.status] ||
+          severityRank(a) - severityRank(b) ||
+          a.label.localeCompare(b.label),
+      );
     return {
       pillarId,
       label: PILLAR_LABEL[pillarId] ?? pillarId,
@@ -293,37 +306,6 @@ export function agentRegionKey(agentId: string, region: string): string {
 
 function isSuppressed(f: Finding): boolean {
   return (f.metadata as Record<string, unknown> | null | undefined)?.suppressed === true;
-}
-
-/**
- * The severity this finding would carry if nothing had been suppressed.
- *
- * An `ack` suppression coerces the STORED severity down to "info" and records what it was under
- * `metadata.suppression.original_severity` (see `suppressions.py`'s `apply`); the display-time
- * overlay rewrites only the amount and the `suppressed` / `partially_suppressed` /
- * `suppression_pending` flags and spreads the rest of `metadata` through, so that record is still
- * here to read. A `drop` suppression removes the finding outright and a `partial` one leaves
- * severity alone, so neither writes the key.
- *
- * Reading the stored severity alone would therefore treat every ack-suppressed finding as info and
- * break the accepted-back-to-gap transition on a DELETED suppression, which is the one case where
- * the stored severity is a lie the overlay cannot correct.
- *
- * A value that is not one of the five severities cannot occur from the agent, and if it somehow
- * did it reads as actionable, which can only produce a gap. Nothing here can invent a green tick.
- *
- * THE KEY THIS READS IS PINNED AGENT-SIDE, and it has to be: nothing in this repo's TypeScript can
- * see a Python refactor rename it, and the resulting failure is a silent false green rather than an
- * error. `shared/opsybots_agents/tests/test_suppressions_load.py` asserts the exact key names the
- * ack branch writes, and says why. Change either side and change both.
- */
-export function effectiveSeverityOf(f: Finding): string {
-  const suppression = (f.metadata as Record<string, unknown> | null | undefined)?.suppression as
-    | Record<string, unknown>
-    | null
-    | undefined;
-  const original = suppression?.original_severity;
-  return typeof original === "string" ? original : f.severity;
 }
 
 /**

@@ -2,7 +2,7 @@
 import Link from "next/link";
 import { resolveTenant } from "@/lib/tenancy/current-tenant";
 import { ROLE_RANK } from "@/lib/auth/roles";
-import { getAccountsRepo } from "@/lib/tenancy/accounts-repo";
+import { getAccountsRepo, type AccountSummary } from "@/lib/tenancy/accounts-repo";
 import { healthForActive } from "@/lib/fleet/account-health";
 import { AccountActions } from "./account-actions";
 import { AccountSummaryCard } from "./account-summary-card";
@@ -33,25 +33,25 @@ export default async function AccountsPage() {
           <h2 className="text-base font-semibold text-fg">Your AWS accounts</h2>
           <p className="max-w-prose text-sm text-fg-muted">
             {canManage
-              ? "Each connected account runs the agent fleet in your AWS account. Open one to review agent health, run scans on demand, adjust schedules, upgrade, reconfigure the agents and scan regions, or disconnect it."
-              : "Each connected account runs the agent fleet in your AWS account. Each card below summarizes one account and where to go for more detail."}
+              ? "Each account runs its own agents. Open one to run a scan, change a schedule or disconnect it."
+              : "Each account runs its own agents."}
           </p>
         </div>
         {isAdmin ? (
           <Link
             href="/accounts/connect"
-            className="shrink-0 self-start rounded-sm bg-accent px-3 py-2 text-sm font-medium text-accent-fg transition-colors hover:bg-accent/90 sm:self-auto"
+            className="shrink-0 self-start rounded-md bg-accent px-3 py-1.5 text-sm font-medium text-accent-fg transition-colors hover:bg-accent/90 sm:self-auto"
           >
-            + Connect account
+            Connect account
           </Link>
         ) : null}
       </header>
 
       {pending.length > 0 ? (
         <section className="space-y-2">
-          <h2 className="text-sm font-medium text-fg-muted">Connecting…</h2>
+          <h2 className="text-sm font-medium text-fg-muted">Connecting</h2>
           {pending.map((a) => (
-            <div key={a.accountId} className="flex items-center justify-between gap-4 rounded-lg border border-line bg-surface px-4 py-3 text-sm">
+            <div key={a.accountId} className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 rounded-xl border border-line bg-surface px-4 py-3 text-sm">
               <span>
                 {a.label} <code className="text-xs text-fg-muted">{a.accountId}</code>
               </span>
@@ -85,41 +85,32 @@ export default async function AccountsPage() {
         )}
       </section>
 
-      {removing.length > 0 ? (
-        <section className="space-y-2">
-          <h2 className="text-sm font-medium text-fg-muted">Removing…</h2>
-          {removing.map((a) => (
-            <Link
-              key={a.accountId}
-              href={`/accounts/${a.accountId}`}
-              className="flex items-center justify-between rounded-sm border border-red-200 px-3 py-2 text-sm hover:bg-red-50"
-            >
-              <span>
-                {a.label} <code className="text-xs text-fg-muted">{a.accountId}</code>
-              </span>
-              <span className="text-xs text-red-600">tearing down →</span>
-            </Link>
-          ))}
-        </section>
-      ) : null}
-
-      {disconnecting.length > 0 ? (
-        <section className="space-y-2">
-          <h2 className="text-sm font-medium text-fg-muted">Disconnecting…</h2>
-          {disconnecting.map((a) => (
-            <Link
-              key={a.accountId}
-              href={`/accounts/${a.accountId}`}
-              className="flex items-center justify-between rounded-sm border border-red-200 px-3 py-2 text-sm hover:bg-red-50"
-            >
-              <span>
-                {a.label} <code className="text-xs text-fg-muted">{a.accountId}</code>
-              </span>
-              <span className="text-xs text-red-600">Disconnecting… →</span>
-            </Link>
-          ))}
-        </section>
-      ) : null}
+      <Leaving title="Tearing down" accounts={removing} />
+      <Leaving title="Disconnecting" accounts={disconnecting} />
     </div>
+  );
+}
+
+/** Accounts on their way out. Each opens the page that finishes it. */
+function Leaving({ title, accounts }: { title: string; accounts: AccountSummary[] }) {
+  if (accounts.length === 0) return null;
+  return (
+    <section className="space-y-2">
+      <h2 className="text-sm font-medium text-fg-muted">{title}</h2>
+      {accounts.map((a) => (
+        <Link
+          key={a.accountId}
+          href={`/accounts/${a.accountId}`}
+          className="flex items-center justify-between gap-4 rounded-xl border border-red-300 bg-surface px-4 py-3 text-sm transition-colors hover:bg-surface-2 dark:border-red-900/60"
+        >
+          <span className="min-w-0">
+            {a.label} <code className="text-xs text-fg-muted">{a.accountId}</code>
+          </span>
+          <span className="shrink-0 text-xs font-medium text-red-700 dark:text-red-300">
+            Finish or cancel <span aria-hidden>→</span>
+          </span>
+        </Link>
+      ))}
+    </section>
   );
 }

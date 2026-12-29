@@ -6,7 +6,7 @@ import { z } from "zod";
 export const DisplayName = z.string().trim().min(1).max(80);
 
 /**
- * The single letter shown in the rail's identity avatar.
+ * The single letter shown in the top bar's user menu button.
  *
  * Splits by CODE POINT, not by UTF-16 unit: `"..."[0]` on a name starting with an astral
  * character (an emoji, or any character outside the BMP) yields half a surrogate pair, which

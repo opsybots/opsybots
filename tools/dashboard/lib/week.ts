@@ -12,6 +12,12 @@ export function weekStartOf(date: Date): string {
   return monday.toISOString().slice(0, 10);
 }
 
+/** True for a real date that is a Monday, which is what every week key is. */
+export function isWeekStart(day: string): boolean {
+  const date = new Date(`${day}T00:00:00Z`);
+  return !Number.isNaN(date.getTime()) && weekStartOf(date) === day;
+}
+
 /** A human week label from a week-anchor "YYYY-MM-DD", e.g. "Week of June 15". No em dashes. */
 export function weekLabelOf(weekStart: string): string {
   const d = new Date(`${weekStart}T00:00:00Z`);

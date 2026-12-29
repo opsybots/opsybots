@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { describe, it, expect } from "vitest";
-import { buildScheduleView, slackChannelNames } from "./schedule-hub";
+import { agentScheduleLines, buildScheduleView, slackChannelNames } from "./schedule-hub";
 import type { AgentHealthRow } from "@/lib/fleet/health";
 import type { SlackChannel } from "@/lib/tenancy/slack-channels-repo";
 
@@ -15,15 +15,12 @@ function row(over: Partial<AgentHealthRow> = {}): AgentHealthRow {
 }
 
 describe("buildScheduleView", () => {
-  it("maps agent health rows to name/cadence/lastRun and carries the accountId", () => {
+  it("says when the agents run and carries the accountId", () => {
     const v = buildScheduleView({
       health: [row(), row({ displayName: "Drift Watcher", scheduleSummary: "daily", lastRunLabel: "5h ago" })],
       accountId: "111122223333", emailConfigured: true, emailSubscribed: true, slackChannels: [], isAdmin: true,
     });
-    expect(v.agents).toEqual([
-      { name: "Cost Watchdog", cadence: "weekly (Mon)", lastRun: "2d ago" },
-      { name: "Drift Watcher", cadence: "daily", lastRun: "5h ago" },
-    ]);
+    expect(v.agentLines).toEqual(["Cost Watchdog runs weekly (Mon)", "Drift Watcher runs daily"]);
     expect(v.agentsAvailable).toBe(true);
     expect(v.accountId).toBe("111122223333");
     expect(v.report.cadence).toBe("every Monday");
@@ -31,7 +28,7 @@ describe("buildScheduleView", () => {
   it("marks agents unavailable when health is null (no reachable account) or empty", () => {
     for (const health of [null, [] as AgentHealthRow[]]) {
       const v = buildScheduleView({ health, accountId: null, emailConfigured: true, emailSubscribed: false, slackChannels: [], isAdmin: false });
-      expect(v.agents).toEqual([]);
+      expect(v.agentLines).toEqual([]);
       expect(v.agentsAvailable).toBe(false);
     }
   });
@@ -54,6 +51,51 @@ describe("buildScheduleView", () => {
   it("hides Slack from anyone but an admin, and with no connected account", () => {
     expect(buildScheduleView({ health: null, accountId: "111122223333", emailConfigured: true, emailSubscribed: false, slackChannels: ["MSP internal"], isAdmin: false }).delivery.slack).toBe("hidden");
     expect(buildScheduleView({ health: null, accountId: null, emailConfigured: true, emailSubscribed: false, slackChannels: ["MSP internal"], isAdmin: true }).delivery.slack).toBe("hidden");
+  });
+});
+
+describe("agentScheduleLines", () => {
+  const rows = (n: number, over: Partial<AgentHealthRow> = {}) =>
+    Array.from({ length: n }, (_, i) => row({ displayName: `Agent ${i + 1}`, ...over }));
+
+  it("is one line when every agent shares a schedule", () => {
+    expect(agentScheduleLines(rows(10))).toEqual(["All 10 agents run weekly (Mon)"]);
+  });
+
+  it("names the exceptions first and counts the rest", () => {
+    expect(
+      agentScheduleLines([
+        ...rows(7),
+        row({ displayName: "IAM Auditor", scheduleSummary: "daily" }),
+        row({ displayName: "Threat Digest", scheduleSummary: "daily" }),
+        row({ displayName: "Cost Watchdog", scheduleSummary: "monthly" }),
+      ]),
+    ).toEqual([
+      "Cost Watchdog runs monthly",
+      "IAM Auditor and Threat Digest run daily",
+      "The other 7 agents run weekly (Mon)",
+    ]);
+  });
+
+  it("names every agent when there are only a few", () => {
+    expect(agentScheduleLines(rows(3))).toEqual(["Agent 1, Agent 2 and Agent 3 run weekly (Mon)"]);
+  });
+
+  // Its rules are still there but disabled, and scheduleSummary describes one of them.
+  it("never gives a paused agent the schedule it will not run on", () => {
+    const lines = agentScheduleLines([...rows(4), row({ displayName: "Drift Watcher", paused: true })]);
+    expect(lines).toEqual(["Drift Watcher is paused", "The other 4 agents run weekly (Mon)"]);
+  });
+
+  it("says when an agent has no schedule", () => {
+    expect(agentScheduleLines([row({ scheduleSummary: "no schedule" })])).toEqual(["Cost Watchdog has no schedule"]);
+    expect(agentScheduleLines(rows(5, { scheduleSummary: "no schedule" }))).toEqual(["All 5 agents have no schedule"]);
+  });
+
+  it("prints a cron expression it cannot phrase exactly as given", () => {
+    expect(agentScheduleLines([row({ scheduleSummary: "cron(0 6 ? * MON#2 *)" })])).toEqual([
+      "Cost Watchdog runs cron(0 6 ? * MON#2 *)",
+    ]);
   });
 });
 

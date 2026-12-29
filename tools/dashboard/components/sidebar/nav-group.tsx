@@ -1,14 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
+import { cn } from "@/lib/utils";
+
 /**
- * One rail cluster. Rows sit tight inside it (gap-0.5) while the parent's gap-3 separates one
- * cluster from the next, so the whitespace alone carries the grouping.
- *
- * It used to render a small-caps heading ("MONITOR", "PLATFORM", "MANAGE"). Those were removed:
- * five obvious destinations do not need to be told they are things you monitor, and the headings
- * cost a row of vertical space each on a rail that is otherwise dense. The component stays rather
- * than being inlined, because it is the single definition of the intra-cluster gap and three call
- * sites depend on that spacing matching.
+ * One rail cluster. The rail has two, the pages you read at the top and the places you manage at
+ * the bottom, and the space between them is the whole grouping: neither has a heading, because a
+ * handful of obvious destinations do not need to be told what they are. The component is the single
+ * definition of the gap inside a cluster.
  */
-export function NavGroup({ children }: { children: React.ReactNode }) {
-  return <div className="flex flex-col gap-0.5">{children}</div>;
+export function NavGroup({ children, className }: { children: React.ReactNode; className?: string }) {
+  return <div className={cn("flex flex-col gap-0.5", className)}>{children}</div>;
 }

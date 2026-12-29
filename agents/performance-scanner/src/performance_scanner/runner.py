@@ -102,7 +102,9 @@ def _build_plan(region: str, session, account_id: str | None = None) -> list[Pla
         PlannedScan(
             "compute_optimizer_underprovisioned",
             "rightsizing",
-            lambda: scanners.scan_compute_optimizer_underprovisioned(region, compute_optimizer),
+            lambda: scanners.scan_compute_optimizer_underprovisioned(
+                region, compute_optimizer, own
+            ),
         ),
     ]
     if region == "us-east-1":

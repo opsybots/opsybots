@@ -37,6 +37,8 @@ interface FilterBarProps {
   region?: string;
   severity?: string;
   showSuppressed?: boolean;
+  showInfo?: boolean;
+  infoCount?: number;
 }
 const filterBarCalls: FilterBarProps[] = [];
 vi.mock("@/components/findings/findings-filter-bar", () => ({
@@ -50,7 +52,8 @@ const { truncationNotice, loadMoreAndApply, resyncLoadedRows, FindingsExplorer }
   "@/components/findings/findings-explorer"
 );
 import { loadMoreFindings } from "@/app/(app)/findings/actions";
-import type { FilterHistogram } from "@/lib/findings-histogram";
+import { buildHistogram, type FilterHistogram } from "@/lib/findings-histogram";
+import type { AggregatedFinding } from "@/lib/all-findings";
 import { cursorOf, type SlimFinding } from "@/lib/findings-slice";
 import type { Severity } from "@/lib/schema/findings";
 
@@ -58,9 +61,9 @@ const h: FilterHistogram = {
   agents: ["threat-scanner"],
   regions: ["us-east-1"],
   cells: [
-    { a: 0, r: 0, s: "critical", sup: false, at: "manual_review", n: 10 },
-    { a: 0, r: 0, s: "high", sup: false, at: "manual_review", n: 40 },
-    { a: 0, r: 0, s: "low", sup: false, at: "manual_review", n: 1190 },
+    { a: 0, r: 0, s: "critical", sup: false, at: "manual_review", info: false, n: 10 },
+    { a: 0, r: 0, s: "high", sup: false, at: "manual_review", info: false, n: 40 },
+    { a: 0, r: 0, s: "low", sup: false, at: "manual_review", info: false, n: 1190 },
   ],
 };
 
@@ -71,9 +74,9 @@ const hSuppressed: FilterHistogram = {
   agents: ["threat-scanner"],
   regions: ["us-east-1"],
   cells: [
-    { a: 0, r: 0, s: "critical", sup: false, at: "manual_review", n: 8 },
-    { a: 0, r: 0, s: "critical", sup: true, at: "manual_review", n: 2 },
-    { a: 0, r: 0, s: "high", sup: false, at: "manual_review", n: 40 },
+    { a: 0, r: 0, s: "critical", sup: false, at: "manual_review", info: false, n: 8 },
+    { a: 0, r: 0, s: "critical", sup: true, at: "manual_review", info: false, n: 2 },
+    { a: 0, r: 0, s: "high", sup: false, at: "manual_review", info: false, n: 40 },
   ],
 };
 
@@ -241,6 +244,52 @@ describe("FindingsExplorer", () => {
     expect(call.severities).toEqual(["critical", "high", "low"]);
     expect(call.agents).toEqual(facets.agents);
     expect(call.regions).toEqual(facets.regions);
+  });
+});
+
+describe("informational findings", () => {
+  const info = row(1, "info");
+  const high = row(2, "high");
+  // What an accepted one looks like: stored as info, with the severity it had.
+  const accepted = { ...row(3, "info"), metadata: { suppressed: true, suppression: { original_severity: "high" } } };
+  const page = (rows: SlimFinding[], url = "", showInfoByDefault = false) => {
+    urlParams = new URLSearchParams(url);
+    const props = {
+      accountId: ACCOUNT, rows, pendingCount: 0, asOf: null, showInfoByDefault,
+      facets: { agents: [], regions: [], severities: [] },
+      histogram: buildHistogram(rows as unknown as AggregatedFinding[]),
+    };
+    const out = renderToStaticMarkup(createElement(FindingsExplorer, props));
+    urlParams = new URLSearchParams();
+    return { out, bar: filterBarCalls.at(-1)! };
+  };
+
+  it("are left out until asked for, and the control says how many there are", () => {
+    const { out, bar } = page([high, info]);
+    expect(out).toContain("Finding 2");
+    expect(out).not.toContain("Finding 1");
+    expect(out).toContain("1 finding<");
+    expect(bar).toMatchObject({ showInfo: false, infoCount: 1 });
+    expect(page([high, info], "showInfo=1").out).toContain("Finding 1");
+  });
+
+  it("are named when nothing else is left to list, never an empty page with no reason", () => {
+    const { out } = page([info, row(4, "info")]);
+    expect(out).toContain("2 informational ones are");
+    expect(out).toContain("Show them");
+    expect(page([high], "severity=low").out).toContain("No findings match these filters.");
+  });
+
+  it("show from the start where the page is about them", () => {
+    expect(page([info], "", true).out).toContain("Finding 1");
+    expect(page([info], "severity=info").out).toContain("Finding 1");
+  });
+
+  it("do not take the accepted ones with them: Show suppressed alone brings those back", () => {
+    const { out, bar } = page([high, accepted], "showSuppressed=1");
+    expect(out).toContain("Finding 3");
+    expect(out).toContain("2 findings");
+    expect(bar.infoCount).toBe(0);
   });
 });
 

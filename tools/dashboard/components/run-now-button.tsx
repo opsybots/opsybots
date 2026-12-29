@@ -3,30 +3,38 @@
 
 import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
-import { useRunNow } from "@/lib/use-run-now";
+import { useRunNow, type UseRunNow } from "@/lib/use-run-now";
 
 export function RunNowButton({ accountId, agentId }: { accountId: string; agentId: string }) {
-  const router = useRouter();
-  const { isPending, runState, msg, runNow } = useRunNow(accountId, agentId);
-  const busy = runState === "running";
-  const done = runState === "done";
-
+  const run = useRunNow(accountId, agentId);
   return (
     <div className="flex flex-col items-start gap-1">
-      <div className="flex items-center gap-2">
-        <Button size="sm" disabled={isPending || busy} onClick={() => runNow()}>
-          {busy ? "Running…" : done ? "Done" : "Run now"}
-        </Button>
-      </div>
-      {runState === "done" ? (
+      <Button size="sm" disabled={isRunning(run)} onClick={run.runNow}>
+        {runLabel(run)}
+      </Button>
+      <RunNowStatus run={run} />
+    </div>
+  );
+}
+
+export const isRunning = (run: UseRunNow) => run.runState === "starting" || run.runState === "running";
+export const runLabel = (run: UseRunNow) => (isRunning(run) ? "Running…" : "Run now");
+
+/** What came of a run, announced when it changes. */
+export function RunNowStatus({ run }: { run: UseRunNow }) {
+  const router = useRouter();
+  return (
+    <div role="status" className="text-xs empty:hidden">
+      {run.runState === "done" ? (
         <button
           onClick={() => router.refresh()}
-          className="text-left text-xs font-medium text-accent-text underline"
+          className="py-1 text-left font-medium text-accent-text underline"
         >
-          New findings ready. Refresh
+          Scan finished. Show the results
         </button>
       ) : null}
-      {msg ? <span className="text-xs text-status-risk">{msg}</span> : null}
+      {run.error ? <span className="text-status-risk">{run.error}</span> : null}
+      {run.note ? <span className="text-fg-muted">{run.note}</span> : null}
     </div>
   );
 }

@@ -168,8 +168,8 @@ def _own_functions_finding(region: str, own: list[dict], agents: bool) -> list[F
             evidence_query="lambda.list_functions, OpsyBots' own functions",
             evidence_raw=own,
             rec_summary=(
-                "No change needed. If an agent's results look out of date, run it again from the "
-                "dashboard."
+                "No change needed. If an agent's results look out of date, open it from the "
+                "Fleet page and choose Run now."
                 if agents
                 else "No change needed."
             ),

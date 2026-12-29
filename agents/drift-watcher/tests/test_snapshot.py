@@ -67,7 +67,7 @@ def test_write_then_read_roundtrip():
     s3 = _FakeS3()
     write_snapshot("b", "123", "us-east-1", {"arn:a", "arn:b"}, "2026-07-02T00:00:00Z", s3)
     got = read_snapshot("b", "123", "us-east-1", s3)
-    assert got == {"arn:a", "arn:b"}
+    assert got.arns == {"arn:a", "arn:b"}
     # stored payload is sorted + enveloped
     key = snapshot_key("123", "us-east-1")
     payload = json.loads(s3.store[key])

@@ -41,7 +41,7 @@ export default async function FindingsPage({
   const cappedNote = cappedScopeNote(findingIds.length, parseFindingIdsTotal(params.total, findingIds.length));
   return (
     <div className="space-y-4">
-      <Breadcrumb items={[{ label: "Overview", href: "/" }, { label: "All findings" }]} />
+      <Breadcrumb items={[{ label: "Dashboard", href: "/" }, { label: "All findings" }]} />
       <Suspense fallback={<FindingsSkeleton />}>
         <FindingsBody practiceId={practiceId} findingIds={findingIds} cappedNote={cappedNote} />
       </Suspense>
@@ -111,6 +111,7 @@ async function FindingsBody({
       showExport
       practiceId={practiceId}
       findingIds={findingIds}
+      showInfoByDefault={findingIds.length > 0 || Boolean(practiceId)}
     />
   );
   const body = (
@@ -133,7 +134,7 @@ async function FindingsBody({
   );
 
   // No provider for a viewer → SuppressAction renders nothing, so the per-finding
-  // Suppress button never appears. The suppressed badge and "show suppressed" filter
+  // Suppress button never appears. The suppressed badge and "Show suppressed" filter
   // stay: those are read-only, and the overlay is for every role.
   if (!(await hasRole(CAPABILITIES.suppress))) return body;
 

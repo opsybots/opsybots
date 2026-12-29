@@ -5,7 +5,7 @@ import { resolveRequestContext } from "@/lib/tenancy/request-context";
 import { requireTenantAccess } from "@/lib/entitlement/guard";
 import { UpdateNotice } from "@/components/update-notice";
 import { Sidebar } from "@/components/sidebar/sidebar";
-import { AppNav } from "@/components/sidebar/app-nav";
+import { AppFrame } from "@/components/sidebar/app-nav";
 import { TopBar } from "@/components/top-bar";
 
 async function AccountFooter() {
@@ -44,22 +44,17 @@ async function AccountFooter() {
 export default async function AppLayout({ children }: { children: React.ReactNode }) {
   await requireTenantAccess();
   return (
-    <div className="min-h-screen md:flex">
-      <AppNav>
-        <Sidebar />
-      </AppNav>
-      <div className="flex min-h-screen min-w-0 flex-1 flex-col">
-        <TopBar />
-        {/* Admins only, and it decides for itself; it reads the database, so it streams in its own
-            boundary and never holds the page (check-in and updates spec 4.7, "The notice"). */}
-        <Suspense fallback={null}>
-          <UpdateNotice />
-        </Suspense>
-        <main className="mx-auto w-full max-w-6xl flex-1 px-6 py-6 2xl:max-w-7xl 3xl:max-w-[100rem] 3xl:px-8 3xl:py-8">{children}</main>
-        <Suspense fallback={null}>
-          <AccountFooter />
-        </Suspense>
-      </div>
-    </div>
+    <AppFrame sidebar={<Sidebar />}>
+      <TopBar />
+      {/* Admins only, and it decides for itself; it reads the database, so it streams in its own
+          boundary and never holds the page (check-in and updates spec 4.7, "The notice"). */}
+      <Suspense fallback={null}>
+        <UpdateNotice />
+      </Suspense>
+      <main className="mx-auto w-full max-w-6xl flex-1 px-6 py-6 2xl:max-w-7xl 3xl:max-w-[100rem] 3xl:px-8 3xl:py-8">{children}</main>
+      <Suspense fallback={null}>
+        <AccountFooter />
+      </Suspense>
+    </AppFrame>
   );
 }

@@ -98,6 +98,14 @@ describe("GET /api/findings/export", () => {
     expect(body.trimEnd().split("\r\n")).toHaveLength(11);
   });
 
+  it("leaves the informational ones out unless the page is showing them", async () => {
+    gatherLatestFindings.mockResolvedValue([mkRef("a", 3, "high"), mkRef("b", 2, "info")]);
+    const rows = async (qs: string) => (await (await GET(req(qs))).text()).trimEnd().split("\r\n").length - 1;
+    expect(await rows("")).toBe(3);
+    expect(await rows("?showInfo=1")).toBe(5);
+    expect(await rows("?severity=info")).toBe(2);
+  });
+
   it("ignores a bogus severity rather than filtering everything out", async () => {
     gatherLatestFindings.mockResolvedValue([mkRef("threat-scanner", 7)]);
     const body = await (await GET(req("?severity=notaseverity"))).text();

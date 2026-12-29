@@ -49,22 +49,21 @@ export function ReconfigurePanel({
   };
 
   return (
-    <DisclosureRow title="Settings" sublabel="agents, scan regions, org context">
+    <DisclosureRow title="Settings" sublabel="agents, scan regions, about your organization">
       <div className="space-y-3">
         <p className="text-xs text-fg-muted">
-          Change which agents are deployed, the scan regions, or the org context. Applies via a stack
-          update you run in the connected account. Adding an agent triggers one immediate scan; removing
-          one keeps its historical findings.
+          Changes here apply through a stack update you run in the connected account. An agent you add
+          scans once straight away. One you remove keeps its past findings.
         </p>
 
         <fieldset className="space-y-1.5">
           <legend className="text-xs font-medium text-fg">Deployed agents</legend>
-          <div className="grid grid-cols-2 gap-x-4 gap-y-1.5">
+          <div className="grid gap-x-4 sm:grid-cols-2">
             {ONBOARDING_AGENTS.map((a) => (
-              <label key={a.id} className="flex items-center gap-2 text-sm text-fg">
+              <label key={a.id} className="flex items-center gap-2 py-1 text-sm text-fg">
                 <input
                   type="checkbox"
-                  className="accent-accent"
+                  className="h-4 w-4 accent-accent"
                   checked={agentIds.includes(a.id)}
                   onChange={() => {
                     toggle(a.id);
@@ -81,7 +80,7 @@ export function ReconfigurePanel({
         ) : null}
 
         <label className="block text-sm">
-          <span className="text-xs font-medium text-fg">Scan regions</span>
+          <span className="block text-xs font-medium text-fg">Scan regions</span>
           <input
             value={regions}
             onChange={(e) => {
@@ -98,16 +97,21 @@ export function ReconfigurePanel({
 
         <div className="space-y-1.5 pt-1">
           <label htmlFor="org-context" className="block text-xs font-medium text-fg">
-            Org context
+            About your organization
           </label>
+          <p id="org-context-help" className="text-xs text-fg-muted">
+            A few words the agents weigh when they grade findings, such as a healthcare company that
+            must meet HIPAA.
+          </p>
           <textarea
             id="org-context"
+            aria-describedby="org-context-help"
             value={orgContext}
             onChange={(e) => {
               setOrgContext(e.target.value);
               invalidateReview();
             }}
-            rows={4}
+            rows={3}
             className={`${inputClass} mt-0 align-top`}
           />
         </div>
@@ -162,8 +166,8 @@ export function ReconfigurePanel({
                 const r = await recheckReconfigure(accountId);
                 if (!r.ok) return setMsg(r.message);
                 setMsg(
-                  `Synced. ${r.agentIds.length} agent(s) deployed.${
-                    r.reconciled ? ` ${r.reconciled} schedule(s) restored.` : ""
+                  `Up to date. Agents deployed: ${r.agentIds.length}.${
+                    r.reconciled ? ` Schedules restored: ${r.reconciled}.` : ""
                   }`,
                 );
                 setLinks(null);
@@ -175,7 +179,7 @@ export function ReconfigurePanel({
           </Button>
         ) : null}
 
-        {msg ? <p className="text-xs text-fg-muted">{msg}</p> : null}
+        {msg ? <p role="status" className="text-xs text-fg-muted">{msg}</p> : null}
       </div>
     </DisclosureRow>
   );

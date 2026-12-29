@@ -26,6 +26,13 @@ const composed = () => composeReport(input, narrative, { label: "Acme", accountI
 const stored = (over: Record<string, unknown> = {}) => ({ ...JSON.parse(JSON.stringify(composed())), ...over });
 
 describe("parseStoredReport", () => {
+  // The /reports page adds criticals and highs together, and two of these add up to Infinity.
+  it("refuses a count that is not a plausible whole number", () => {
+    for (const criticals of [1e308, 1_000_001, 1.5, -1]) {
+      expect(parseStoredReport(stored({ stats: { ...composed().stats, criticals } })), String(criticals)).toBeNull();
+    }
+  });
+
   it("reads back exactly what composeReport wrote, narrative or not", () => {
     expect(parseStoredReport(stored())).toEqual(composed());
     const degraded = { ...composeReport(input, null, { label: "Acme", accountId: null }, null), degradedAttempts: 2 };

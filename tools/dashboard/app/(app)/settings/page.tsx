@@ -16,8 +16,7 @@ interface SettingsArea {
 
 const ICON = {
   workspace: "M3 3h7v7H3z M14 3h7v7h-7z M14 14h7v7h-7z M3 14h7v7H3z",
-  accounts:
-    "M5 21V4a1 1 0 0 1 1-1h12a1 1 0 0 1 1 1v17 M3 21h18 M9 7h2 M13 7h2 M9 11h2 M13 11h2 M9 15h2 M13 15h2",
+  accounts: "M18 10h-1.26A8 8 0 1 0 9 20h9a5 5 0 0 0 0-10z",
   team: "M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2 M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8 M22 21v-2a4 4 0 0 0-3-3.87 M16 3.13a4 4 0 0 1 0 7.75",
   updates: "M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8 M21 3v5h-5",
   agent:
@@ -25,7 +24,7 @@ const ICON = {
   mfa: "M12 2 4 5v6c0 5 3.5 8 8 9 4.5-1 8-4 8-9V5l-8-3z M9.5 12l1.8 1.8 3.2-3.6",
   bell: "M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9 M13.73 21a2 2 0 0 1-3.46 0",
   activity: "M3 12h4l3 8 4-16 3 8h4",
-  help: "M12 21a9 9 0 1 0-9-9 M12 17h.01 M9.1 9a3 3 0 0 1 5.8 1c0 2-3 2.5-3 4",
+  help: "M12 3a9 9 0 1 0 0 18a9 9 0 0 0 0-18z M12 17h.01 M9.1 9a3 3 0 0 1 5.8 1c0 2-3 2.5-3 4",
 };
 
 // The "non-operational" areas: account/admin surfaces kept out of the main rail.

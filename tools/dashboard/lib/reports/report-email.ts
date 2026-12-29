@@ -24,64 +24,57 @@ function statsLine(s: ReportModel["stats"]): string {
   return parts.join(" · ");
 }
 
-/** Severity to its rule colour and chip colours. Medium/low/info never reach the top-3
+/** Each severity's text colour, over 4.5:1 on white. Medium/low/info never reach the top-3
  *  priorities in practice, but the map is total so a future severity cannot crash the email. */
-const SEV_STYLE: Record<Severity, { rule: string; chipBg: string; chipFg: string }> = {
-  critical: { rule: EMAIL_BRAND.critical, chipBg: "#fee2e2", chipFg: "#991b1b" },
-  high: { rule: EMAIL_BRAND.high, chipBg: "#ffedd5", chipFg: "#9a3412" },
-  medium: { rule: "#d97706", chipBg: "#fef3c7", chipFg: "#92400e" },
-  low: { rule: "#65a30d", chipBg: "#ecfccb", chipFg: "#3f6212" },
-  info: { rule: "#64748b", chipBg: "#f1f5f9", chipFg: "#334155" },
+const SEV_TEXT: Record<Severity, string> = {
+  critical: "#991b1b",
+  high: "#9a3412",
+  medium: "#92400e",
+  low: "#3f6212",
+  info: "#334155",
 };
 
-function statCell(value: string, label: string, color: string, width: string, first: boolean): string {
-  const border = first ? "" : `border-left:1px solid ${EMAIL_BRAND.border};`;
+const SEV_LABEL: Record<Severity, string> = {
+  critical: "Critical",
+  high: "High",
+  medium: "Medium",
+  low: "Low",
+  info: "Info",
+};
+
+function stat(value: string, label: string, color: string): string {
   return (
-    `<td width="${width}" align="center" style="${border}padding:14px 6px;font-family:${EMAIL_FONT}">` +
-    `<div style="font:700 20px/1 ${EMAIL_FONT};color:${color}">${escapeHtml(value)}</div>` +
-    `<div style="font:600 11px/1.4 ${EMAIL_FONT};color:${EMAIL_BRAND.muted};text-transform:uppercase;letter-spacing:.5px;margin-top:5px">${label}</div>` +
-    `</td>`
+    `<span style="display:inline-block;white-space:nowrap;margin:0 22px 6px 0">` +
+    `<span style="font:700 22px/1.2 ${EMAIL_FONT};color:${color}">${escapeHtml(value)}</span> ` +
+    `<span style="font:400 14px/1.2 ${EMAIL_FONT};color:${EMAIL_BRAND.muted}">${label}</span>` +
+    `</span>`
   );
 }
 
-/** The stat strip. The savings cell is omitted when costUsd is null: formatUsdMonthly(null)
- *  returns an em dash, which both looks wrong and trips the no-em-dash guard. Cell width is
- *  derived from the actual cell count (built first, rendered once the count is known) so 3
- *  cells render at 33% and 4 at 25%, instead of a hardcoded 25% leaving dead space when the
- *  savings cell is omitted. */
-function statStrip(s: ReportModel["stats"]): string {
-  const items: Array<{ value: string; label: string; color: string }> = [
-    { value: String(s.criticals), label: "Critical", color: EMAIL_BRAND.critical },
-    { value: String(s.highs), label: "High", color: EMAIL_BRAND.high },
+/** The figures, in one row that wraps between figures on a phone. Savings is left out when costUsd
+ *  is null: formatUsdMonthly(null) returns an em dash, which both looks wrong and trips the
+ *  no-em-dash guard. */
+function statRow(s: ReportModel["stats"]): string {
+  const figures = [
+    stat(String(s.criticals), "critical", EMAIL_BRAND.critical),
+    stat(String(s.highs), "high", EMAIL_BRAND.high),
   ];
   if (s.costUsd !== null) {
-    items.push({
-      value: formatUsdMonthly(s.costUsd).replace("/mo", ""),
-      label: "Savings/mo",
-      color: EMAIL_BRAND.tealText,
-    });
+    figures.push(stat(formatUsdMonthly(s.costUsd).replace("/mo", ""), "savings/mo", EMAIL_BRAND.tealText));
   }
-  items.push({ value: `${s.ranCount}/${s.totalAgents}`, label: "Agents ran", color: EMAIL_BRAND.heading });
-
-  const width = `${Math.round(100 / items.length)}%`;
-  const cells = items.map((item, i) => statCell(item.value, item.label, item.color, width, i === 0));
-
-  return (
-    `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="border:1px solid ${EMAIL_BRAND.border};border-radius:10px;background:${EMAIL_BRAND.footerBg}">` +
-    `<tr>${cells.join("")}</tr></table>`
-  );
+  figures.push(stat(`${s.ranCount} of ${s.totalAgents}`, "agents ran", EMAIL_BRAND.heading));
+  return `<div style="margin:0 0 22px">${figures.join(" ")}</div>`;
 }
 
-function priorityCard(p: ReportModel["priorities"][number], last: boolean): string {
-  const st = SEV_STYLE[p.severity];
-  const gap = last ? "22px" : "10px";
+function priorityRow(p: ReportModel["priorities"][number], n: number): string {
+  const line = `border-top:1px solid ${EMAIL_BRAND.border};padding:16px 0`;
   return (
-    `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin-bottom:${gap}">` +
-    `<tr><td style="border-left:3px solid ${st.rule};background:${EMAIL_BRAND.footerBg};border-radius:0 8px 8px 0;padding:12px 14px">` +
-    `<span style="display:inline-block;background:${st.chipBg};color:${st.chipFg};font:700 10px/1 ${EMAIL_FONT};letter-spacing:.6px;text-transform:uppercase;padding:4px 7px;border-radius:4px">${escapeHtml(p.severity)}</span>` +
-    `<div style="font:600 15px/1.45 ${EMAIL_FONT};color:${EMAIL_BRAND.heading};margin:8px 0 4px">${escapeHtml(p.title)}</div>` +
-    `<div style="font:400 13px/1.6 ${EMAIL_FONT};color:${EMAIL_BRAND.muted}">${escapeHtml(p.rationale)}</div>` +
-    `</td></tr></table>`
+    `<tr><td valign="top" width="30" style="${line};font:600 16px/1.4 ${EMAIL_FONT};color:${EMAIL_BRAND.muted}">${n}</td>` +
+    `<td valign="top" style="${line}">` +
+    `<div style="font:600 16px/1.4 ${EMAIL_FONT};color:${EMAIL_BRAND.heading}">${escapeHtml(p.title)}</div>` +
+    `<div style="font:400 15px/1.55 ${EMAIL_FONT};color:${EMAIL_BRAND.prose};margin-top:4px">` +
+    `<span style="font-weight:600;color:${SEV_TEXT[p.severity]}">${SEV_LABEL[p.severity]}.</span> ${escapeHtml(p.rationale)}</div>` +
+    `</td></tr>`
   );
 }
 
@@ -117,35 +110,38 @@ export function buildReportEmail(
     ...paragraphs,
     "",
     stats,
-    ...(top.length ? ["", "Top priorities:", ...top.map((p, i) => `${i + 1}. ${p.title} (${p.severity})\n   ${p.rationale}`)] : []),
+    ...(top.length ? ["", "What to do first:", ...top.map((p, i) => `${i + 1}. ${p.title} (${p.severity})\n   ${p.rationale}`)] : []),
     "",
     `View the full report: ${urls.view}`,
     "",
     `Unsubscribe from weekly emails: ${urls.unsubscribe}`,
   ].join("\n");
 
+  // The verdict is the headline: it is the week's news. The account is named right under it, and in
+  // the subject.
   const body =
-    `<div style="font:600 12px/1 ${EMAIL_FONT};color:${EMAIL_BRAND.muted};letter-spacing:.6px;text-transform:uppercase">${escapeHtml(dateLine)}</div>` +
-    `<h1 style="margin:8px 0 18px;font-size:22px;line-height:1.3;font-weight:700;letter-spacing:-.3px">${escapeHtml(accountName)}</h1>` +
-    `<p style="margin:0 0 16px;font-size:16px;line-height:1.5;font-weight:600;color:${EMAIL_BRAND.heading}">${escapeHtml(verdict)}</p>` +
+    `<h1 style="margin:0 0 8px;font-size:24px;line-height:1.3;font-weight:700;letter-spacing:-.3px">${escapeHtml(verdict)}</h1>` +
+    `<p style="margin:0 0 20px;font-size:14px;line-height:1.5;color:${EMAIL_BRAND.muted}">${escapeHtml(accountName)}</p>` +
     paragraphs
-      .map((p) => `<p style="margin:0 0 14px;font-size:15px;line-height:1.65;color:${EMAIL_BRAND.prose}">${escapeHtml(p)}</p>`)
+      .map((p) => `<p style="margin:0 0 16px;font-size:16px;line-height:1.6;color:${EMAIL_BRAND.prose}">${escapeHtml(p)}</p>`)
       .join("") +
-    `<div style="height:8px"></div>` +
-    statStrip(model.stats) +
+    `<div style="height:6px;line-height:6px">&nbsp;</div>` +
+    statRow(model.stats) +
     (top.length
-      ? `<div style="font:700 13px/1 ${EMAIL_FONT};color:${EMAIL_BRAND.heading};letter-spacing:.4px;text-transform:uppercase;padding:22px 0 12px">Top priorities</div>` +
-        top.map((p, i) => priorityCard(p, i === top.length - 1)).join("")
-      : `<div style="height:22px"></div>`) +
+      ? `<h2 style="margin:0 0 12px;font-size:17px;line-height:1.3;font-weight:700">What to do first</h2>` +
+        `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin:0 0 22px">` +
+        top.map((p, i) => priorityRow(p, i + 1)).join("") +
+        `</table>`
+      : "") +
     emailButton({ href: escapeHtml(urls.view), label: "View the full report" });
 
   const footer =
-    `You're receiving the weekly brief for ${escapeHtml(accountName)}. ` +
-    `<a href="${escapeHtml(urls.unsubscribe)}" style="color:${EMAIL_BRAND.tealText}">Unsubscribe</a>.`;
+    `You get this weekly brief for ${escapeHtml(accountName)}. ` +
+    `<a href="${escapeHtml(urls.unsubscribe)}" style="color:${EMAIL_BRAND.tealText}">Unsubscribe</a>`;
 
   const html = renderEmail({
-    preheader: escapeHtml(verdict),
-    badge: "Weekly brief",
+    preheader: escapeHtml(paragraphs[0] ?? verdict),
+    badge: escapeHtml(dateLine),
     body,
     footer,
   });

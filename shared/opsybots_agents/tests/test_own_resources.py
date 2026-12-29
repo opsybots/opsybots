@@ -41,12 +41,9 @@ def test_every_agent_that_asks_is_told_what_the_install_created():
         for p in (ROOT / "agents").glob("*/src/**/*.py")
         if "own_resources" in p.read_text()
     }
-    assert asks >= {
-        "iam-auditor",
-        "performance-scanner",
-        "quantum-scanner",
-        "reliability-scanner",
-        "security-scanner",
+    # Every agent but commitment-scanner, which reads account totals and names no resource.
+    assert asks == {p.name for p in (ROOT / "agents").iterdir() if (p / "src").is_dir()} - {
+        "commitment-scanner"
     }
     text = (TEMPLATES / "opsybots-onboarding.yaml").read_text()
     for agent in sorted(asks):
@@ -151,3 +148,86 @@ def test_the_assets_bucket_needs_both_the_generated_name_and_the_tag():
     assert OWN.assets_bucket("my-stack-assetsbucket-a1b2", lambda: _ASSETS_TAGS)
     assert not OWN.assets_bucket("my-stack-assetsbucket-a1b2", lambda: [])
     assert not OWN.assets_bucket("customer-uploads", unread)
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "/aws/lambda/acme-cost-watchdog",
+        "/aws/lambda/acme-first-run-kickoff/stack",
+        "/aws/lambda/ops-dashboard-web",
+    ],
+)
+def test_the_log_group_of_an_own_function_is_own(name):
+    assert OWN.log_group(name)
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "/aws/lambda/acme-orders",
+        "/aws/lambda/acme-cost-watchdog/other",
+        "/custom/acme-cost-watchdog",
+        "acme-cost-watchdog",
+        "",
+    ],
+)
+def test_any_other_log_group_is_the_customers(name):
+    assert not OWN.log_group(name)
+
+
+def test_the_log_groups_an_earlier_version_left_are_only_the_two_lambda_made():
+    """The template points both functions at a group ending in /stack, so nothing writes to these."""
+    text = (TEMPLATES / "opsybots-onboarding.yaml").read_text()
+    for name in ("empty-findings-bucket", "first-run-kickoff"):
+        assert f'LogGroupName: !Sub "/aws/lambda/${{ResourcePrefix}}-{name}/stack"' in text
+        assert OWN.unused_log_group(f"/aws/lambda/acme-{name}")
+        assert not OWN.unused_log_group(f"/aws/lambda/acme-{name}/stack")
+    assert not OWN.unused_log_group("/aws/lambda/acme-cost-watchdog")
+    assert not OWN.unused_log_group("/aws/lambda/other-first-run-kickoff")
+    assert not OwnResources(ACCT).unused_log_group("/aws/lambda/None-first-run-kickoff")
+
+
+@pytest.mark.parametrize(
+    "arn",
+    [
+        f"arn:aws:lambda:us-east-1:{ACCT}:function:acme-cost-watchdog",
+        f"arn:aws:lambda:us-east-1:{ACCT}:function:ops-dashboard-web:7",
+        f"arn:aws:logs:us-east-1:{ACCT}:log-group:/aws/lambda/acme-iam-auditor",
+        f"arn:aws:logs:us-east-1:{ACCT}:log-group:/aws/lambda/acme-iam-auditor:*",
+        f"arn:aws:iam::{ACCT}:role/acme-dashboard-reader",
+        "arn:aws:s3:::acme-agent-findings",
+    ],
+)
+def test_an_arn_that_names_something_either_stack_made_is_own(arn):
+    assert OWN.resource(arn)
+
+
+@pytest.mark.parametrize(
+    "arn",
+    [
+        f"arn:aws:lambda:us-east-1:{ACCT}:function:acme-orders",
+        "arn:aws:lambda:us-east-1:444455556666:function:acme-cost-watchdog",
+        f"arn:aws:lambda:us-east-1:{ACCT}:layer:acme-cost-watchdog",
+        f"arn:aws:logs:us-east-1:{ACCT}:log-group:/app/acme-iam-auditor",
+        "arn:aws:iam::444455556666:role/acme-dashboard-reader",
+        f"arn:aws:rds:us-east-1:{ACCT}:db:acme-cost-watchdog",
+        "arn:aws:s3:::acme-uploads",
+        "acme-cost-watchdog",
+        "",
+    ],
+)
+def test_any_other_arn_is_the_customers(arn):
+    assert not OWN.resource(arn)
+
+
+def test_an_arn_of_the_assets_bucket_is_own_by_its_tag():
+    arn = "arn:aws:s3:::my-stack-assetsbucket-a1b2"
+    assert OWN.resource(arn, lambda: _ASSETS_TAGS)
+    assert not OWN.resource(arn)
+
+
+def test_with_nothing_set_no_arn_is_own():
+    assert not OwnResources(ACCT).resource(
+        f"arn:aws:lambda:us-east-1:{ACCT}:function:acme-cost-watchdog"
+    )

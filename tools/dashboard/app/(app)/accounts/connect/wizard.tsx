@@ -180,7 +180,7 @@ export function ConnectWizard({
   if (step === "done") {
     return (
       <div className="max-w-lg space-y-4">
-        <h1 className="text-lg font-semibold">Account connected 🎉</h1>
+        <h2 className="text-lg font-semibold">Account connected 🎉</h2>
         <p className="text-sm text-fg-muted">
           Findings are flowing. The first scan ran at onboarding; scheduled scans continue automatically.
         </p>
@@ -205,7 +205,7 @@ export function ConnectWizard({
           </BedrockAccessNotice>
         ) : null}
         <div className="flex gap-3">
-          <Link href="/" className="rounded-sm bg-black px-3 py-2 text-sm text-white">View findings</Link>
+          <Link href="/findings" className="rounded-sm bg-black px-3 py-2 text-sm text-white">View findings</Link>
           <Link href="/accounts" className="rounded-sm border px-3 py-2 text-sm">AWS Connections</Link>
         </div>
       </div>
@@ -220,7 +220,7 @@ export function ConnectWizard({
           <ExistingStackSteps accountId={accountId} instructions={instructions} />
         ) : (
           <>
-            <h1 className="text-lg font-semibold">Launch the stack in {accountId}</h1>
+            <h2 className="text-lg font-semibold">Launch the stack in {accountId}</h2>
             <ol className="list-decimal space-y-2 pl-5 text-sm">
               <li>Sign into the AWS console for account <code>{accountId}</code> in this browser.</li>
               <li>Open the pre-filled stack, review it, and click <strong>Create stack</strong>.</li>
@@ -246,7 +246,7 @@ export function ConnectWizard({
 
   return (
     <form onSubmit={onSubmit} className="max-w-lg space-y-4">
-      <h1 className="text-lg font-semibold">Connect an AWS account</h1>
+      <h2 className="text-lg font-semibold">Connect an AWS account</h2>
 
       <ConnectModeChooser
         mode={mode}
@@ -311,7 +311,7 @@ export function ConnectWizard({
           </fieldset>
 
           <label className="block text-sm">
-            Org context (optional)
+            About your organization (optional)
             <input name="orgContext" placeholder="a HIPAA-regulated healthcare org" className="mt-1 w-full rounded-sm border px-2 py-1" />
           </label>
         </>

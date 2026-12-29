@@ -14,6 +14,6 @@ describe("ClearBadge", () => {
   /** It replaces a number, so a screen reader has to be told what the number would have said. */
   it("is labelled for assistive technology", () => {
     const html = renderToStaticMarkup(createElement(ClearBadge, {}));
-    expect(html).toContain("Nothing critical or high");
+    expect(html).toContain("Nothing outstanding");
   });
 });

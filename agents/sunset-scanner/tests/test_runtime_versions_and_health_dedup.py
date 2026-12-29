@@ -241,7 +241,7 @@ def test_run_region_ships_one_finding_not_two(monkeypatch):
     monkeypatch.setattr(
         runner,
         "_build_plan",
-        lambda region, session: [
+        lambda region, session, account_id: [
             runner.PlannedScan("health", "maintenance", lambda: [_health("2025-09-01")]),
             runner.PlannedScan("runtime", "runtime", lambda: [_runtime("2025-09-01")]),
         ],
@@ -266,7 +266,7 @@ def test_run_region_folds_before_the_headline_is_composed(monkeypatch):
     monkeypatch.setattr(
         runner,
         "_build_plan",
-        lambda region, session: [
+        lambda region, session, account_id: [
             runner.PlannedScan("health", "maintenance", lambda: [_health("2025-09-01")]),
             runner.PlannedScan("runtime", "runtime", lambda: [_runtime("2025-09-01")]),
         ],

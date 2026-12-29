@@ -34,7 +34,7 @@ export default function SupportPage() {
       <section className="space-y-1">
         <h3 className="text-sm font-semibold text-fg">Email support</h3>
         <p className="max-w-prose text-sm text-fg-muted">
-          Say what you were doing and include any reference code the dashboard showed. Leave out
+          Say what you were doing and include any reference code you were shown. Leave out
           account ids, resource names and anything else you would not share outside your
           organization.
         </p>

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { SeverityCounts } from "@/lib/schema/findings";
+import { lesserCount } from "@/lib/pillars";
 import { cn } from "@/lib/utils";
 
 /**
@@ -20,8 +21,10 @@ export function severitySummaryLine(counts: SeverityCounts): string {
   const parts: string[] = [];
   if (counts.critical > 0) parts.push(`${counts.critical} critical`);
   if (counts.high > 0) parts.push(`${counts.high} high`);
-  const tail = counts.medium + counts.low + counts.info;
-  if (tail > 0) parts.push(`${tail} medium and below`);
+  const lesser = lesserCount(counts);
+  if (lesser > 0) parts.push(`${lesser} medium or low`);
+  // On its own, never in with the others: no "N findings" count includes these (openCount).
+  if (counts.info > 0) parts.push(`${counts.info} informational`);
   return parts.join(" · ");
 }
 
@@ -56,7 +59,8 @@ export function SeverityMarks({
         // derived from counts.
         <div className="h-3" data-state="clear" aria-hidden />
       ) : (
-        <div className="flex w-full gap-0.5">
+        // As tall as a mark with none to draw, for the same rhythm.
+        <div className="flex min-h-3 w-full gap-0.5">
           {Array.from({ length: counts.critical }, (_, i) => (
             <span key={`c${i}`} className={cn(MARK, "bg-sev-critical")} />
           ))}

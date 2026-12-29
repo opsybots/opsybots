@@ -1,9 +1,13 @@
 # SPDX-License-Identifier: Apache-2.0
 from __future__ import annotations
 
+import hashlib
 from typing import Any
 
 from opsybots_agents.schema import Evidence, Finding, Recommendation, Resource, Severity
+from opsybots_agents.severity import SEVERITY_CEILING_KEY
+
+from ..severity import base_severity
 
 # Substrings that mark a resource (by name) as production or regulated. The LLM does the
 # real judgment; these only set a metadata signal that lets it bump context-sensitively.
@@ -65,6 +69,32 @@ def signals_for(names: list[str | None], tags_by_name: dict[str, list[dict]] | N
     prod = any(looks_prod(n, tags_by_name.get(n or "")) for n in names)
     reg = any(looks_regulated(n, tags_by_name.get(n or "")) for n in names)
     return {"prod_signal": prod, "compliance_signal": reg}
+
+
+def stable_id(prefix: str, *parts: str) -> str:
+    """The prefix and a hash of the parts: the same on every run, and it shows none of them."""
+    return f"{prefix}-{hashlib.sha256('|'.join(parts).encode()).hexdigest()[:10]}"
+
+
+def own_deadline(days_until: int | None) -> dict:
+    """How a deadline on OpsyBots' own resources is graded, as `_candidate` arguments.
+
+    A release moves them, so until AWS's date there is nothing for the customer to do. After it, an
+    install that is behind is a real problem, graded like any other and fixed by an update.
+    """
+    if days_until is not None and days_until <= 0:
+        return {
+            "severity_str": base_severity(days_until, True),
+            "rec_summary": "Update OpsyBots to its latest release.",
+            "metadata": {"forced": True, "days_until": days_until},
+        }
+    return {
+        "severity_str": "info",
+        "rec_summary": "No change needed beyond keeping OpsyBots up to date.",
+        "action_type": "informational",
+        # Not `forced`: that counts a finding among the headline's actions with a deadline.
+        "metadata": {"forced": False, "days_until": days_until, SEVERITY_CEILING_KEY: "info"},
+    }
 
 
 def _candidate(

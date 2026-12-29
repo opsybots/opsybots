@@ -1,71 +1,72 @@
 // SPDX-License-Identifier: Apache-2.0
 "use client";
 
-import { useState, useTransition } from "react";
+import { useEffect, useRef, useState } from "react";
 import { triggerRun, pollForNewRun } from "@/app/(app)/accounts/actions";
 
 const POLL_TRIES = 18;
 const POLL_INTERVAL_MS = 10_000;
 
-export type RunNowState = "idle" | "running" | "done";
+/** `starting` covers the request alone; `running` lasts until the new run shows up. */
+export type RunNowState = "idle" | "starting" | "running" | "done";
 
 export interface UseRunNow {
-  /** True while a transition started via `start` (or `runNow`) is pending. */
-  isPending: boolean;
-  /** Shared transition starter so callers can run sibling actions under the same pending state. */
-  start: ReturnType<typeof useTransition>[1];
-  /** Run-now lifecycle: idle → running → done (→ idle again if polling times out). */
   runState: RunNowState;
-  /**
-   * Which scan tier `runState` refers to, or null for a single-tier agent. A host rendering one
-   * button per tier must gate its "Running…" label on this, or triggering the daily pass would
-   * show the full pass as running too.
-   */
-  /** Last error / status message, or null. Shared with sibling actions via `setMsg`. */
-  msg: string | null;
-  setMsg: (m: string | null) => void;
-  /**
-   * Trigger a run for this account+agent and poll until the new run appears.
-   *
-   * NOTE the explicit parameter: pass this as `onClick={() => runNow(mode)}`, never
-   * `onClick={runNow}`. React hands the click handler a MouseEvent, which would arrive here as
-   * `mode` and be rejected by the action as an unknown scan mode. TypeScript rejects the bare
-   * form, which is why the parameter is typed rather than loosely accepted.
-   */
+  /** Why the run did not start, or null. */
+  error: string | null;
+  /** Something to know that is not a failure, such as a scan that is taking a while. */
+  note: string | null;
   runNow: () => void;
 }
 
 /**
- * Shared run-now machinery for the agent-landing button and the account-hub controls.
- * Owns the run lifecycle state plus the transition, so a host with sibling controls
- * (pause/cadence) can reuse the same `start`/`msg`/`isPending`.
+ * Run one agent now and watch for the new run. Shared by the agent page's button and the account
+ * page's controls.
+ *
+ * Only the request itself is `starting`. Waiting for the scan is up to three minutes, and it used to
+ * hold the same pending state as Pause beside it, so nobody could pause an agent while one ran.
  */
 export function useRunNow(accountId: string, agentId: string): UseRunNow {
-  const [isPending, start] = useTransition();
   const [runState, setRunState] = useState<RunNowState>("idle");
-  const [msg, setMsg] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [note, setNote] = useState<string | null>(null);
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
 
-  function runNow() {
-    start(async () => {
-      setMsg(null);
-      const r = await triggerRun(accountId, agentId);
-      if (!r.ok) {
-        setMsg(r.message);
+  async function run() {
+    setError(null);
+    setNote(null);
+    setRunState("starting");
+    let started;
+    try {
+      started = await triggerRun(accountId, agentId);
+    } catch {
+      started = { ok: false as const, message: "Couldn't start the run. Reload the page and try again." };
+    }
+    if (!started.ok) {
+      setError(started.message);
+      setRunState("idle");
+      return;
+    }
+    setRunState("running");
+    for (let i = 0; i < POLL_TRIES; i++) {
+      await new Promise((res) => setTimeout(res, POLL_INTERVAL_MS));
+      if (!mounted.current) return;
+      // One failed look says nothing about the scan, so it is left to the next one.
+      const poll = await pollForNewRun(accountId, agentId, started.baselineKey).catch(() => null);
+      if (poll?.newRun) {
+        setRunState("done");
         return;
       }
-      setRunState("running");
-      for (let i = 0; i < POLL_TRIES; i++) {
-        await new Promise((res) => setTimeout(res, POLL_INTERVAL_MS));
-        const poll = await pollForNewRun(accountId, agentId, r.baselineKey);
-        if (poll.newRun) {
-          setRunState("done");
-          return;
-        }
-      }
-      setRunState("idle");
-      setMsg("Still running. Refresh later.");
-    });
+    }
+    setRunState("idle");
+    setNote("The scan hasn't finished yet. Reload in a few minutes.");
   }
 
-  return { isPending, start, runState, msg, setMsg, runNow };
+  return { runState, error, note, runNow: () => void run() };
 }

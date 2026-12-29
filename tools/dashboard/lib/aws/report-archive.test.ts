@@ -104,6 +104,18 @@ describe("liveReportArchive.listReports", () => {
     expect(capped.nextBefore).toBe("2026-07-06"); // 3 keys, limit 1: cursor is the oldest key shown
   });
 
+  // Whoever administers the connected account can write to the bucket, so a name is not trusted.
+  it("passes over a file whose name is not a week of ours", async () => {
+    const names = ["2026-11-99", "2026-07-07", "2026-02-30", "2026-07-06"];
+    const ctx = ctxWith(async (cmd) =>
+      cmd instanceof ListObjectsV2Command
+        ? { Contents: names.map((w) => ({ Key: `_reports/account_id=acc-1/${w}.json` })), IsTruncated: false }
+        : { Body: { transformToString: async () => JSON.stringify(model({})) } },
+    );
+    const all = await liveReportArchive.listReports(ctx, { limit: 10 });
+    expect(all.items.map((i) => i.weekStart)).toEqual(["2026-07-06"]);
+  });
+
   it("keeps nextBefore set from the KEY list even when a body read fails", async () => {
     const weeks = ["2026-06-15", "2026-06-22", "2026-06-29", "2026-07-06"];
     const ctx = ctxWith(async (cmd) => {

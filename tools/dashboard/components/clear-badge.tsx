@@ -12,7 +12,7 @@ export function ClearBadge({ className }: { className?: string }) {
       viewBox="0 0 28 28"
       className={cn("h-7 w-7 shrink-0", className)}
       role="img"
-      aria-label="Nothing critical or high"
+      aria-label="Nothing outstanding"
     >
       <circle cx="14" cy="14" r="14" className="fill-status-healthy" />
       <path

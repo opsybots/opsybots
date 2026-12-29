@@ -103,7 +103,7 @@ export function ExistingStackFields({ regions }: { regions: readonly string[] })
 export function ExistingStackSteps({ accountId, instructions }: { accountId: string; instructions: ExistingStackInstructions }) {
   return (
     <>
-      <h1 className="text-lg font-semibold">Point the stack in {accountId} at this dashboard</h1>
+      <h2 className="text-lg font-semibold">Point the stack in {accountId} at this dashboard</h2>
       <ol className="list-decimal space-y-2 pl-5 text-sm">
         <li>Sign into the AWS console for account <code>{accountId}</code> in this browser.</li>
         <li>

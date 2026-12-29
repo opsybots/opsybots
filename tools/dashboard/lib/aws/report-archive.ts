@@ -9,6 +9,7 @@ import type { AccountContext } from "./client";
 import { readObjectText, refuseEndlessListing } from "./read-object";
 import type { ReportModel } from "@/lib/brief-compose";
 import { parseStoredReport } from "@/lib/reports/stored-report";
+import { isWeekStart } from "@/lib/week";
 
 const REPORTS_PREFIX = "_reports";
 const WEEK_KEY_RE = /_reports\/account_id=[^/]+\/(\d{4}-\d{2}-\d{2})\.json$/;
@@ -89,7 +90,9 @@ async function listReports(
       );
       for (const obj of out.Contents ?? []) {
         const m = obj.Key?.match(WEEK_KEY_RE);
-        if (m && m[1]) weeks.push(m[1]);
+        // The name is no more to be trusted than the body: a day that is not a week's Monday is not
+        // a report of ours, and an impossible one would break every date sum on the page.
+        if (m && m[1] && isWeekStart(m[1])) weeks.push(m[1]);
       }
       token = out.IsTruncated ? out.NextContinuationToken : undefined;
     } while (token);

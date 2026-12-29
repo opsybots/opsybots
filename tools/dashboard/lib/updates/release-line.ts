@@ -17,4 +17,4 @@ export interface ReleaseLine {
  * date is not its vX.Y.0's (R4b); release-line.test.ts fails sooner, on any commit whose line is not
  * the product version's (customer-edition release engineering spec 4.1).
  */
-export const RELEASE_LINE: ReleaseLine = { line: "2.4", firstReleasedOn: "2026-12-29" };
+export const RELEASE_LINE: ReleaseLine = { line: "2.5", firstReleasedOn: "2026-12-29" };

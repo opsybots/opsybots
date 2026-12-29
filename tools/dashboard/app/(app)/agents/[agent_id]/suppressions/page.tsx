@@ -30,7 +30,7 @@ export default async function SuppressionsPage({ params }: PageProps) {
   const displayName = agentDef(agent_id).displayName;
   const ctx = await resolveRequestContext();
   const crumbs = [
-    { label: "Overview", href: "/" },
+    { label: "Dashboard", href: "/" },
     { label: displayName, href: `/agents/${agent_id}` },
     { label: "Suppressions" },
   ];

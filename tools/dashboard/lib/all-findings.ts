@@ -6,7 +6,7 @@
 import type { AgentRun, Finding, Severity, ActionType } from "@/lib/schema/findings";
 import type { PillarId } from "@/lib/pillars";
 import { agentDef } from "@/lib/pillars";
-import { SEVERITY_ORDER, isSuppressed } from "@/lib/findings";
+import { SEVERITY_ORDER, isInformational, isSuppressed } from "@/lib/findings";
 
 /** A finding paired with the agent + run it came from. */
 export type AggregatedFinding = Finding & {
@@ -36,10 +36,14 @@ export interface FindingFilters {
   showSuppressed: boolean;
   /** "actionable" keeps only manual_review / auto_remediable findings. */
   focus?: "actionable";
+  /** Leaves out the informational ones (isInformational). The findings pages set it until asked. */
+  hideInfo?: boolean;
 }
 
 export interface FindingsSummary {
   total: number;
+  /** How many of `total` are informational, so a heading can count findings without them. */
+  informational: number;
   severityCounts: Record<Severity, number>;
   agentCount: number;
   regionCount: number;
@@ -129,15 +133,15 @@ export function applyFilters<T extends FilterableFinding>(
     if (filters.severity && x.severity !== filters.severity) return false;
     if (!filters.showSuppressed && isSuppressed(x)) return false;
     if (filters.focus === "actionable" && x.recommendation.action_type === "informational") return false;
+    if (filters.hideInfo && isInformational(x)) return false;
     return true;
   });
 }
 
-/** Counts over the given (already-filtered) list. */
 /**
  * Scope the complete set to a named list of findings.
  *
- * A SERVER-SIDE scope, applied before buildExplorerProps, not a sixth `applyFilters` predicate:
+ * A SERVER-SIDE scope, applied before buildExplorerProps, not another `applyFilters` predicate:
  * the histogram (lib/findings-histogram.ts) has one dimension per predicate, and a filter without
  * a matching dimension makes the summary bar count findings the list is hiding. Same shape, and
  * the same reason, as findingsForPractice.
@@ -151,6 +155,7 @@ export function findingsByIds<T extends { finding_id: string }>(findings: T[], i
   return findings.filter((f) => wanted.has(f.finding_id));
 }
 
+/** Counts over the given (already-filtered) list. */
 export function summarize(findings: AggregatedFinding[]): FindingsSummary {
   const severityCounts: Record<Severity, number> = {
     critical: 0,
@@ -161,12 +166,20 @@ export function summarize(findings: AggregatedFinding[]): FindingsSummary {
   };
   const agents = new Set<string>();
   const regions = new Set<string>();
+  let informational = 0;
   for (const f of findings) {
     severityCounts[f.severity]++;
+    if (isInformational(f)) informational++;
     agents.add(f.agentId);
     regions.add(f.region);
   }
-  return { total: findings.length, severityCounts, agentCount: agents.size, regionCount: regions.size };
+  return {
+    total: findings.length,
+    informational,
+    severityCounts,
+    agentCount: agents.size,
+    regionCount: regions.size,
+  };
 }
 
 /** Max run_completed_at across the runs (data freshness). Null when empty. */

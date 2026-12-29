@@ -5,6 +5,7 @@ import {
   execTotals,
   execPracticeLine,
   execPracticeTotal,
+  NOTHING_URGENT,
   PARTLY_CHECKED,
   OUT_OF_DATE,
 } from "./executive-overview";
@@ -63,10 +64,33 @@ describe("buildExecTiles", () => {
   });
 
   it("reads a fully scanned clean pillar as Healthy with a zero", () => {
-    const [t] = buildExecTiles([card({ severityCounts: sev(0, 0, 5) })]);
+    const [t] = buildExecTiles([card({ severityCounts: { ...sev(0, 0), info: 5 } })]);
     expect(t!.tone).toBe("healthy");
     expect(t!.statusLabel).toBe(STATUS_LABEL.healthy);
     expect(t!.figure).toEqual({ value: "0", unit: null, label: "critical or high issues" });
+  });
+
+  it("is not Healthy, nor green, while a medium or low finding is open, and leads with the count", () => {
+    const tiles = buildExecTiles([
+      card({ id: "security", severityCounts: sev(0, 0, 5) }),
+      card({ id: "operations", severityCounts: { ...sev(0, 0), low: 1, info: 3 } }),
+    ]);
+    for (const t of tiles) {
+      expect(t.tone).toBe("muted");
+      expect(t.statusLabel).toBe(NOTHING_URGENT);
+    }
+    expect(tiles[0]!.figure).toEqual({ value: "5", unit: null, label: "medium or low issues" });
+    expect(tiles[1]!.figure).toEqual({ value: "1", unit: null, label: "medium or low issue" });
+  });
+
+  it("says a scan is incomplete or old before it says nothing is urgent", () => {
+    const severityCounts = sev(0, 0, 2);
+    const [never, stale] = buildExecTiles([
+      card({ severityCounts, allAgentsRan: false }),
+      card({ severityCounts, allAgentsCurrent: false }),
+    ]);
+    expect(never!.statusLabel).toBe(PARTLY_CHECKED);
+    expect(stale!.statusLabel).toBe(OUT_OF_DATE);
   });
 
   // The same overclaim PillarCard withholds its badge for: a clean result from a pillar where an

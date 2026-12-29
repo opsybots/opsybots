@@ -202,6 +202,20 @@ describe("groupPracticesByPillar", () => {
     ]);
   });
 
+  it("puts the worst gap first, one with no severity last, then goes by name", () => {
+    const base = rollupPractices(source({ "us-east-1": [fail("guardduty_enabled")] }), CATALOG).find(
+      (r) => r.status === "gap",
+    )!;
+    const gap = (label: string, worstSeverity: "high" | "low" | null) => ({
+      ...base,
+      id: label,
+      label,
+      states: base.states.map((s) => ({ ...s, worstSeverity })),
+    });
+    const rows = [gap("a", null), gap("b", "low"), gap("d", "high"), gap("c", "high")];
+    expect(groupPracticesByPillar(rows)[0]?.rows.map((r) => r.label)).toEqual(["c", "d", "b", "a"]);
+  });
+
   it("omits a pillar with no practices", () => {
     const rows = rollupPractices(source({ "us-east-1": [pass("cloudtrail_posture")] }), CATALOG);
     expect(groupPracticesByPillar(rows).map((g) => g.pillarId)).toEqual(["security"]);

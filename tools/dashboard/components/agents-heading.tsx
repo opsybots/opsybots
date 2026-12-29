@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 /**
- * The AGENTS section heading, shared by the two components that can render it.
+ * The Agents section heading, shared by the two components that can render it.
  *
  * `AgentsExplorer` renders it on the success path and `FleetAgentGrid` renders it on its own
  * error path, so the section keeps its identity when it fails instead of leaving an unlabelled
@@ -9,5 +9,5 @@
  * actually stops them drifting.
  */
 export function AgentsHeading() {
-  return <h2 className="text-sm font-bold tracking-wide text-fg">AGENTS</h2>;
+  return <h2 className="text-sm font-bold tracking-tight text-fg">Agents</h2>;
 }

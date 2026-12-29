@@ -1,18 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 // Pure view model for the read-only Schedule hub. No I/O. Aggregates already-loaded inputs
 // (agent health, the user's email preference, the Slack channels that get the account's brief).
-import type { AgentHealthRow } from "@/lib/fleet/health";
+import { NO_SCHEDULE, type AgentHealthRow } from "@/lib/fleet/health";
 import { channelCovers } from "@/lib/reports/slack-plan";
 import type { SlackChannel } from "@/lib/tenancy/slack-channels-repo";
 
-export interface ScheduleAgentRow {
-  name: string;
-  cadence: string;
-  lastRun: string;
-}
-
 export interface ScheduleView {
-  agents: ScheduleAgentRow[];
+  /** When the agents run, one sentence per schedule. From agentScheduleLines. */
+  agentLines: string[];
   agentsAvailable: boolean;
   accountId: string | null;
   report: { cadence: string };
@@ -46,15 +41,48 @@ export function slackChannelNames(channels: SlackChannel[], accountId: string): 
     .map((c) => (c.failingSince ? `${c.name} (not working)` : c.name));
 }
 
+function nameList(names: string[]): string {
+  return names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
+}
+
+/** More names than this read as a list to get through, so the biggest group is counted instead. */
+const NAMED_AT_MOST = 3;
+
+/**
+ * When the agents run, one sentence per schedule, so that ten agents on one schedule are one line.
+ * The smaller groups come first and by name, because they are the exceptions.
+ *
+ * A paused agent is described as paused and never by its schedule, which will not fire. A cadence is
+ * printed exactly as `humanizeSchedule` produced it, as the agent cards print it.
+ */
+export function agentScheduleLines(
+  rows: Pick<AgentHealthRow, "displayName" | "scheduleSummary" | "paused">[],
+): string[] {
+  const groups = new Map<string, string[]>();
+  for (const r of rows) {
+    const key = r.paused ? "paused" : r.scheduleSummary;
+    groups.set(key, [...(groups.get(key) ?? []), r.displayName]);
+  }
+  const bySize = [...groups].sort(([, a], [, b]) => a.length - b.length);
+  return bySize.map(([key, names], i) => {
+    const counted = i === bySize.length - 1 && names.length > NAMED_AT_MOST;
+    const who = !counted
+      ? nameList(names)
+      : bySize.length === 1
+        ? `All ${names.length} agents`
+        : `The other ${names.length} agents`;
+    const one = names.length === 1;
+    if (key === "paused") return `${who} ${one ? "is" : "are"} paused`;
+    if (key === NO_SCHEDULE) return `${who} ${one ? "has" : "have"} no schedule`;
+    return `${who} ${one ? "runs" : "run"} ${key}`;
+  });
+}
+
 export function buildScheduleView(input: ScheduleViewInput): ScheduleView {
-  const agents: ScheduleAgentRow[] = (input.health ?? []).map((r) => ({
-    name: r.displayName,
-    cadence: r.scheduleSummary,
-    lastRun: r.lastRunLabel,
-  }));
+  const agentLines = agentScheduleLines(input.health ?? []);
   return {
-    agents,
-    agentsAvailable: agents.length > 0,
+    agentLines,
+    agentsAvailable: agentLines.length > 0,
     accountId: input.accountId,
     report: { cadence: "every Monday" },
     delivery: {

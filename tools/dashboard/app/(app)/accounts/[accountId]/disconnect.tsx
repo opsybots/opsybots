@@ -86,7 +86,9 @@ export function DisconnectPanel({
               disabled={pending}
               onClick={() =>
                 start(async () => {
-                  await cancelDisconnect(accountId);
+                  setMsg(null);
+                  const r = await cancelDisconnect(accountId);
+                  if (!r.ok) return setMsg(r.message ?? "Couldn't cancel. Try again.");
                   setLinks(null);
                   router.refresh();
                 })
@@ -97,7 +99,7 @@ export function DisconnectPanel({
           </div>
         ) : null}
 
-        {msg ? <p>{msg}</p> : null}
+        {msg ? <p role="status">{msg}</p> : null}
       </div>
     </DisclosureRow>
   );

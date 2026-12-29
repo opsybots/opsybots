@@ -238,9 +238,8 @@ describe("AccountSummaryCard", () => {
   });
 
   it("is not itself a link, so its entry points can be links", () => {
-    // Nested interactive elements are invalid HTML and the inner links would not work. The proof
-    // is that the account's own href appears exactly ONCE: as the Manage entry point, and not
-    // also as a wrapper around the whole card.
+    // Nested interactive elements are invalid HTML and the inner links would not work. The
+    // account's own href appears twice, on its name and on Manage account, and never around the card.
     const el = AccountSummaryCard({
       account: ACCOUNT,
       health: health(),
@@ -248,7 +247,7 @@ describe("AccountSummaryCard", () => {
       isAdmin: true,
     });
     const own = hrefs(el).filter((h) => h === "/accounts/123456789012");
-    expect(own).toHaveLength(1);
+    expect(own).toHaveLength(2);
     expect((el as ReactElement).type).toBe("div");
   });
 });

@@ -79,6 +79,7 @@ export function worstStatus(statuses: AgentStatus[]): AgentStatus {
 export interface AgentAggregate {
   regions: string[];
   severityCounts: SeverityCounts;
+  /** openCount: what every "N findings" on a roll-up says. */
   findingsCount: number;
   identifiedUsd: number | null;
   actionableCount: number | null;
@@ -121,7 +122,6 @@ export function representativeRun<T extends RunRef>(runs: T[]): T | null {
 export function aggregateAgentRuns(runs: RunHeader[]): AgentAggregate {
   const severityCounts: SeverityCounts = { critical: 0, high: 0, medium: 0, low: 0, info: 0 };
   const regions = new Set<string>();
-  let findingsCount = 0;
   let identifiedUsd: number | null = null;
   let actionableCount: number | null = null;
   let lastRunAt: string | null = null;
@@ -133,7 +133,6 @@ export function aggregateAgentRuns(runs: RunHeader[]): AgentAggregate {
     severityCounts.medium += sc.medium;
     severityCounts.low += sc.low;
     severityCounts.info += sc.info;
-    findingsCount += run.summary.findings_count;
     const usd = parseIdentifiedUsd(run.summary.headline);
     if (usd !== null) identifiedUsd = (identifiedUsd ?? 0) + usd;
     const act = parseActionable(run.summary.headline);
@@ -145,7 +144,7 @@ export function aggregateAgentRuns(runs: RunHeader[]): AgentAggregate {
   return {
     regions: Array.from(regions).sort(),
     severityCounts,
-    findingsCount,
+    findingsCount: openCount(severityCounts),
     identifiedUsd,
     actionableCount,
     lastRunAt,
@@ -168,6 +167,21 @@ export interface PillarDef {
   id: PillarId;
   label: string;
   kind: "issues" | "cost";
+}
+
+/** Open findings below high. STATUS_LABEL.healthy means nothing critical or high, so a card may only
+ *  look clean when this is zero too. An informational finding is not counted: it is not a gap. */
+export function lesserCount(counts: SeverityCounts): number {
+  return counts.medium + counts.low;
+}
+
+/**
+ * How many findings there are to act on. An informational one is left out: it records what is there
+ * (an inventory, a setting OpsyBots chose for its own resources) or a finding someone accepted, which
+ * the agents store as info. Not the run's own `findings_count`, which includes them.
+ */
+export function openCount(counts: SeverityCounts): number {
+  return counts.critical + counts.high + lesserCount(counts);
 }
 
 /** Under STATUS_LABEL.none, for a pillar with no agent runs. Not "planned": every pillar has a
@@ -245,18 +259,15 @@ export type AgentView = AgentViewOf<RunHeader>;
  *  `full` thunk in lib/view-sources.ts) and /findings, the consumers that read findings[]. */
 export type AgentViewFull = AgentViewOf<AgentRun>;
 
+export const findingsWord = (n: number) => (n === 1 ? "finding" : "findings");
+
 function buildLeadStat(agg: AgentAggregate, pillarId: PillarId | null): LeadStat {
   if (agg.regions.length === 0) return { value: "—", label: "no runs yet" };
-  if (pillarId === "cost") {
-    if (agg.identifiedUsd !== null) {
-      return { value: formatUsdMonthly(agg.identifiedUsd), label: `${agg.findingsCount} findings` };
-    }
-    return { value: `${agg.findingsCount}`, label: "findings" };
+  const word = findingsWord(agg.findingsCount);
+  if (pillarId === "cost" && agg.identifiedUsd !== null) {
+    return { value: formatUsdMonthly(agg.identifiedUsd), label: `${agg.findingsCount} ${word}` };
   }
-  return {
-    value: `${agg.findingsCount}`,
-    label: agg.actionableCount !== null ? `findings · ${agg.actionableCount} actionable` : "findings",
-  };
+  return { value: `${agg.findingsCount}`, label: word };
 }
 
 /** Map an agent summary (from discoverAgents) into a view model shared across the dashboard's
@@ -380,6 +391,20 @@ export function splitHeadline(headline: string): { lead: string; detail: string 
   const i = headline.indexOf("—");
   if (i < 0) return { lead: headline.trim(), detail: "" };
   return { lead: headline.slice(0, i).trim(), detail: headline.slice(i + 1).trim() };
+}
+
+/**
+ * What a headline's lead says beyond how many findings there are, or "" when that is all it says.
+ *
+ * Most agents open with the count and its severities ("20 IAM findings (4 high, 5 medium)"), which
+ * a card already shows. Some then add something it does not ("...; 2 forced within 90 days"), and a
+ * clean or incomplete run has no count to drop, so its lead comes back whole.
+ */
+export function leadBeyondCount(lead: string): string {
+  return lead.replace(
+    /^(?:[A-Z][\w ]*: )?\d+ (?:[\w-]+ ){0,2}findings\b(?: in [\w-]+)?(?: \([^)]*\))?[;,.]?\s*/,
+    "",
+  );
 }
 
 /** Account-wide posture line across the active (non-coming-soon) pillars. */

@@ -20,8 +20,9 @@ const PATHS: Record<IconName, string> = {
   // exchange arrows read as refresh, which is Run now.
   connections: "M18 10h-1.26A8 8 0 1 0 9 20h9a5 5 0 0 0 0-10z",
   settings: "M4 21v-7 M4 10V3 M12 21v-9 M12 8V3 M20 21v-5 M20 12V3 M2 14h4 M10 8h4 M18 16h4",
-  support: "M12 21a9 9 0 1 0-9-9 M12 17h.01 M9.1 9a3 3 0 0 1 5.8 1c0 2-3 2.5-3 4",
+  support: "M12 3a9 9 0 1 0 0 18a9 9 0 0 0 0-18z M12 17h.01 M9.1 9a3 3 0 0 1 5.8 1c0 2-3 2.5-3 4",
   practices: "M4 4h16v16H4z M8 12l3 3 6-6",
+  profile: "M20 21a8 8 0 0 0-16 0 M12 13a5 5 0 1 0 0-10a5 5 0 0 0 0 10z",
   signout: "M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4 M16 17l5-5-5-5 M21 12H9",
 };
 

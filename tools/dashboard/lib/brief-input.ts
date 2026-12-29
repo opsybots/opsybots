@@ -3,7 +3,7 @@
 // Owns every count and dollar figure (repo rule: the model never emits numbers).
 import { createHash } from "node:crypto";
 import type { AgentView, AgentViewFull, PillarId, AgentStatus, Posture } from "@/lib/pillars";
-import { rollupPillars, overallPosture, fleetRunCostUsd, PILLARS } from "@/lib/pillars";
+import { rollupPillars, overallPosture, fleetRunCostUsd, lesserCount, PILLARS } from "@/lib/pillars";
 import { rollupPractices, summarizePractices, type PracticeCounts } from "@/lib/practices";
 import { DEFAULT_ORG_CONTEXT } from "@/lib/org-context";
 import { hasUnverifiedCheck } from "@/lib/check-coverage";
@@ -198,7 +198,7 @@ export function buildBriefCore(views: AgentView[], now: Date): BriefCore {
       status: p.status,
       crit: p.agents.reduce((s, a) => s + a.aggregate.severityCounts.critical, 0),
       high: p.agents.reduce((s, a) => s + a.aggregate.severityCounts.high, 0),
-      lesser: p.agents.reduce((s, a) => s + a.aggregate.severityCounts.medium + a.aggregate.severityCounts.low, 0),
+      lesser: p.agents.reduce((s, a) => s + lesserCount(a.aggregate.severityCounts), 0),
       fullyChecked: p.agents.every((a) => startedWithin(a, now) && !hasUnverifiedCheck(a.regionRuns)),
       agentNames: p.agents.map((a) => a.displayName),
     }));

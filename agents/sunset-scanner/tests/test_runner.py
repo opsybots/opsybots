@@ -87,7 +87,7 @@ def test_run_region_partial_on_scanner_error(monkeypatch):
     monkeypatch.setattr(
         runner,
         "_build_plan",
-        lambda region, session: [
+        lambda region, session, account_id: [
             runner.PlannedScan("boom", "runtime", boom),
             runner.PlannedScan("ok", "runtime", ok),
         ],
@@ -109,7 +109,7 @@ def test_run_region_success_when_clean(monkeypatch):
     monkeypatch.setattr(
         runner,
         "_build_plan",
-        lambda region, session: [
+        lambda region, session, account_id: [
             runner.PlannedScan("ok", "runtime", lambda: [_f("sun-ok", "medium")]),
         ],
     )

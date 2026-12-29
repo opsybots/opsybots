@@ -11,7 +11,7 @@ vi.mock("@/lib/aws/sts", () => ({ getCallerIdentity: vi.fn() }));
 vi.mock("next/headers", () => ({ cookies: vi.fn() }));
 vi.mock("@/lib/tenancy/current-tenant", () => ({ resolveTenant: vi.fn() }));
 vi.mock("@/components/sidebar/sidebar", () => ({ Sidebar: () => null }));
-vi.mock("@/components/sidebar/app-nav", () => ({ AppNav: () => null }));
+vi.mock("@/components/sidebar/app-nav", () => ({ AppFrame: () => null }));
 vi.mock("@/components/top-bar", () => ({ TopBar: () => null }));
 vi.mock("@/lib/updates/load", () => ({ loadUpdateNotice: vi.fn() }));
 

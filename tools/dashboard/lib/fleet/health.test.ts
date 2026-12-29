@@ -6,6 +6,7 @@ import {
   buildAgentHealth,
   rollupAccountBadge,
   accountSummaryParts,
+  problemsFirst,
   humanizeSchedule,
   formatAge,
   operationalStatus,
@@ -122,6 +123,12 @@ describe("buildAgentHealth", () => {
     const h = buildAgentHealth(summary({ last_run: run({ run_status: "partial", run_error: "scanner X failed" }) }), NOW);
     expect(h.lastError).toBe("scanner X failed");
     expect(h.attention).toBe(true);
+  });
+
+  it("has no error text for a run that recorded none, rather than repeating its status", () => {
+    const h = buildAgentHealth(summary({ last_run: run({ run_status: "partial", run_error: null }) }), NOW);
+    expect(h.operational).toBe("partial");
+    expect(h.lastError).toBeNull();
   });
 
   it("flags attention when stale (older than 2x the weekly cadence)", () => {
@@ -246,10 +253,31 @@ describe("accountSummaryParts", () => {
     expect(lineOf([buildAgentHealth(summary({ last_run: null }), NOW)], NO_SEVERITY)).toBe("1 agent · no scans yet");
   });
 
-  it("names how many agents need attention, and only when some do", () => {
-    const rows = [row({ attention: true }), row({ agentId: "b", attention: false })];
-    expect(lineOf(rows, NO_SEVERITY)).toContain("1 needs attention");
-    expect(lineOf([row({ attention: false })], NO_SEVERITY)).not.toContain("attention");
+  it("says what each agent that needs attention needs it for", () => {
+    const rows = [
+      row({ agentId: "a", operational: "partial", attention: true }),
+      row({ agentId: "b", operational: "partial", attention: true }),
+      row({ agentId: "c", operational: "paused", attention: true }),
+      row({ agentId: "d" }),
+    ];
+    expect(lineOf(rows, NO_SEVERITY)).toBe(
+      "4 agents · 2 agents couldn't check everything · 1 agent paused · last scan 2d ago",
+    );
+    expect(lineOf([row(), row({ operational: "pending" })], NO_SEVERITY)).toBe("2 agents · last scan 2d ago");
+  });
+
+  it.each(["not_deployed", "unreadable", "paused", "failed", "partial", "stale"] as const)(
+    "never leaves the attention badge unexplained: %s",
+    (operational) => {
+      const parts = accountSummaryParts([row({ operational, attention: true })], NO_SEVERITY);
+      expect(parts.filter((p) => p.tone === "attention")).toHaveLength(1);
+    },
+  );
+
+  it("explains the badge when it is the model review that is missing", () => {
+    const finding = { kind: "runs_unreviewed", region: "us-east-1", detail: "", cause: "unknown_denial" } as const;
+    expect(rollupAccountBadge([row()], finding)).toBe("attention");
+    expect(lineOf([row()], NO_SEVERITY, finding)).toContain("findings written without model review");
   });
 
   it("names critical and high findings, and omits the clause entirely at zero", () => {
@@ -277,7 +305,7 @@ describe("accountSummaryParts", () => {
     expect(line).not.toMatch(/healthy|clear|all good|no findings|no issues/i);
   });
 
-  it("names agents whose findings could not be read, apart from the ones needing attention (#535)", () => {
+  it("names agents whose findings could not be read, and counts no agent twice (#535)", () => {
     const rows = [
       row({ agentId: "a", operational: "unreadable", attention: true, lastRunAgeMs: null }),
       row({ agentId: "b", operational: "failed", attention: true }),
@@ -285,10 +313,7 @@ describe("accountSummaryParts", () => {
     ];
     const line = lineOf(rows, NO_SEVERITY);
     expect(line).toContain("findings unreadable for 1 agent");
-    // The unreadable agent is named by its own clause, so the attention count must not count it
-    // a second time: "2 need attention" here would read as two agents beyond the unreadable one.
-    expect(line).toContain("1 needs attention");
-    expect(line).not.toContain("2 need attention");
+    expect(line).toContain("last run failed for 1 agent");
   });
 
   it("does not claim there are no scans when no agent's runs could be read (#535)", () => {
@@ -303,6 +328,18 @@ describe("accountSummaryParts", () => {
     expect(toneOf(parts, /findings unreadable/)).toBe("attention");
     expect(toneOf(parts, /^2 agents$/)).toBe("muted");
     expect(toneOf(parts, /last scan/)).toBe("muted");
+  });
+});
+
+describe("problemsFirst", () => {
+  it("puts the agents that need something first, worst first, and leaves the rest in order", () => {
+    const rows = [
+      row({ agentId: "a" }),
+      row({ agentId: "b", operational: "stale" }),
+      row({ agentId: "c", operational: "pending" }),
+      row({ agentId: "d", operational: "failed" }),
+    ];
+    expect(problemsFirst(rows).map((r) => r.agentId)).toEqual(["d", "b", "a", "c"]);
   });
 });
 

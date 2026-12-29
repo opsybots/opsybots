@@ -102,7 +102,7 @@ Parameters:
     Description: Names every resource; findings bucket is <prefix>-agent-findings.
   ArtifactVersion:
     Type: String
-    Default: v2.4.0
+    Default: v2.5.0
     Description: Pinned agent artifact version under s3://opsybots-artifacts-<region>/agents/.
   OrgContext:
     Type: String
@@ -256,6 +256,8 @@ Resources:
       # SNS key, and FindingsKey is the key being deleted. The message names the key, the account,
       # the region and who scheduled the deletion: infrastructure metadata, no secrets.
       TopicName: !Sub "${ResourcePrefix}-findings-key-alerts"
+      # The sender's name on the email, which is otherwise "AWS Notifications".
+      DisplayName: OpsyBots alerts
 
   FindingsKeyAlertTopicPolicy:
     Type: AWS::SNS::TopicPolicy
@@ -693,6 +695,9 @@ Resources:
           MODEL_TIER: balanced
           REGIONS: !Ref Regions
           ARTIFACT_VERSION: !Ref ArtifactVersion
+          # A gap on a resource OpsyBots created is reported as its own, never as the customer's.
+          RESOURCE_PREFIX: !Ref ResourcePrefix
+          DASHBOARD_PRINCIPAL_ARN: !Ref DashboardPrincipalArn
 
   CostWatchdogInvokeConfig:
     Type: AWS::Lambda::EventInvokeConfig
@@ -1158,6 +1163,9 @@ Resources:
           AWS_MAX_ATTEMPTS: "5"
           REGIONS: !Ref Regions
           ARTIFACT_VERSION: !Ref ArtifactVersion
+          # A change to a resource OpsyBots created is reported as its own, never as the customer's.
+          RESOURCE_PREFIX: !Ref ResourcePrefix
+          DASHBOARD_PRINCIPAL_ARN: !Ref DashboardPrincipalArn
 
   DriftWatcherInvokeConfig:
     Type: AWS::Lambda::EventInvokeConfig
@@ -1448,6 +1456,9 @@ Resources:
           MODEL_TIER: balanced
           REGIONS: !Ref Regions
           ARTIFACT_VERSION: !Ref ArtifactVersion
+          # A gap on a resource OpsyBots created is reported as its own, never as the customer's.
+          RESOURCE_PREFIX: !Ref ResourcePrefix
+          DASHBOARD_PRINCIPAL_ARN: !Ref DashboardPrincipalArn
 
   ThreatScannerInvokeConfig:
     Type: AWS::Lambda::EventInvokeConfig
@@ -1928,6 +1939,9 @@ Resources:
           MODEL_TIER: balanced
           REGIONS: !Ref Regions
           ARTIFACT_VERSION: !Ref ArtifactVersion
+          # A gap on a resource OpsyBots created is reported as its own, never as the customer's.
+          RESOURCE_PREFIX: !Ref ResourcePrefix
+          DASHBOARD_PRINCIPAL_ARN: !Ref DashboardPrincipalArn
 
   SunsetScannerInvokeConfig:
     Type: AWS::Lambda::EventInvokeConfig

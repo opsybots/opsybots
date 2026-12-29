@@ -10,9 +10,9 @@ const counts = (p: Partial<SeverityCounts>): SeverityCounts => ({
 });
 
 describe("severitySummaryLine", () => {
-  it("names criticals, highs and one tail figure", () => {
+  it("names criticals, highs, the rest, and the informational ones apart", () => {
     expect(severitySummaryLine(counts({ critical: 2, high: 5, medium: 2, info: 1 })))
-      .toBe("2 critical · 5 high · 3 medium and below");
+      .toBe("2 critical · 5 high · 2 medium or low · 1 informational");
   });
 
   it("omits parts that are zero", () => {
@@ -20,7 +20,12 @@ describe("severitySummaryLine", () => {
   });
 
   it("describes a card with only low-severity findings", () => {
-    expect(severitySummaryLine(counts({ medium: 3, low: 1 }))).toBe("4 medium and below");
+    expect(severitySummaryLine(counts({ medium: 3, low: 1 }))).toBe("4 medium or low");
+  });
+
+  it("calls informational findings informational", () => {
+    expect(severitySummaryLine(counts({ info: 2 }))).toBe("2 informational");
+    expect(severitySummaryLine(counts({ high: 1, info: 2 }))).toBe("1 high · 2 informational");
   });
 
   it("says nothing when there is nothing", () => {
@@ -66,7 +71,7 @@ describe("SeverityMarks", () => {
   });
 
   it("still names the tail beneath the clear spacer", () => {
-    expect(render(counts({ medium: 4 }), true)).toContain("4 medium and below");
+    expect(render(counts({ medium: 4 }), true)).toContain("4 medium or low");
   });
 
   it("renders the spacer for an account with no findings at all", () => {

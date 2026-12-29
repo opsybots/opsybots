@@ -8,8 +8,10 @@ from botocore.exceptions import ClientError
 
 from . import pricing
 from opsybots_agents import compute_optimizer as compute_optimizer_module
+from opsybots_agents.own_resources import OwnResources
 from opsybots_agents.refusals import skip_if_refused
 from opsybots_agents.schema import Evidence, Finding, Recommendation, Resource
+from opsybots_agents.severity import SEVERITY_CEILING_KEY
 from opsybots_agents.suppressions import SAVINGS_BY_ID_KEY
 from .severity import severity_from_active_waste
 
@@ -482,15 +484,56 @@ _LOG_RETENTION_WARNING = (
 )
 
 
-def scan_log_groups_no_retention(region: str, logs) -> list[Finding]:
+def _own_log_groups_finding(region: str, groups: list[dict]) -> list[Finding]:
+    """The log groups an earlier version of OpsyBots left behind."""
+    if not groups:
+        return []
+    n = len(groups)
+    kilobytes = sum(g["storedBytes"] for g in groups) / 1024
+    return [
+        _candidate(
+            finding_id=f"cw-logs-no-retention-opsybots-{region}",
+            severity_str="info",
+            title=f"{n} log group(s) left by an earlier version of OpsyBots in {region}",
+            description=(
+                f"OpsyBots does not write to {'this log group' if n == 1 else 'these log groups'} "
+                f"any more. An earlier version did, with no retention setting, so the "
+                f"{kilobytes:,.1f} KB of logs left there will not expire."
+            ),
+            resource_type="aws:logs:log-group",
+            resource_ids=[g["logGroupName"] for g in groups],
+            region=region,
+            evidence_query=(
+                "logs.describe_log_groups() filtered retentionInDays is None and storedBytes>0, "
+                "OpsyBots' own unused log groups"
+            ),
+            evidence_raw=[{"name": g["logGroupName"], "bytes": g["storedBytes"]} for g in groups],
+            rec_summary="No change needed. OpsyBots works the same if you delete them.",
+            rec_warning="Deleting a log group deletes the logs in it for good.",
+            impact_usd_monthly=0,
+            action_type="informational",
+            tags=["cloudwatch-logs", "opsybots", "info"],
+            metadata={SEVERITY_CEILING_KEY: "info"},
+        )
+    ]
+
+
+def scan_log_groups_no_retention(
+    region: str, logs, own: OwnResources = OwnResources()
+) -> list[Finding]:
     groups: list[dict] = []
     for page in logs.get_paginator("describe_log_groups").paginate():
         groups.extend(page["logGroups"])
     no_retention = [
         g for g in groups if not g.get("retentionInDays") and g.get("storedBytes", 0) > 0
     ]
+    # Only the ones nothing writes to. OpsyBots sets a retention on every log group it uses, so one
+    # without it was changed by somebody and is a gap like any other.
+    unused = [g for g in no_retention if own.unused_log_group(g["logGroupName"])]
+    ours = _own_log_groups_finding(region, unused)
+    no_retention = [g for g in no_retention if g not in unused]
     if not no_retention:
-        return []
+        return ours
     total_bytes = sum(g["storedBytes"] for g in no_retention)
     monthly = pricing.cw_log_storage_monthly(total_bytes, region)
     # The draft is the BASE severity. The compliance bump is applied once, centrally, by
@@ -532,7 +575,8 @@ def scan_log_groups_no_retention(region: str, logs) -> list[Finding]:
                 g["logGroupName"]: pricing.cw_log_storage_monthly(g["storedBytes"], region)
                 for g in no_retention
             },
-        )
+        ),
+        *ours,
     ]
 
 
@@ -2152,7 +2196,54 @@ def _co_nudge(region: str) -> Finding:
     )
 
 
-def scan_compute_optimizer_rightsizing(region: str, compute_optimizer) -> list[Finding]:
+def _own_functions_finding(
+    region: str, recs: list[compute_optimizer_module.RightsizingRec]
+) -> list[Finding]:
+    """OpsyBots' own functions, whose memory the customer can't set. It has no Compute Optimizer tag,
+    because that tag has the reconcile step recompute a finding's saving and severity."""
+    if not recs:
+        return []
+    saving = sum(r.estimated_monthly_savings for r in recs)
+    return [
+        _candidate(
+            finding_id=f"cw-co-rightsizing-lambda-opsybots-{region}",
+            severity_str="info",
+            title=(
+                f"{len(recs)} of OpsyBots' own Lambda functions could run with less memory in "
+                f"{region}"
+            ),
+            description=(
+                "OpsyBots created these functions and its releases set their memory. Compute "
+                "Optimizer says they could run with less"
+                + (f", which would save about ${saving:,.2f} a month." if saving >= 0.01 else ".")
+            ),
+            resource_type="aws:lambda:function",
+            resource_ids=[r.resource_arn for r in recs],
+            region=region,
+            evidence_query=(
+                "compute-optimizer over-provisioned lambda recommendations, OpsyBots' own functions"
+            ),
+            evidence_raw=[
+                {
+                    "resource": r.resource_arn,
+                    "current": r.current_config,
+                    "recommended": r.recommended_config,
+                    "monthly_savings": r.estimated_monthly_savings,
+                }
+                for r in recs
+            ],
+            rec_summary="No change needed.",
+            impact_usd_monthly=0,
+            action_type="informational",
+            tags=["right-sizing", "opsybots", "info"],
+            metadata={SEVERITY_CEILING_KEY: "info"},
+        )
+    ]
+
+
+def scan_compute_optimizer_rightsizing(
+    region: str, compute_optimizer, own: OwnResources = OwnResources()
+) -> list[Finding]:
     """Over-provisioned Compute Optimizer recommendations -> grouped cost findings.
     When not enrolled, emit one info nudge (us-east-1 pass only; enrollment is account-level)."""
     if compute_optimizer_module.enrollment_status(compute_optimizer) != "Active":
@@ -2163,7 +2254,9 @@ def scan_compute_optimizer_rightsizing(region: str, compute_optimizer) -> list[F
     if not over:
         return []
 
-    findings: list[Finding] = []
+    ours = [r for r in over if own.resource(r.resource_arn)]
+    over = [r for r in over if r not in ours]
+    findings: list[Finding] = _own_functions_finding(region, ours)
     for rtype, label in _CO_TYPE_LABEL.items():
         group = [r for r in over if r.resource_type == rtype]
         if not group:

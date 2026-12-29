@@ -11,6 +11,7 @@ from opsybots_agents import inference
 from opsybots_agents import output_contract
 from opsybots_agents import suppressions as suppressions_module
 from opsybots_agents.multiregion import regions_from_env
+from opsybots_agents.own_resources import OwnResources
 from opsybots_agents.scanning import (
     PlannedScan,
     ScannerResult,
@@ -51,6 +52,7 @@ def _build_plan(region: str, session: boto3.Session, account_id: str) -> list[Pl
     ds = session.client("ds", region_name=region)
     compute_optimizer = session.client("compute-optimizer", region_name=region)
 
+    own = OwnResources.from_env(account_id)
     plan: list[PlannedScan] = [
         PlannedScan(
             "ebs_unattached", None, lambda: scanners.scan_unattached_ebs_volumes(region, ec2)
@@ -63,7 +65,9 @@ def _build_plan(region: str, session: boto3.Session, account_id: str) -> list[Pl
             "natgw_idle", None, lambda: scanners.scan_idle_nat_gateways(region, ec2, cloudwatch)
         ),
         PlannedScan(
-            "logs_no_retention", None, lambda: scanners.scan_log_groups_no_retention(region, logs)
+            "logs_no_retention",
+            None,
+            lambda: scanners.scan_log_groups_no_retention(region, logs, own),
         ),
         PlannedScan(
             "logs_long_retention",
@@ -116,7 +120,7 @@ def _build_plan(region: str, session: boto3.Session, account_id: str) -> list[Pl
         PlannedScan(
             "compute_optimizer_rightsizing",
             None,
-            lambda: scanners.scan_compute_optimizer_rightsizing(region, compute_optimizer),
+            lambda: scanners.scan_compute_optimizer_rightsizing(region, compute_optimizer, own),
         ),
     ]
 

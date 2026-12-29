@@ -69,7 +69,9 @@ for (const agent of [undefined, ...AGENTS]) {
     for (const severity of [undefined, ...SEVS]) {
       for (const showSuppressed of [false, true]) {
         for (const focus of [undefined, "actionable" as const]) {
-          MATRIX.push({ agent, region, severity, showSuppressed, focus });
+          for (const hideInfo of [false, true]) {
+            MATRIX.push({ agent, region, severity, showSuppressed, focus, hideInfo });
+          }
         }
       }
     }
@@ -93,6 +95,18 @@ describe("summaryFromHistogram", () => {
     }
   });
 
+  // Both are stored as info, and only the second is one: a cell keyed on the stored severity alone
+  // would count the first as informational too.
+  it("keeps a finding whose acceptance was removed apart from an informational one", () => {
+    const reopened = mk(1, "a", "r", "info", false, "manual_review");
+    reopened.metadata = { suppression: { original_severity: "high" } };
+    const set = [reopened, mk(2, "a", "r", "info", false, "manual_review")];
+    const hidden: FindingFilters = { showSuppressed: false, hideInfo: true };
+    expect(applyFilters(set, hidden)).toEqual([reopened]);
+    expect(summaryFromHistogram(buildHistogram(set), hidden)).toEqual(summarize([reopened]));
+    expect(summaryFromHistogram(buildHistogram(set), { showSuppressed: false }).informational).toBe(1);
+  });
+
   it("stays small: cells are bounded by distinct tuples, not by findings", () => {
     const h = buildHistogram(complete);
     expect(h.cells.length).toBeLessThanOrEqual(
@@ -105,6 +119,7 @@ describe("summaryFromHistogram", () => {
     const h = buildHistogram([]);
     expect(summaryFromHistogram(h, { showSuppressed: false })).toEqual({
       total: 0,
+      informational: 0,
       severityCounts: { critical: 0, high: 0, medium: 0, low: 0, info: 0 },
       agentCount: 0,
       regionCount: 0,

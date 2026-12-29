@@ -85,7 +85,7 @@ describe("PracticeRowItem", () => {
   // via the exact function app/(app)/findings/page.tsx calls, to findings from its own backing
   // check and nothing else.
   it("links to /app/findings?practice=<id>, and that id resolves to exactly this row's backing check", () => {
-    const html = render(BASE);
+    const html = render({ ...BASE, status: "gap" });
     const m = html.match(/href="\/app\/findings\?practice=([^"]*)"/);
     expect(m).not.toBeNull();
     const practiceId = decodeURIComponent(m![1]!);
@@ -157,6 +157,26 @@ describe("PracticeRowItem", () => {
     const html = render(BASE);
     expect(html).not.toMatch(/\d+ findings?</);
     expect(html).not.toMatch(/>(critical|high|medium|low|info)</);
+  });
+
+  it("offers no findings link where there are no findings, because it opened an empty list", () => {
+    expect(render(BASE)).not.toContain("/findings");
+    expect(render({ ...BASE, status: "not_verified" })).not.toContain("/findings");
+  });
+
+  it("marks only a gap as a failure, and leaves the word to a screen reader", () => {
+    // A practice is worded as what should be true, so an unmarked gap reads as good news.
+    const gap = render({ ...BASE, status: "gap" });
+    expect(gap).toContain("bg-status-risk");
+    expect(gap).toContain(`<span class="sr-only">${STATUS_LABEL.gap}</span>`);
+    for (const status of ["in_place", "accepted", "not_verified", "not_checked"] as const) {
+      expect(render({ ...BASE, status })).not.toContain("bg-status-risk");
+    }
+  });
+
+  it("keeps the check names for Technical, except where they are all there is to say", () => {
+    expect(render(BASE)).toContain("technical-only");
+    expect(render({ ...BASE, status: "not_verified" })).not.toContain("technical-only");
   });
 
   it("shows no severity chip for a gap whose checks reported none", () => {

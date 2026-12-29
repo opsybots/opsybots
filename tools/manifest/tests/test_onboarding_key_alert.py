@@ -106,7 +106,10 @@ def test_the_alert_is_part_of_every_stack_and_named_under_the_prefix():
     for name in (TOPIC, POLICY, RULE):
         assert "Condition" not in R[name], name
     assert R[TOPIC]["Type"] == "AWS::SNS::Topic"
-    assert R[TOPIC]["Properties"] == {"TopicName": {"Fn::Sub": "${ResourcePrefix}-findings-key-alerts"}}
+    assert R[TOPIC]["Properties"] == {
+        "TopicName": {"Fn::Sub": "${ResourcePrefix}-findings-key-alerts"},
+        "DisplayName": "OpsyBots alerts",
+    }
     # Explicitly named, under the prefix: the canary's CI role manages only rules named that way.
     assert R[RULE]["Type"] == "AWS::Events::Rule"
     assert R[RULE]["Properties"]["Name"] == {"Fn::Sub": "${ResourcePrefix}-findings-key-deletion"}

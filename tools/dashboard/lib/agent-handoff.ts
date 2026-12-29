@@ -2,7 +2,7 @@
 // The text a person pastes into their own AI agent to get help with one finding.
 import type { AgentRun, Finding } from "@/lib/schema/findings";
 import { acceptedOf, affectedTotal } from "@/lib/findings";
-import { effectiveSeverityOf } from "@/lib/practices";
+import { effectiveSeverityOf } from "@/lib/findings";
 import { findingLink } from "@/lib/mcp/links";
 
 export const FIX_RULES: readonly string[] = [

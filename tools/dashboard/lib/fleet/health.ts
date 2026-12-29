@@ -107,7 +107,8 @@ function errorOf(
   run: { run_status: RunStatus; run_error?: string | null } | null | undefined,
 ): string | null {
   if (!run || run.run_status === "success") return null;
-  return run.run_error ?? `run ${run.run_status}`;
+  // Null, not "run partial": the status beside it already says that.
+  return run.run_error ?? null;
 }
 
 export function buildAgentHealth(s: AgentSummary, nowMs: number): AgentHealthRow {
@@ -200,6 +201,28 @@ export function unreachableSummary(): SummaryPart[] {
   return [{ text: "can't reach this account", tone: "muted" }];
 }
 
+const agents = (n: number) => `${n} agent${n === 1 ? "" : "s"}`;
+
+/** Why an agent needs attention, worst first, in the words the card uses for a number of them. The
+ *  card used to say "2 need attention", which sent the reader to another page to learn of what. */
+const REASONS: [OperationalStatus, (n: number) => string][] = [
+  ["unreadable", (n) => `findings unreadable for ${agents(n)}`],
+  ["failed", (n) => `last run failed for ${agents(n)}`],
+  ["partial", (n) => `${agents(n)} couldn't check everything`],
+  ["stale", (n) => `${agents(n)} behind schedule`],
+  ["paused", (n) => `${agents(n)} paused`],
+  ["not_deployed", (n) => `${agents(n)} not deployed`],
+];
+
+/** The agents that need something first, in the same order, then the rest as they came. */
+export function problemsFirst(rows: AgentHealthRow[]): AgentHealthRow[] {
+  const rank = (r: AgentHealthRow) => {
+    const i = REASONS.findIndex(([status]) => status === r.operational);
+    return i === -1 ? REASONS.length : i;
+  };
+  return [...rows].sort((a, b) => rank(a) - rank(b));
+}
+
 /**
  * The roll-up under an account's name.
  *
@@ -208,28 +231,27 @@ export function unreachableSummary(): SummaryPart[] {
  * account badge is what distinguishes them. Findings are named only when there are some, which
  * means silence covers both "none" and "we could not look", and that is the safe direction.
  *
- * An agent whose runs could not be read gets its own clause (#535), and is left out of the
- * attention count so the two clauses never count the same agent twice. It never contributes "no
- * scans yet" either: we could not look, so we do not know.
+ * Each agent has one operational status, so no agent is counted in two clauses. One whose runs could
+ * not be read (#535) never contributes "no scans yet": we could not look, so we do not know.
  */
-export function accountSummaryParts(rows: AgentHealthRow[], severity: SeverityCounts): SummaryPart[] {
+export function accountSummaryParts(
+  rows: AgentHealthRow[],
+  severity: SeverityCounts,
+  inference: InferenceFinding | null = null,
+): SummaryPart[] {
   const muted = (text: string): SummaryPart => ({ text, tone: "muted" });
-  const n = rows.length;
-  const parts = [muted(`${n} agent${n === 1 ? "" : "s"}`)];
+  const parts = [muted(agents(rows.length))];
 
-  const unreadable = rows.filter((r) => r.operational === "unreadable").length;
-  const needing = rows.filter((r) => r.attention && r.operational !== "unreadable").length;
-  if (needing > 0) parts.push(muted(`${needing} need${needing === 1 ? "s" : ""} attention`));
-  if (unreadable > 0) {
-    parts.push({
-      text: `findings unreadable for ${unreadable} agent${unreadable === 1 ? "" : "s"}`,
-      tone: "attention",
-    });
+  for (const [status, reason] of REASONS) {
+    const n = rows.filter((r) => r.operational === status).length;
+    if (n > 0) parts.push({ text: reason(n), tone: "attention" });
   }
+  // The badge turns to "Needs attention" for this too, so the line has to say so.
+  if (inference) parts.push({ text: "findings written without model review", tone: "attention" });
 
   const ages = rows.map((r) => r.lastRunAgeMs).filter((a): a is number => a !== null);
   if (ages.length > 0) parts.push(muted(`last scan ${formatAge(Math.min(...ages))}`));
-  else if (unreadable === 0) parts.push(muted("no scans yet"));
+  else if (!rows.some((r) => r.operational === "unreadable")) parts.push(muted("no scans yet"));
 
   // Critical and high only, matching what deriveAgentStatus and the practice ring already count
   // toward risk. Medium and below are real findings but are not what an account owner scanning a

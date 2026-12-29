@@ -65,7 +65,7 @@ export function ReportView({
           <div>
             {/* Named for what it is. The sidebar, the brief's button and /reports all call this
                 the Weekly Report, so this heading does too. */}
-            <h1 className="text-xl font-bold tracking-tight text-fg">Weekly Report</h1>
+            <h2 className="text-xl font-bold tracking-tight text-fg">Weekly Report</h2>
             <p className="mt-1 text-xs text-fg-faint">
               {accountName} &middot; Generated {model.dateLine} &middot; findings from the
               last {model.windowDays} days
