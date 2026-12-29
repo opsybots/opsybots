@@ -36,11 +36,10 @@ BOUNDARY = {"Fn::If": ["HasPermissionsBoundary", {"Ref": "PermissionsBoundaryArn
 # Scan this account: the parameters that create this account's agents as the nested AgentsStack, and
 # the values the template derives from them (the one-stack design, "The dashboard template: the
 # AgentsStack resource").
-DEPLOY_PARAMS = {a["cfnParam"] for a in MANIFEST["agents"]}
-SCAN_PARAMS = {
-    "ScanThisAccount", "ScanRegions", "OrgContext", "AgentsResourcePrefix", "AgentsExternalId",
-    "AgentsTemplateUrl", "AgentsArtifactVersion",
-} | DEPLOY_PARAMS
+# The agents this account runs: every released one. The form has no switch for them; an agent nobody
+# wants is paused from the dashboard.
+AGENT_CHOICES = {a["cfnParam"]: "yes" if a["onboardable"] else "no" for a in MANIFEST["agents"]}
+SCAN_PARAMS = {"ScanThisAccount", "ScanRegions", "OrgContext", "AgentsResourcePrefix", "AgentsExternalId"}
 PREFIX = {"Fn::If": ["HasAgentsResourcePrefix", {"Ref": "AgentsResourcePrefix"}, {"Fn::Sub": "opsybots-${AWS::AccountId}"}]}
 EXTERNAL_ID = {
     "Fn::If": ["HasAgentsExternalId", {"Ref": "AgentsExternalId"}, {"Fn::Select": [2, {"Fn::Split": ["/", {"Ref": "AWS::StackId"}]}]}]
@@ -48,7 +47,7 @@ EXTERNAL_ID = {
 REGIONS = {"Fn::If": ["HasScanRegions", {"Ref": "ScanRegions"}, {"Ref": "AWS::Region"}]}
 # Conditions that change only a value, never what exists or what waits (order_neutral_misuses proves
 # it), so combinations() holds the parameters only they read at "".
-ORDER_NEUTRAL_CONDITIONS = {"HasScanRegions", "HasAgentsResourcePrefix", "HasAgentsExternalId", "HasAgentsTemplateUrl", "HasAgentsArtifactVersion"}
+ORDER_NEUTRAL_CONDITIONS = {"HasScanRegions", "HasAgentsResourcePrefix", "HasAgentsExternalId"}
 
 APP_BASE_URL = {
     "Fn::If": [
@@ -373,19 +372,54 @@ def test_the_rules_bound_the_regions_and_the_domain_parameters():
 def test_the_scan_this_account_parameters_mirror_the_agents_template():
     p, o = T["Parameters"], ONBOARDING["Parameters"]
     assert {k: p["ScanThisAccount"][k] for k in ("Type", "AllowedValues", "Default")} == {"Type": "String", "AllowedValues": ["yes", "no"], "Default": "yes"}
-    for name in DEPLOY_PARAMS | {"OrgContext"}:
-        assert p[name] == o[name], name
+    assert p["OrgContext"] == o["OrgContext"]
     assert p["ScanRegions"]["AllowedPattern"] == "^$|" + o["Regions"]["AllowedPattern"]
     assert p["AgentsResourcePrefix"]["AllowedPattern"] == "^$|" + o["ResourcePrefix"]["AllowedPattern"]
     assert p["AgentsExternalId"]["AllowedPattern"] == "^$|^.{8,}$"
-    for name in ("ScanRegions", "AgentsResourcePrefix", "AgentsExternalId", "AgentsTemplateUrl", "AgentsArtifactVersion"):
+    for name in ("ScanRegions", "AgentsResourcePrefix", "AgentsExternalId"):
         assert p[name]["Default"] == "", name
 
 
-def test_the_scan_parameters_have_their_own_group_and_the_overrides_are_advanced():
-    groups = {g["Label"]["default"]: g["Parameters"] for g in T["Metadata"]["AWS::CloudFormation::Interface"]["ParameterGroups"]}
-    assert groups["Scan this account"] == ["ScanThisAccount", "ScanRegions", *[a["cfnParam"] for a in MANIFEST["agents"]], "OrgContext"]
-    assert groups["Advanced"][-4:] == ["AgentsResourcePrefix", "AgentsExternalId", "AgentsTemplateUrl", "AgentsArtifactVersion"]
+def test_the_form_starts_with_the_required_settings_and_ends_with_the_advanced_ones():
+    # CloudFormation shows every parameter, in the groups' order, so the order is all the form has.
+    groups = [(g["Label"]["default"], g["Parameters"]) for g in T["Metadata"]["AWS::CloudFormation::Interface"]["ParameterGroups"]]
+    required = [name for name, p in T["Parameters"].items() if "Default" not in p]
+    assert groups[0] == ("Required: your organization", required)
+    assert groups[1] == ("Scan this account (optional)", ["ScanThisAccount", "ScanRegions", "OrgContext"])
+    assert all(label.endswith("(optional)") for label, _ in groups[1:-1]), groups
+    assert groups[-1] == ("Advanced (most people leave these as they are)", [
+        "ResourcePrefix", "ArtifactBucket", "PermissionsBoundaryArn", "AdditionalSigningProfileArns",
+        "AgentsResourcePrefix", "AgentsExternalId"])
+    # A parameter in no group lands under "Other parameters", after Advanced.
+    placed = [name for _, names in groups for name in names]
+    assert sorted(placed) == sorted(T["Parameters"])
+
+
+def test_every_setting_has_a_plain_name_of_its_own():
+    labels = {name: label["default"] for name, label in T["Metadata"]["AWS::CloudFormation::Interface"]["ParameterLabels"].items()}
+    assert set(labels) == set(T["Parameters"])
+    assert len(set(labels.values())) == len(labels)
+    for name, label in labels.items():
+        # A code name would be one word with a capital inside it, as the parameters' own names are.
+        assert not re.search(r"\b[A-Z][a-z]+[A-Z]", label), (name, label)
+
+
+def test_the_form_never_sends_a_reader_to_a_setting_by_its_code_name():
+    # The console shows a labelled parameter by its label, so a description or a refusal that names
+    # another one by its code name points at nothing on the page.
+    shown = {name: p["Description"] for name, p in T["Parameters"].items()}
+    shown |= {f"{rule}[{i}]": a["AssertDescription"] for rule, r in T["Rules"].items() for i, a in enumerate(r["Assertions"])}
+    named = {where: [n for n in T["Parameters"] if re.search(rf"\b{n}\b", text)] for where, text in shown.items()}
+    assert {where: names for where, names in named.items() if names} == {}
+
+
+def test_every_released_agent_is_on_and_the_form_has_no_switch_for_one():
+    assert not [name for name in T["Parameters"] if name.startswith("Deploy")]
+    params = R["AgentsStack"]["Properties"]["Parameters"]
+    assert {k: v for k, v in params.items() if k.startswith("Deploy")} == AGENT_CHOICES
+    assert R["Install"]["Properties"]["ThisAccount"]["Fn::If"][1]["Agents"] == AGENT_CHOICES
+    # An account connected from the dashboard starts with the same agents.
+    assert {n: p["Default"] for n, p in ONBOARDING["Parameters"].items() if n.startswith("Deploy")} == AGENT_CHOICES
 
 
 def test_the_agents_stack_is_the_releases_onboarding_template_and_survives_its_parent():
@@ -394,19 +428,19 @@ def test_the_agents_stack_is_the_releases_onboarding_template_and_survives_its_p
     # Kept by every operation except a failed one that created it, so a failed first install leaves
     # nothing behind to refuse the retry for its bucket name.
     assert s["DeletionPolicy"] == "RetainExceptOnCreate" and s["UpdateReplacePolicy"] == "Retain"
-    assert s["Properties"]["TemplateURL"] == {"Fn::If": ["HasAgentsTemplateUrl", {"Ref": "AgentsTemplateUrl"}, {"Fn::Sub": [
+    assert s["Properties"]["TemplateURL"] == {"Fn::Sub": [
         "https://${Bucket}.s3.${AWS::Region}.amazonaws.com/cloudformation/${Version}/opsybots-onboarding.yaml",
-        {"Bucket": BUCKET, "Version": VERSION_IN_MAP}]}]}
+        {"Bucket": BUCKET, "Version": VERSION_IN_MAP}]}
 
 
-def test_the_agents_stack_passes_every_agents_template_parameter():
+def test_the_agents_stack_passes_every_agents_template_parameter_but_the_version():
     params = R["AgentsStack"]["Properties"]["Parameters"]
-    assert set(params) == set(ONBOARDING["Parameters"])
+    # Left out, ArtifactVersion takes the agents template's own default, its release's version.
+    assert set(params) == set(ONBOARDING["Parameters"]) - {"ArtifactVersion"}
     # Adoption depends on this value: an existing agents stack trusts the parent's DashboardRole.
     assert params["DashboardPrincipalArn"] == {"Fn::GetAtt": "DashboardRole.Arn"}
     assert params["ExternalId"] == EXTERNAL_ID and params["Regions"] == REGIONS and params["ResourcePrefix"] == PREFIX
-    assert params["ArtifactVersion"] == {"Fn::If": ["HasAgentsArtifactVersion", {"Ref": "AgentsArtifactVersion"}, {"Ref": "AWS::NoValue"}]}
-    for same in ("ArtifactBucket", "PermissionsBoundaryArn", "AdditionalSigningProfileArns", "OrgContext", *DEPLOY_PARAMS):
+    for same in ("ArtifactBucket", "PermissionsBoundaryArn", "AdditionalSigningProfileArns", "OrgContext"):
         assert params[same] == {"Ref": same}, same
 
 
@@ -415,11 +449,9 @@ def test_install_and_prepare_carry_this_account_only_when_it_is_scanned():
     assert cond == "ScansThisAccount" and other == {"Ref": "AWS::NoValue"}
     assert body["StackId"] == {"Ref": "AgentsStack"} and body["ResourcePrefix"] == PREFIX
     assert body["ExternalId"] == EXTERNAL_ID and body["Regions"] == REGIONS
-    assert body["Agents"] == {n: {"Ref": n} for n in DEPLOY_PARAMS}
-    assert set(body) == {"StackId", "ResourcePrefix", "ExternalId", "Regions", "Agents", "OrgContext", "TemplateUrl", "ArtifactVersion"}
-    # The install function reads none of these three: they are here so that changing one reruns the smoke check.
+    assert set(body) == {"StackId", "ResourcePrefix", "ExternalId", "Regions", "Agents", "OrgContext"}
+    # The install function does not read this one: it is here so that changing it reruns the smoke check.
     assert body["OrgContext"] == {"Ref": "OrgContext"}
-    assert body["TemplateUrl"] == {"Ref": "AgentsTemplateUrl"} and body["ArtifactVersion"] == {"Ref": "AgentsArtifactVersion"}
     assert R["Prepare"]["Properties"]["ThisAccount"] == {"Fn::If": ["ScansThisAccount", {"ResourcePrefix": PREFIX}, {"Ref": "AWS::NoValue"}]}
 
 
@@ -838,7 +870,7 @@ def test_the_parameter_combinations_the_order_is_checked_under_are_pinned():
     assert set(parameters_read(T)) == {
         "ArtifactBucket", "PermissionsBoundaryArn", "AdditionalSigningProfileArns", "DomainName", "CertificateArn",
         "HostedZoneId", "DisableExecuteApiEndpoint", "ReportSenderEmail", "AlarmEmail", "EnableWaf", "EnableAgentAccess",
-        "ScanThisAccount", "ScanRegions", "AgentsResourcePrefix", "AgentsExternalId", "AgentsTemplateUrl", "AgentsArtifactVersion",
+        "ScanThisAccount", "ScanRegions", "AgentsResourcePrefix", "AgentsExternalId",
     }
     allowed = combinations(T)
     # The four domain-related parameters (DomainName, CertificateArn, HostedZoneId and
@@ -847,12 +879,11 @@ def test_the_parameter_combinations_the_order_is_checked_under_are_pinned():
     # the address on or off (3), so 1 + 2 * 3 = 7. The other seven parameters (ArtifactBucket,
     # PermissionsBoundaryArn, AdditionalSigningProfileArns, ReportSenderEmail, AlarmEmail, EnableWaf and
     # EnableAgentAccess) are independent at two values each: 2^7 = 128. 7 * 128 = 896. ScanThisAccount
-    # (yes or no) doubles it: 896 * 2 = 1792. The five parameters only ORDER_NEUTRAL_CONDITIONS read (ScanRegions,
-    # AgentsResourcePrefix, AgentsExternalId, AgentsTemplateUrl and AgentsArtifactVersion) take "" alone,
-    # so they multiply it by 1. A Rules or Conditions change that alters the count must change this
+    # (yes or no) doubles it: 896 * 2 = 1792. The three parameters only ORDER_NEUTRAL_CONDITIONS read (ScanRegions,
+    # AgentsResourcePrefix and AgentsExternalId) take "" alone, so they multiply it by 1. A Rules or Conditions change that alters the count must change this
     # number on purpose.
     assert len(allowed) == 1792
-    assert {c[name] for c in allowed for name in ("ScanRegions", "AgentsResourcePrefix", "AgentsExternalId", "AgentsTemplateUrl", "AgentsArtifactVersion")} == {""}
+    assert {c[name] for c in allowed for name in ("ScanRegions", "AgentsResourcePrefix", "AgentsExternalId")} == {""}
     assert not [c for c in allowed if c["DisableExecuteApiEndpoint"] == "yes" and not (c["DomainName"] and c["HostedZoneId"])]
     assert not [c for c in allowed if (c["CertificateArn"] or c["HostedZoneId"]) and not c["DomainName"]]
 
@@ -1241,16 +1272,16 @@ def test_agent_access_is_off_by_default_and_only_its_cognito_half_is_conditional
 
 def test_agent_access_has_a_parameter_group_of_its_own():
     groups = [(g["Label"]["default"], g["Parameters"]) for g in T["Metadata"]["AWS::CloudFormation::Interface"]["ParameterGroups"]]
-    at = [label for label, _ in groups].index("Email, alarms and sign-in protection")
-    assert groups[at + 1] == ("Access for your own AI agents", ["EnableAgentAccess"])
+    at = [label for label, _ in groups].index("Email, alarms and sign-in protection (optional)")
+    assert groups[at + 1] == ("Access for your own AI agents (optional)", ["EnableAgentAccess"])
 
 
 def test_update_checks_are_on_by_default_and_the_setting_has_a_group_of_its_own():
     p = T["Parameters"]["CheckForUpdates"]
     assert p["Default"] == "yes" and p["AllowedValues"] == ["yes", "no"]
     groups = [(g["Label"]["default"], g["Parameters"]) for g in T["Metadata"]["AWS::CloudFormation::Interface"]["ParameterGroups"]]
-    at = [label for label, _ in groups].index("Access for your own AI agents")
-    assert groups[at + 1] == ("Updates", ["CheckForUpdates"])
+    at = [label for label, _ in groups].index("Access for your own AI agents (optional)")
+    assert groups[at + 1] == ("Updates (optional)", ["CheckForUpdates"])
     # It changes what two functions do, never which resources exist.
     assert "CheckForUpdates" not in json.dumps(T["Conditions"]) + json.dumps(T["Rules"])
 
@@ -1683,7 +1714,7 @@ def test_the_parameter_descriptions_tell_a_customer_what_they_will_meet():
 
     # A domain with neither a certificate nor a zone has the stack wait on the customer's own DNS.
     cert = words("CertificateArn")
-    assert "With HostedZoneId empty too" in cert and "possibly for hours" in cert
+    assert "With Route 53 hosted zone ID empty too" in cert and "possibly for hours" in cert
     assert "DNS validation record" in cert and "stack's events" in cert
     # CloudFormation names the assets bucket and the Cognito client secret, so the prefix does not name every resource.
     prefix = words("ResourcePrefix")
@@ -1707,8 +1738,11 @@ def test_the_parameter_descriptions_tell_a_customer_what_they_will_meet():
     assert words("DisableExecuteApiEndpoint").endswith("Changing this changes the address AI agents use, so each one must be connected again.")
     # Beside the parameter the reader is about to change, not beside the one that makes it matter.
     assert words("DomainName").endswith(
-        "If DisableExecuteApiEndpoint is yes, set it to no in the update that changes this, and back to yes in the next one."
+        "If Turn off the default address is yes, set it to no in the update that changes this, and back to yes in the next one."
     )
+    # What yes runs, and where to stop one agent, now that the form has no switch per agent.
+    scan = words("ScanThisAccount")
+    assert "every OpsyBots agent" in scan and "pause any of them from the dashboard" in scan
 
 
 def test_no_dash_no_evaluation_wording_and_no_literal_signer_prefix_outside_the_mapping():

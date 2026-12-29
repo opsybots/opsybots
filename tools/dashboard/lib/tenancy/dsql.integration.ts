@@ -43,10 +43,11 @@ import { drizzle, migrate } from "@aws/aurora-dsql-drizzle";
 import { eq } from "drizzle-orm";
 import * as schema from "./schema";
 import { applyGrants, type GrantRoles } from "./app-role";
-import { withTx, type TenancyDb } from "./db";
+import { retrySchemaChange, withTx, type TenancyDb } from "./db";
 import { removeAccount, restoreAccount } from "./account-removal";
 import { leaseLock } from "./job-lock";
 import { makeMembershipsRepo } from "./memberships-repo";
+import { retryConflicts } from "./migrate-runner";
 import { renameSchema, splitStatements, STATEMENT_BREAKPOINT } from "./migrations-compat";
 import { makeSlackChannelsRepo } from "./slack-channels-repo";
 import type { SecretCrypto } from "./crypto";
@@ -108,12 +109,30 @@ function endpoint(): string {
   return host;
 }
 
-/** A one-connection pool as `user`, with search_path pinned to the test schema. */
+/**
+ * A one-connection pool as `user`, with search_path pinned to the test schema.
+ *
+ * It retries a schema change (OC001) as the application's own pools do: DSQL refuses a statement on a
+ * connection whose copy of the schema is out of date, and this suite changes tables and privileges
+ * while its connections are open. Only OC001, so a test that provokes a lost race still sees it.
+ */
 function connect(user: string) {
-  return drizzle({
-    connection: { host: endpoint(), user, max: 1, options: `-c search_path=${SCHEMA}` },
+  const max = 1;
+  const db = drizzle({
+    connection: { host: endpoint(), user, max, options: `-c search_path=${SCHEMA}` },
     schema,
   });
+  retrySchemaChange(db.$client, max);
+  return db;
+}
+
+/**
+ * Run one statement that changes the schema or a privilege, as the install does: again when DSQL
+ * refuses it over a conflict. DSQL analyzes a table in the background after a write, and that job
+ * can be updating the catalog rows of the very table a DROP or a GRANT names (OC000).
+ */
+async function ddl(conn: Conn, text: string): Promise<void> {
+  await retryConflicts(conn.$client).query(text);
 }
 
 /** SQLSTATE of a pg error, or of the pg error a Drizzle error wraps as its cause. */
@@ -165,14 +184,14 @@ async function dropTestTables(admin: Conn): Promise<void> {
   // child than a parent.
   const unknown = [...present].filter((t) => !known.includes(t)).sort();
   for (const table of [...unknown, ...known.filter((t) => present.has(t))]) {
-    await admin.$client.query(`DROP TABLE ${SCHEMA}."${table}"`);
+    await ddl(admin, `DROP TABLE ${SCHEMA}."${table}"`);
   }
   const tracking = await admin.$client.query(
     "select 1 from information_schema.tables where table_schema = $1 and table_name = $2",
     [MIGRATIONS_SCHEMA, MIGRATIONS_TABLE],
   );
   if (tracking.rows.length > 0) {
-    await admin.$client.query(`DROP TABLE ${MIGRATIONS_SCHEMA}.${MIGRATIONS_TABLE}`);
+    await ddl(admin, `DROP TABLE ${MIGRATIONS_SCHEMA}.${MIGRATIONS_TABLE}`);
   }
 }
 
@@ -183,7 +202,7 @@ async function revokePreviousGrants(admin: Conn): Promise<void> {
     [APP_ROLE, PURGE_ROLE],
   );
   for (const m of mappings) {
-    await admin.$client.query(`AWS IAM REVOKE ${String(m.pg_role_name)} FROM '${String(m.arn)}'`);
+    await ddl(admin, `AWS IAM REVOKE ${String(m.pg_role_name)} FROM '${String(m.arn)}'`);
   }
   const { rows: roles } = await admin.$client.query(
     "select rolname from pg_roles where rolname in ($1, $2)",
@@ -198,11 +217,12 @@ async function revokePreviousGrants(admin: Conn): Promise<void> {
   // because dropTestTables has already dropped every table they name.
   for (const role of [APP_ROLE, PURGE_ROLE]) {
     if (present.has(role)) {
-      await admin.$client.query(`REVOKE USAGE ON SCHEMA ${SCHEMA} FROM ${role}`);
+      await ddl(admin, `REVOKE USAGE ON SCHEMA ${SCHEMA} FROM ${role}`);
     }
   }
   if (present.has(APP_ROLE)) {
-    await admin.$client.query(
+    await ddl(
+      admin,
       `ALTER DEFAULT PRIVILEGES IN SCHEMA ${SCHEMA} ` +
         `REVOKE SELECT, INSERT, UPDATE, DELETE ON TABLES FROM ${APP_ROLE}`,
     );
@@ -281,6 +301,7 @@ describe("Aurora DSQL integration", () => {
   let appOther: Conn;
   let purge: Conn;
   let roleArn: string;
+  let roles: GrantRoles;
   let migrations: { folder: string; journal: JournalEntry[] } | undefined;
   const migrateConfig = () => ({
     migrationsFolder: migrations!.folder,
@@ -313,15 +334,15 @@ describe("Aurora DSQL integration", () => {
       throw new Error(`baseline did not apply: ${JSON.stringify(result.error)}`);
     }
 
-    const roles: GrantRoles = {
+    roles = {
       app: APP_ROLE,
       purge: PURGE_ROLE,
       appIamRoleArn: roleArn,
       schema: SCHEMA,
     };
-    await applyGrants(admin.$client, roles);
+    await applyGrants(retryConflicts(admin.$client), roles);
     // db:migrate re-applies the block on every deploy, so a second pass must succeed too.
-    await applyGrants(admin.$client, roles);
+    await applyGrants(retryConflicts(admin.$client), roles);
 
     app = connect(APP_ROLE);
     appOther = connect(APP_ROLE);
@@ -453,9 +474,19 @@ describe("Aurora DSQL integration", () => {
       expect(rowCount).toBe(1);
     });
 
+    // Every update re-applies the grants while the dashboard's connections are open. Without
+    // retrySchemaChange, DSQL refused the next statement after 10 of 12 such changes.
+    it("keeps an open connection working when the grants are applied again under it", async () => {
+      for (let round = 0; round < 6; round++) {
+        await newTenant();
+        await applyGrants(retryConflicts(admin.$client), roles);
+        await newTenant();
+      }
+    });
+
     it("covers a table created after the grants, through the default privileges", async () => {
       const table = `${SCHEMA}.ci_created_after_grants`;
-      await admin.$client.query(`CREATE TABLE ${table} (id uuid PRIMARY KEY, note text NOT NULL)`);
+      await ddl(admin, `CREATE TABLE ${table} (id uuid PRIMARY KEY, note text NOT NULL)`);
       try {
         const id = randomUUID();
         await app.$client.query(`insert into ${table} (id, note) values ($1, 'a')`, [id]);
@@ -463,7 +494,7 @@ describe("Aurora DSQL integration", () => {
         const { rowCount } = await app.$client.query(`delete from ${table} where id = $1`, [id]);
         expect(rowCount).toBe(1);
       } finally {
-        await admin.$client.query(`DROP TABLE ${table}`);
+        await ddl(admin, `DROP TABLE ${table}`);
       }
     });
 
@@ -481,7 +512,7 @@ describe("Aurora DSQL integration", () => {
             `CREATE TABLE in ${target} as ${APP_ROLE}`,
           );
         } finally {
-          await admin.$client.query(`DROP TABLE IF EXISTS ${table}`);
+          await ddl(admin, `DROP TABLE IF EXISTS ${table}`);
         }
       }
     });
@@ -867,7 +898,8 @@ describe("Aurora DSQL integration", () => {
         return rows.length > 0;
       };
       try {
-        await admin.$client.query(
+        await ddl(
+          admin,
           `CREATE TABLE ${table} (id uuid PRIMARY KEY, kept text NOT NULL, dropped text NOT NULL DEFAULT 'active')`,
         );
         expect(await columns()).toEqual(["dropped", "id", "kept"]);
@@ -877,17 +909,17 @@ describe("Aurora DSQL integration", () => {
           { id, kept: "row", dropped: "active" },
         ]);
 
-        await admin.$client.query(`ALTER TABLE ${table} DROP COLUMN dropped`);
+        await ddl(admin, `ALTER TABLE ${table} DROP COLUMN dropped`);
         expect(await columns()).toEqual(["id", "kept"]);
         // The row survived the drop, and it no longer carries the dropped column.
         expect((await admin.$client.query(`SELECT * FROM ${table}`)).rows).toEqual([
           { id, kept: "row" },
         ]);
 
-        await admin.$client.query(`DROP TABLE ${table}`);
+        await ddl(admin, `DROP TABLE ${table}`);
         expect(await exists()).toBe(false);
       } finally {
-        await admin.$client.query(`DROP TABLE IF EXISTS ${table}`);
+        await ddl(admin, `DROP TABLE IF EXISTS ${table}`);
       }
     });
   });
@@ -920,7 +952,7 @@ describe("Aurora DSQL integration", () => {
           "where migration_folder_millis = $1 and statement_index = $2",
         [target.millis, target.index],
       );
-      await admin.$client.query(`DROP ${target.kind} ${SCHEMA}."${target.name}"`);
+      await ddl(admin, `DROP ${target.kind} ${SCHEMA}."${target.name}"`);
       expect(await targetExists()).toBe(false);
 
       const resumed = await migrate(admin, migrateConfig());

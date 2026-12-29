@@ -122,8 +122,7 @@ aws cloudformation create-stack \
 | `ExternalId` | none | The value your dashboard sends when it assumes those roles, at least 8 characters. Keep the value the dashboard gives you |
 | `ResourcePrefix` | `opsybots` | Names every resource; the findings bucket is `<prefix>-agent-findings`. S3 bucket names are global, so pick a prefix of your own: the wizard uses `opsybots-<account id>` |
 | `Regions` | `us-east-1` | The comma-separated regions the per-region agents scan |
-| `DeployCostWatchdog`, `DeployIamAuditor`, `DeploySecurityScanner`, `DeployDriftWatcher` | `yes` | Whether to deploy that agent |
-| `DeployReliabilityScanner`, `DeployThreatScanner`, `DeployPerformanceScanner`, `DeployCommitmentScanner`, `DeploySunsetScanner`, `DeployQuantumScanner` | `no` | Whether to deploy that agent |
+| `DeployCostWatchdog`, `DeployIamAuditor`, `DeploySecurityScanner`, `DeployDriftWatcher`, `DeployReliabilityScanner`, `DeployThreatScanner`, `DeployPerformanceScanner`, `DeployCommitmentScanner`, `DeploySunsetScanner`, `DeployQuantumScanner` | `yes` | Whether to deploy that agent. You can also pause one from the dashboard later |
 | `OrgContext` | `an organization running on AWS` | The compliance context woven into each agent's model prompt, which shapes how the model grades compliance-sensitive findings (a HIPAA-regulated organization says so here) |
 | `ArtifactVersion` | the template's own release | The release whose zips the stack loads. With the default `ArtifactBucket`: a published version, v2.0.0 or later |
 | `ArtifactBucket` | empty | Empty loads the zips from the OpsyBots artifact bucket in the launch region; see section 2 |

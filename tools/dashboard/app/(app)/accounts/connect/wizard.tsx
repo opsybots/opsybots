@@ -305,7 +305,7 @@ export function ConnectWizard({
             <legend className="text-sm font-medium">Agents to deploy</legend>
             {agents.map((a) => (
               <label key={a.id} className="flex items-center gap-2 text-sm">
-                <input type="checkbox" name={`agent_${a.id}`} defaultChecked={a.onByDefault} /> {a.label}
+                <input type="checkbox" name={`agent_${a.id}`} defaultChecked /> {a.label}
               </label>
             ))}
           </fieldset>

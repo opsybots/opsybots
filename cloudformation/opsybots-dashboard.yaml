@@ -6,21 +6,46 @@ Description: >-
 
 Metadata:
   AWS::CloudFormation::Interface:
+    # CloudFormation always shows every parameter, and one in no group lands under "Other parameters".
+    # So the groups are the form: what is required first, what most people never touch last.
     ParameterGroups:
-      - Label: { default: Your organization }
+      - Label: { default: "Required: your organization" }
         Parameters: [OrganizationName, AdminEmail]
-      - Label: { default: Address }
+      - Label: { default: Scan this account (optional) }
+        Parameters: [ScanThisAccount, ScanRegions, OrgContext]
+      - Label: { default: Your own web address (optional) }
         Parameters: [DomainName, CertificateArn, HostedZoneId, DisableExecuteApiEndpoint]
-      - Label: { default: "Email, alarms and sign-in protection" }
+      - Label: { default: "Email, alarms and sign-in protection (optional)" }
         Parameters: [ReportSenderEmail, AlarmEmail, EnableWaf]
-      - Label: { default: Access for your own AI agents }
+      - Label: { default: Access for your own AI agents (optional) }
         Parameters: [EnableAgentAccess]
-      - Label: { default: Updates }
+      - Label: { default: Updates (optional) }
         Parameters: [CheckForUpdates]
-      - Label: { default: Scan this account }
-        Parameters: [ScanThisAccount, ScanRegions, DeployCostWatchdog, DeployIamAuditor, DeploySecurityScanner, DeployDriftWatcher, DeployReliabilityScanner, DeployPerformanceScanner, DeployCommitmentScanner, DeploySunsetScanner, DeployThreatScanner, DeployQuantumScanner, OrgContext]
-      - Label: { default: Advanced }
-        Parameters: [ResourcePrefix, ArtifactBucket, PermissionsBoundaryArn, AdditionalSigningProfileArns, AgentsResourcePrefix, AgentsExternalId, AgentsTemplateUrl, AgentsArtifactVersion]
+      - Label: { default: Advanced (most people leave these as they are) }
+        Parameters: [ResourcePrefix, ArtifactBucket, PermissionsBoundaryArn, AdditionalSigningProfileArns, AgentsResourcePrefix, AgentsExternalId]
+    # The console shows these in place of the parameters' own names, so a description, a refusal or a
+    # page of the dashboard that points at a setting uses its label.
+    ParameterLabels:
+      OrganizationName: { default: Organization name }
+      AdminEmail: { default: Admin email }
+      ScanThisAccount: { default: Scan this account }
+      ScanRegions: { default: Regions to scan }
+      OrgContext: { default: About your organization }
+      DomainName: { default: Domain name }
+      CertificateArn: { default: Certificate ARN }
+      HostedZoneId: { default: Route 53 hosted zone ID }
+      DisableExecuteApiEndpoint: { default: Turn off the default address }
+      ReportSenderEmail: { default: Report sender email }
+      AlarmEmail: { default: Alarm email }
+      EnableWaf: { default: Limit sign-in attempts with AWS WAF }
+      EnableAgentAccess: { default: Agent access }
+      CheckForUpdates: { default: Check for updates }
+      ResourcePrefix: { default: Resource prefix }
+      ArtifactBucket: { default: Artifact bucket }
+      PermissionsBoundaryArn: { default: Permissions boundary ARN }
+      AdditionalSigningProfileArns: { default: Extra signing profile ARNs }
+      AgentsResourcePrefix: { default: "Agents' resource prefix" }
+      AgentsExternalId: { default: "Agents' external ID" }
 
 Parameters:
   OrganizationName:
@@ -30,8 +55,9 @@ Parameters:
     Description: Your organization's name, as the dashboard shows it. Rename it later in Settings.
   AdminEmail:
     Type: String
-    AllowedPattern: "^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$"
-    ConstraintDescription: must be an email address.
+    # The rule Install holds this address to, so a bad one is refused here and not after eight minutes.
+    AllowedPattern: "^(?:[A-Za-z0-9_'+\\-]+\\.)*[A-Za-z0-9_'+\\-]*[A-Za-z0-9_+-]@(?:[A-Za-z0-9][A-Za-z0-9\\-]*\\.)+[A-Za-z]{2,}$"
+    ConstraintDescription: must be one email address and nothing else, such as jo@example.com.
     Description: >-
       The first admin's email address. Cognito emails it a temporary password when the stack
       finishes. Updating the stack with another address makes that person an admin too.
@@ -41,30 +67,30 @@ Parameters:
     AllowedPattern: "^$|^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z][a-z0-9-]{0,61}[a-z0-9]$"
     Description: >-
       Optional. A domain for the dashboard, such as opsybots.example.com. The dashboard is served at
-      https://<domain>/app. If DisableExecuteApiEndpoint is yes, set it to no in the update that
+      https://<domain>/app. If Turn off the default address is yes, set it to no in the update that
       changes this, and back to yes in the next one.
   CertificateArn:
     Type: String
     Default: ""
     AllowedPattern: "^$|^arn:aws[a-z-]*:acm:[a-z0-9-]+:[0-9]{12}:certificate/[A-Za-z0-9-]+$"
     Description: >-
-      Optional, with DomainName. An ACM certificate for it in this region. Empty requests one,
-      validated by DNS. With HostedZoneId empty too, creating the stack waits, possibly for hours,
-      until you add the DNS validation record that CloudFormation shows in the stack's events.
+      Optional, with Domain name. An ACM certificate for it in this region. Empty requests one,
+      validated by DNS. With Route 53 hosted zone ID empty too, creating the stack waits, possibly for
+      hours, until you add the DNS validation record that CloudFormation shows in the stack's events.
   HostedZoneId:
     Type: String
     Default: ""
     AllowedPattern: "^$|^Z[A-Z0-9]{1,31}$"
     Description: >-
-      Optional, with DomainName. Its Route 53 hosted zone, so the stack writes the certificate's
+      Optional, with Domain name. Its Route 53 hosted zone, so the stack writes the certificate's
       validation record and the domain's alias record itself.
   DisableExecuteApiEndpoint:
     Type: String
     Default: "no"
     AllowedValues: ["no", "yes"]
     Description: >-
-      yes turns off the default execute-api address. Needs DomainName and HostedZoneId. Changing this
-      changes the address AI agents use, so each one must be connected again.
+      yes turns off the default execute-api address. Needs Domain name and Route 53 hosted zone ID.
+      Changing this changes the address AI agents use, so each one must be connected again.
   ReportSenderEmail:
     Type: String
     Default: ""
@@ -102,14 +128,16 @@ Parameters:
       so the dashboard can say when there is an update. The request carries nothing about you or this
       install. no never downloads it. Nothing is installed by itself either way.
   # Scan this account: the agents for this stack's own account, created as the nested AgentsStack.
-  # Each Deploy<Agent> and OrgContext is the agents template's own definition, unchanged.
+  # There is no switch per agent: AgentsStack turns every released one on, and the dashboard pauses
+  # them. OrgContext is the agents template's own definition, unchanged.
   ScanThisAccount:
     Type: String
     Default: "yes"
     AllowedValues: ["yes", "no"]
     Description: >-
-      yes creates this account's agents as part of this stack. Choose no when this account already
-      has OpsyBots agents; they stay connected as they are.
+      yes runs every OpsyBots agent in this account, as part of this stack. You can pause any of them
+      from the dashboard. Choose no when this account already has OpsyBots agents; they stay connected
+      as they are.
   ScanRegions:
     Type: String
     Default: ""
@@ -117,56 +145,12 @@ Parameters:
     Description: >-
       Optional. Comma-separated regions this account's agents scan, such as us-east-1,eu-west-1.
       Empty scans this stack's region.
-  DeployCostWatchdog:
-    Type: String
-    AllowedValues: ["yes", "no"]
-    Default: "yes"
-  DeployIamAuditor:
-    Type: String
-    AllowedValues: ["yes", "no"]
-    Default: "yes"
-  DeploySecurityScanner:
-    Type: String
-    AllowedValues: ["yes", "no"]
-    Default: "yes"
-  DeployDriftWatcher:
-    Type: String
-    AllowedValues: ["yes", "no"]
-    Default: "yes"
-  DeployReliabilityScanner:
-    Type: String
-    AllowedValues: ["yes", "no"]
-    Default: "no"
-    Description: Deploy the Reliability Scanner agent (resilience posture, backups, Multi-AZ, DLQs, deletion protection).
-  DeployPerformanceScanner:
-    Type: String
-    AllowedValues: ["yes", "no"]
-    Default: "no"
-    Description: Deploy the Performance Scanner agent (performance-efficiency posture, saturation, scaling headroom, caching).
-  DeployCommitmentScanner:
-    Type: String
-    AllowedValues: ["yes", "no"]
-    Default: "no"
-    Description: Deploy the Commitment Scanner agent (Savings Plans + RDS Reserved Instance coverage, utilization, and expiry).
-  DeploySunsetScanner:
-    Type: String
-    AllowedValues: ["yes", "no"]
-    Default: "no"
-    Description: Deploy the Sunset Scanner agent (end-of-support / currency, deprecated runtimes, EOL engines, previous-gen hardware, expiring CA certs, pending forced maintenance).
-  DeployThreatScanner:
-    Type: String
-    AllowedValues: ["yes", "no"]
-    Default: "no"
-    Description: Deploy the Threat Digest agent (reads GuardDuty threats, Inspector CVEs, and Security Hub control failures into a weekly digest).
-  DeployQuantumScanner:
-    Type: String
-    AllowedValues: ["yes", "no"]
-    Default: "no"
-    Description: Deploy the Quantum Readiness agent (post-quantum readiness of key exchange, keys and certificates, with a cryptographic inventory).
   OrgContext:
     Type: String
     Default: an organization running on AWS
-    Description: Compliance context woven into each agent's LLM prompt.
+    Description: >-
+      Optional. A few words the agents weigh when they grade findings, such as a healthcare company
+      that must meet HIPAA.
   ResourcePrefix:
     Type: String
     Default: opsybots
@@ -201,28 +185,16 @@ Parameters:
     Default: ""
     AllowedPattern: "^$|^[a-z][a-z0-9-]{1,30}$"
     Description: >-
-      Leave empty. Needed only to adopt an existing agents stack: its resource prefix. Empty names
-      this account's agents opsybots-<account ID>, as the connect page does.
+      Leave empty to name this account's agents opsybots-<account ID>, as the connect page does.
+      Needed only to adopt an existing agents stack (its resource prefix), or when that name is taken.
   AgentsExternalId:
     Type: String
     Default: ""
     AllowedPattern: "^$|^.{8,}$"
     ConstraintDescription: must be empty or at least 8 characters.
     Description: >-
-      Leave empty. Needed only to adopt an existing agents stack: its ExternalId, at least 8
+      Leave empty. Needed only to adopt an existing agents stack: its external ID, at least 8
       characters. Empty derives one from this stack's ID.
-  AgentsTemplateUrl:
-    Type: String
-    Default: ""
-    Description: >-
-      Leave empty. A value here pins this account's agents to it on every later update. Needed only
-      to test a release candidate: the agents template to load instead of this release's own.
-  AgentsArtifactVersion:
-    Type: String
-    Default: ""
-    Description: >-
-      Leave empty. A value here pins this account's agents to it on every later update. Needed only
-      to test a release candidate: the agents' artifact version instead of this release's own.
 
 Rules:
   SupportedLaunchRegion:
@@ -238,19 +210,19 @@ Rules:
     RuleCondition: !Not [!Equals [!Ref CertificateArn, ""]]
     Assertions:
       - Assert: !Not [!Equals [!Ref DomainName, ""]]
-        AssertDescription: CertificateArn is for a custom domain. Set DomainName too, or leave CertificateArn empty.
+        AssertDescription: Certificate ARN is for a custom domain. Set Domain name too, or leave Certificate ARN empty.
   HostedZoneNeedsDomain:
     RuleCondition: !Not [!Equals [!Ref HostedZoneId, ""]]
     Assertions:
       - Assert: !Not [!Equals [!Ref DomainName, ""]]
-        AssertDescription: HostedZoneId is for a custom domain. Set DomainName too, or leave HostedZoneId empty.
+        AssertDescription: Route 53 hosted zone ID is for a custom domain. Set Domain name too, or leave Route 53 hosted zone ID empty.
   DisabledEndpointNeedsDomainAndZone:
     RuleCondition: !Equals [!Ref DisableExecuteApiEndpoint, "yes"]
     Assertions:
       - Assert: !And [!Not [!Equals [!Ref DomainName, ""]], !Not [!Equals [!Ref HostedZoneId, ""]]]
         AssertDescription: >-
-          With the execute-api address off, the dashboard is reachable only through DomainName, and
-          the stack must write its DNS record. Set DomainName and HostedZoneId.
+          With the default address off, the dashboard is reachable only through your own domain, and
+          the stack must write its DNS record. Set Domain name and Route 53 hosted zone ID.
 
 Mappings:
   # This template's version. make sync-agents writes it, and the two ApiDeployment ids below, from
@@ -258,7 +230,7 @@ Mappings:
   # an upgrade is a stack update with the new version's template.
   Release:
     Opsybots:
-      Version: v2.3.0
+      Version: v2.4.0
   # The release profile version ARN per home region. The repository holds placeholders; the release
   # pipeline renders the pinned versions into the published copy (release engineering spec 4.5).
   RegionToSigningProfile:
@@ -299,8 +271,6 @@ Conditions:
   HasScanRegions: !Not [!Equals [!Ref ScanRegions, ""]]
   HasAgentsResourcePrefix: !Not [!Equals [!Ref AgentsResourcePrefix, ""]]
   HasAgentsExternalId: !Not [!Equals [!Ref AgentsExternalId, ""]]
-  HasAgentsTemplateUrl: !Not [!Equals [!Ref AgentsTemplateUrl, ""]]
-  HasAgentsArtifactVersion: !Not [!Equals [!Ref AgentsArtifactVersion, ""]]
 
 Resources:
   # ---- Code signing (customer-edition install package spec 4.5) ------------
@@ -875,13 +845,10 @@ Resources:
     DeletionPolicy: RetainExceptOnCreate
     UpdateReplacePolicy: Retain
     Properties:
-      TemplateURL: !If
-        - HasAgentsTemplateUrl
-        - !Ref AgentsTemplateUrl
-        - !Sub
-          - "https://${Bucket}.s3.${AWS::Region}.amazonaws.com/cloudformation/${Version}/opsybots-onboarding.yaml"
-          - Bucket: !If [UseDefaultArtifactBucket, !Sub "opsybots-artifacts-${AWS::Region}", !Ref ArtifactBucket]
-            Version: !FindInMap [Release, Opsybots, Version]
+      TemplateURL: !Sub
+        - "https://${Bucket}.s3.${AWS::Region}.amazonaws.com/cloudformation/${Version}/opsybots-onboarding.yaml"
+        - Bucket: !If [UseDefaultArtifactBucket, !Sub "opsybots-artifacts-${AWS::Region}", !Ref ArtifactBucket]
+          Version: !FindInMap [Release, Opsybots, Version]
       Parameters:
         # The agents' reader and manager roles trust this role, so the dashboard reads them as it
         # reads any connected account.
@@ -889,19 +856,20 @@ Resources:
         # The stack id's last segment, a UUID unique to this install, unless an adopted stack's is given.
         ExternalId: !If [HasAgentsExternalId, !Ref AgentsExternalId, !Select [2, !Split ["/", !Ref "AWS::StackId"]]]
         Regions: !If [HasScanRegions, !Ref ScanRegions, !Ref "AWS::Region"]
-        DeployCostWatchdog: !Ref DeployCostWatchdog
-        DeployIamAuditor: !Ref DeployIamAuditor
-        DeploySecurityScanner: !Ref DeploySecurityScanner
-        DeployDriftWatcher: !Ref DeployDriftWatcher
-        DeployReliabilityScanner: !Ref DeployReliabilityScanner
-        DeployPerformanceScanner: !Ref DeployPerformanceScanner
-        DeployCommitmentScanner: !Ref DeployCommitmentScanner
-        DeploySunsetScanner: !Ref DeploySunsetScanner
-        DeployThreatScanner: !Ref DeployThreatScanner
-        DeployQuantumScanner: !Ref DeployQuantumScanner
+        # Every released agent is on, and Install's ThisAccount.Agents says the same. An agent the
+        # manifest does not call onboardable yet is "no" in both (make check-agents, check 25).
+        DeployCostWatchdog: "yes"
+        DeployIamAuditor: "yes"
+        DeploySecurityScanner: "yes"
+        DeployDriftWatcher: "yes"
+        DeployReliabilityScanner: "yes"
+        DeployPerformanceScanner: "yes"
+        DeployCommitmentScanner: "yes"
+        DeploySunsetScanner: "yes"
+        DeployThreatScanner: "yes"
+        DeployQuantumScanner: "yes"
         ResourcePrefix: !If [HasAgentsResourcePrefix, !Ref AgentsResourcePrefix, !Sub "opsybots-${AWS::AccountId}"]
-        # Empty leaves the agents template's own default, its release's version.
-        ArtifactVersion: !If [HasAgentsArtifactVersion, !Ref AgentsArtifactVersion, !Ref "AWS::NoValue"]
+        # ArtifactVersion is left out, so it takes the agents template's own default: its release's version.
         OrgContext: !Ref OrgContext
         ArtifactBucket: !Ref ArtifactBucket
         PermissionsBoundaryArn: !Ref PermissionsBoundaryArn
@@ -1342,7 +1310,7 @@ Resources:
   # One deployment per release AND per DisableExecuteApiEndpoint setting: API Gateway applies that
   # setting, like every API change, only through a new deployment. make
   # sync-agents writes both ids and the stage's line from agents.manifest.json.
-  ApiDeploymentV2x3x0:
+  ApiDeploymentV2x4x0:
     Type: AWS::ApiGateway::Deployment
     Condition: KeepEndpoint
     DependsOn: [RootAny, ProxyAny, StaticGet, BrandGet, McpAny, McpAuthorizer, GatewayResponse4xx, GatewayResponse5xx, GatewayResponseUnauthorized, WebInvokePermission]
@@ -1352,7 +1320,7 @@ Resources:
         - "OpsyBots ${Version}"
         - Version: !FindInMap [Release, Opsybots, Version]
 
-  ApiDeploymentV2x3x0Closed:
+  ApiDeploymentV2x4x0Closed:
     Type: AWS::ApiGateway::Deployment
     Condition: DisableEndpoint
     DependsOn: [RootAny, ProxyAny, StaticGet, BrandGet, McpAny, McpAuthorizer, GatewayResponse4xx, GatewayResponse5xx, GatewayResponseUnauthorized, WebInvokePermission]
@@ -1369,7 +1337,7 @@ Resources:
     Properties:
       RestApiId: !Ref Api
       StageName: app
-      DeploymentId: !If [DisableEndpoint, !Ref ApiDeploymentV2x3x0Closed, !Ref ApiDeploymentV2x3x0]
+      DeploymentId: !If [DisableEndpoint, !Ref ApiDeploymentV2x4x0Closed, !Ref ApiDeploymentV2x4x0]
       MethodSettings:
         - ResourcePath: /~1mcp
           HttpMethod: POST
@@ -1843,8 +1811,8 @@ Resources:
         - !Ref "AWS::NoValue"
       SignInWaf: !If [AgentAccessWaf, !Ref SignInWafAssociation, !Ref "AWS::NoValue"]
       # This account's agents. StackId also orders Install after AgentsStack, so the account is
-      # registered only once its agents exist. The install function reads the first five keys; the
-      # last three are here so that changing them reruns the smoke check. Everything Scan this account
+      # registered only once its agents exist. The install function reads the first five keys;
+      # OrgContext is here so that changing it reruns the smoke check. Everything Scan this account
       # adds outside AgentsStack sits under ScansThisAccount (a template test pins it), so the stack
       # can adopt an existing agents stack.
       ThisAccount: !If
@@ -1854,19 +1822,17 @@ Resources:
           ExternalId: !If [HasAgentsExternalId, !Ref AgentsExternalId, !Select [2, !Split ["/", !Ref "AWS::StackId"]]]
           Regions: !If [HasScanRegions, !Ref ScanRegions, !Ref "AWS::Region"]
           Agents:
-            DeployCostWatchdog: !Ref DeployCostWatchdog
-            DeployIamAuditor: !Ref DeployIamAuditor
-            DeploySecurityScanner: !Ref DeploySecurityScanner
-            DeployDriftWatcher: !Ref DeployDriftWatcher
-            DeployReliabilityScanner: !Ref DeployReliabilityScanner
-            DeployPerformanceScanner: !Ref DeployPerformanceScanner
-            DeployCommitmentScanner: !Ref DeployCommitmentScanner
-            DeploySunsetScanner: !Ref DeploySunsetScanner
-            DeployThreatScanner: !Ref DeployThreatScanner
-            DeployQuantumScanner: !Ref DeployQuantumScanner
+            DeployCostWatchdog: "yes"
+            DeployIamAuditor: "yes"
+            DeploySecurityScanner: "yes"
+            DeployDriftWatcher: "yes"
+            DeployReliabilityScanner: "yes"
+            DeployPerformanceScanner: "yes"
+            DeployCommitmentScanner: "yes"
+            DeploySunsetScanner: "yes"
+            DeployThreatScanner: "yes"
+            DeployQuantumScanner: "yes"
           OrgContext: !Ref OrgContext
-          TemplateUrl: !Ref AgentsTemplateUrl
-          ArtifactVersion: !Ref AgentsArtifactVersion
         - !Ref "AWS::NoValue"
 
 Outputs:
@@ -1880,11 +1846,11 @@ Outputs:
     Description: The role each connected account's stack trusts. The connect wizard fills it in.
     Value: !GetAtt DashboardRole.Arn
   ExecuteApiUrl:
-    Description: The default execute-api address, which DisableExecuteApiEndpoint turns off.
+    Description: The default execute-api address, unless Turn off the default address is yes.
     Value: !Sub "https://${Api}.execute-api.${AWS::Region}.amazonaws.com/app"
   DomainTarget:
     Condition: HasDomain
-    Description: Point a DNS alias or CNAME for DomainName here when HostedZoneId is empty.
+    Description: Point your domain's DNS alias or CNAME here when Route 53 hosted zone ID is empty.
     Value: !GetAtt ApiDomain.RegionalDomainName
   Version:
     Description: The OpsyBots version this stack runs.

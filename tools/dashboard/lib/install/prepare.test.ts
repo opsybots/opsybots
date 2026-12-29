@@ -369,7 +369,7 @@ describe("Prepare refuses a second set of agents in the dashboard's account", ()
     expect(r).toEqual({ status: "FAILED", reason: describeStackResourceRefusal("Create", denied) });
     const reason = describeStackResourceRefusal("Create", denied);
     expect(reason).toContain("cloudformation:DescribeStackResource");
-    expect(reason).toContain("PermissionsBoundaryArn");
+    expect(reason).toContain("Permissions boundary ARN");
     expect(reason).toContain("Nothing was installed.");
     expect(reason).toContain("create the stack again");
     expect(reason).toContain(denied.message);
@@ -385,7 +385,7 @@ describe("Prepare refuses a second set of agents in the dashboard's account", ()
       expect(r).toEqual({ status: "FAILED", reason: describeStackResourceRefusal("Update", denied) });
       const reason = describeStackResourceRefusal("Update", denied);
       expect(reason).toContain("cloudformation:DescribeStackResource");
-      expect(reason).toContain("PermissionsBoundaryArn");
+      expect(reason).toContain("Permissions boundary ARN");
       expect(reason).toContain("Nothing was changed.");
       expect(reason).toContain("update the stack again");
       expect(d.installAccountRow).not.toHaveBeenCalled();
@@ -408,7 +408,7 @@ describe("Prepare refuses a second set of agents in the dashboard's account", ()
     const r = await runPrepare(event("Create", { Version: "v0.41.0", ...THIS }), d);
     expect(r).toEqual({ status: "FAILED", reason: bucketTakenCreateRefusal(bucket) });
     expect(bucketTakenCreateRefusal(bucket)).toBe(
-      "The findings bucket name opsybots-111122223333-agent-findings is already taken, by agents left from an earlier install or by another AWS account. Create the stack again with Scan this account set to no, or with AgentsResourcePrefix set to another prefix. Nothing was installed.",
+      "The findings bucket name opsybots-111122223333-agent-findings is already taken, by agents left from an earlier install or by another AWS account. Create the stack again with Scan this account set to no, or with Agents' resource prefix set to another prefix. Nothing was installed.",
     );
     expect(calls).toEqual([]);
   });
@@ -418,7 +418,7 @@ describe("Prepare refuses a second set of agents in the dashboard's account", ()
     const r = await runPrepare(event("Update", { Version: "v0.41.0", ...THIS }, { Version: "v0.41.0" }), d);
     expect(r).toEqual({ status: "FAILED", reason: bucketTakenRefusal(bucket) });
     expect(bucketTakenRefusal(bucket)).toBe(
-      "The findings bucket name opsybots-111122223333-agent-findings is already taken, by agents left from an earlier install or by another AWS account. Update again with Scan this account set to no, or set AgentsResourcePrefix to another prefix. Nothing was changed.",
+      "The findings bucket name opsybots-111122223333-agent-findings is already taken, by agents left from an earlier install or by another AWS account. Update again with Scan this account set to no, or set Agents' resource prefix to another prefix. Nothing was changed.",
     );
     expect(calls).toEqual([]);
   });

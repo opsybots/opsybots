@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 // node-postgres Pool, the compat transform and the grant block. migrate-runner.test.ts keeps the
 // real modules for target selection and the pre-connect refusal; vi.mock is file-scoped, which is
 // why this lives in its own file.
-const { dsqlMigrate, applyPostgresCompatible, applyGrants, poolEnd } = vi.hoisted(() => ({
+const { dsqlMigrate, applyPostgresCompatible, applyGrants, poolEnd, dsqlQuery } = vi.hoisted(() => ({
   dsqlMigrate: vi.fn(async (..._args: unknown[]) => ({
     success: true as const,
     appliedStatements: 3,
@@ -18,10 +18,13 @@ const { dsqlMigrate, applyPostgresCompatible, applyGrants, poolEnd } = vi.hoiste
   })),
   applyGrants: vi.fn(async (..._args: unknown[]) => {}),
   poolEnd: vi.fn(async () => {}),
+  dsqlQuery: vi.fn(async (..._args: unknown[]) => ({ rows: [] as Record<string, unknown>[] })),
 }));
 
-vi.mock("@aws/aurora-dsql-drizzle", () => ({
-  drizzle: vi.fn(() => ({ $client: { end: poolEnd } })),
+vi.mock("@aws/aurora-dsql-drizzle", async (importOriginal) => ({
+  // The adapter's own withRetry, so the retry tests below run the real one.
+  ...(await importOriginal<typeof import("@aws/aurora-dsql-drizzle")>()),
+  drizzle: vi.fn(() => ({ $client: { end: poolEnd, query: dsqlQuery } })),
   migrate: dsqlMigrate,
 }));
 vi.mock("pg", () => ({
@@ -36,6 +39,7 @@ vi.mock("./app-role", async (importOriginal) => ({
   applyGrants,
 }));
 
+import type { SqlExecutor } from "./migrations-compat";
 import { runMigrations } from "./migrate-runner";
 
 const DSQL_ENV = {
@@ -44,7 +48,11 @@ const DSQL_ENV = {
 } as unknown as NodeJS.ProcessEnv;
 const POSTGRES_ENV = { DATABASE_URL: "postgres://localhost:5432/opsybots" } as unknown as NodeJS.ProcessEnv;
 
-afterEach(() => vi.clearAllMocks());
+afterEach(() => {
+  vi.clearAllMocks();
+  dsqlQuery.mockReset();
+  dsqlQuery.mockResolvedValue({ rows: [] });
+});
 
 describe("runMigrations result", () => {
   it("returns the DSQL migrator's applied-statement count, and logs exactly what it logged before", async () => {
@@ -108,5 +116,45 @@ describe("runMigrations result", () => {
     );
     expect(applyGrants).not.toHaveBeenCalled();
     expect(poolEnd).toHaveBeenCalledOnce();
+  });
+});
+
+/**
+ * DSQL analyzes a table in the background after a write, and that job updates the same catalog rows
+ * a GRANT does. Whichever commits second is refused with SQLSTATE 40001, having done nothing.
+ */
+describe("the grants on DSQL, when one is refused over a conflict", () => {
+  const refused = (message: string) => Object.assign(new Error(message), { code: "40001" });
+  const DATA_CONFLICT = "change conflicts with another transaction (OC000)";
+  const SCHEMA_CONFLICT = "schema has been updated by another transaction (OC001)";
+  /** What applyGrants does with the client it is handed, cut to one statement. */
+  const oneStatement = () =>
+    applyGrants.mockImplementationOnce(async (client) => {
+      await (client as SqlExecutor).query("GRANT SELECT ON t TO r", ["p"]);
+    });
+
+  it.each([DATA_CONFLICT, SCHEMA_CONFLICT])("sends the refused statement again: %s", async (message) => {
+    oneStatement();
+    dsqlQuery.mockRejectedValueOnce(refused(message));
+    await expect(runMigrations(DSQL_ENV, () => {})).resolves.toMatchObject({ kind: "dsql" });
+    expect(dsqlQuery.mock.calls).toEqual([
+      ["GRANT SELECT ON t TO r", ["p"]],
+      ["GRANT SELECT ON t TO r", ["p"]],
+    ]);
+  });
+
+  it("gives up on a statement that keeps being refused, and closes the connection", async () => {
+    oneStatement();
+    dsqlQuery.mockRejectedValue(refused(DATA_CONFLICT));
+    await expect(runMigrations(DSQL_ENV, () => {})).rejects.toMatchObject({ cause: { code: "40001" } });
+    expect(dsqlQuery).toHaveBeenCalledTimes(4);
+    expect(poolEnd).toHaveBeenCalledOnce();
+  });
+
+  it("does not repeat a statement that failed for any other reason", async () => {
+    oneStatement();
+    dsqlQuery.mockRejectedValue(Object.assign(new Error("permission denied"), { code: "42501" }));
+    await expect(runMigrations(DSQL_ENV, () => {})).rejects.toThrow("permission denied");
+    expect(dsqlQuery).toHaveBeenCalledTimes(1);
   });
 });

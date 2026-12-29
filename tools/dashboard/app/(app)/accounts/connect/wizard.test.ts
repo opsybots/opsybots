@@ -16,7 +16,7 @@ import { ConnectWizard, launchStatus, connAtPollCap, slackLine, SlackLine } from
 function html(initialMode?: "deploy" | "existing"): string {
   return renderToStaticMarkup(
     createElement(ConnectWizard, {
-      agents: [{ id: "cost-watchdog", label: "Cost Watchdog", cfnParam: "DeployCostWatchdog", onByDefault: true }],
+      agents: [{ id: "cost-watchdog", label: "Cost Watchdog", cfnParam: "DeployCostWatchdog" }],
       regions: ["us-east-1"],
       initialMode,
     }),
@@ -47,14 +47,15 @@ describe("the connect wizard's resource prefix field (install package spec 4.13,
   });
 });
 
-// Every agent adds to the account's AWS bill, so a new account starts with the ones the templates turn on.
+// A new account starts with the whole product, as the dashboard's own account does. Anyone who wants
+// less unticks an agent here, or pauses it later.
 describe("the agents ticked for a new account", () => {
-  it("are the ones the install template turns on by default", () => {
+  it("are all of them, and the agents template turns the same ones on by default", () => {
     const template = readFileSync(new URL("../../../../../../cloudformation/opsybots-onboarding.yaml", import.meta.url), "utf8");
     const onByDefault = ONBOARDING_AGENTS.filter((a) =>
       new RegExp(`^  ${a.cfnParam}:\\n(?:    .*\\n)*?    Default: "yes"$`, "m").test(template),
     ).map((a) => a.id);
-    expect(onByDefault).toHaveLength(4);
+    expect(onByDefault).toEqual(ONBOARDING_AGENTS.map((a) => a.id));
 
     const out = renderToStaticMarkup(createElement(ConnectWizard, { agents: ONBOARDING_AGENTS, regions: ["us-east-1"] }));
     const boxes = [...out.matchAll(/<input[^>]*name="agent_([a-z-]+)"[^>]*>/g)];

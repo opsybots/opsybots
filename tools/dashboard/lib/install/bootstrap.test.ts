@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { describe, it, expect, vi } from "vitest";
 import { eq } from "drizzle-orm";
+import { z } from "zod";
 import { makeTestDb } from "@/lib/tenancy/test/db";
 import {
   tenants,
@@ -14,6 +17,7 @@ import type { CognitoAdmin } from "@/lib/people/cognito-admin";
 import { LoginCreateError } from "@/lib/people/provision-member";
 import { ensureInstall, InstallConflictError } from "./bootstrap";
 import { INSTALL_TENANT_ID } from "./constants";
+import { DASHBOARD_ROOT } from "@/test/source-scan";
 
 /**
  * Stands in for Cognito. `exists` says whether the admin's login is already in the pool; the first
@@ -238,5 +242,34 @@ describe("ensureInstall's beforeAdmin", () => {
     ).rejects.toThrow("no");
     expect(createLogin).not.toHaveBeenCalled();
     expect(await db.select().from(memberships)).toEqual([]);
+  });
+});
+
+// The bootstrap is the stack's last step. An address that only it refuses costs a create of about eight
+// minutes and a rollback, where CloudFormation's own check answers before anything is created.
+describe("the template's rule for the admin's address", () => {
+  const template = readFileSync(join(DASHBOARD_ROOT, "../../cloudformation/opsybots-dashboard.yaml"), "utf8");
+  const pattern = JSON.parse(template.match(/^ {2}AdminEmail:\n(?: {4}.*\n)*? {4}AllowedPattern: (".*")$/m)![1]!) as string;
+
+  // A new version of zod can change its rule. Copy the new one to the template when this fails.
+  it("is the bootstrap's own rule", () => {
+    expect(pattern).toBe(z.regexes.email.source);
+  });
+
+  it.each(["jo@acme.com,", "jo@acme.com;", "jo@acme.com.", "<jo@acme.com>", "jo@acme..com", "mailto:jo@acme.com"])(
+    "refuses %s, as the bootstrap does",
+    async (adminEmail) => {
+      const { cognito, createLogin } = fakeCognito();
+      const db = {} as Awaited<ReturnType<typeof makeTestDb>>;
+      await expect(ensureInstall({ db, cognito }, { organizationName: "Acme", adminEmail })).rejects.toThrow(
+        "is not a valid email address",
+      );
+      expect(createLogin).not.toHaveBeenCalled();
+      expect(adminEmail).not.toMatch(new RegExp(pattern));
+    },
+  );
+
+  it.each(["jo@acme.com", "Jo.Smith+aws@mail.acme.co.uk", "o'brien_1@acme-corp.io"])("takes %s", (adminEmail) => {
+    expect(adminEmail).toMatch(new RegExp(pattern));
   });
 });

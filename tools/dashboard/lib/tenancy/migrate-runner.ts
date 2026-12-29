@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 import { Pool } from "pg";
-import { drizzle, migrate, type AwsDsqlMigrationResult } from "@aws/aurora-dsql-drizzle";
+import { drizzle, migrate, withRetry, type AwsDsqlMigrationResult } from "@aws/aurora-dsql-drizzle";
 import { resolveDbTarget } from "./db";
 import { applyGrants, grantRolesFromEnv } from "./app-role";
-import { applyPostgresCompatible } from "./migrations-compat";
+import { applyPostgresCompatible, type SqlExecutor } from "./migrations-compat";
 
 export const MIGRATIONS_FOLDER = "drizzle";
 
@@ -15,6 +15,21 @@ export function assertMigrationSucceeded(result: AwsDsqlMigrationResult): void {
   if (result.success) return;
   const { migrationName, statementIndex, message } = result.error;
   throw new Error(`migration ${migrationName} failed at statement ${statementIndex}: ${message}`);
+}
+
+/**
+ * `client`, sending a statement again when DSQL refuses it over a conflict (SQLSTATE 40001).
+ *
+ * For statements that change the schema or its privileges, which can lose to DSQL itself: after a
+ * write it analyzes the table in a background job, at a time nobody chooses, and that job updates
+ * the same catalog rows a GRANT or a DROP does. A refused statement did nothing, so it is safe to
+ * repeat. The adapter's migrator retries its own statements the same way, with the same withRetry.
+ *
+ * Each statement must be its own transaction: repeating one from the middle of a transaction would
+ * lose the statements before it.
+ */
+export function retryConflicts(client: SqlExecutor): SqlExecutor {
+  return { query: (sql, params) => withRetry(() => client.query(sql, params)) };
 }
 
 /**
@@ -53,7 +68,7 @@ export async function runMigrations(
       assertMigrationSucceeded(result);
       appliedStatements = result.appliedStatements;
       log(`migrations applied on DSQL (${appliedStatements} new statements)`);
-      await applyGrants(db.$client, roles);
+      await applyGrants(retryConflicts(db.$client), roles);
       log(`grants applied to ${roles.app} and ${roles.purge}`);
     } finally {
       await db.$client.end().catch((e: unknown) => console.error("pool.end failed:", e));

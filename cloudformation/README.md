@@ -27,24 +27,26 @@ connecting accounts, upgrading, mirroring the artifacts to your own bucket, and 
 ## Scan this account (the dashboard template's agents)
 
 The dashboard template has a **Scan this account** parameter group, so a single-account install is
-one stack: launch it, choose the agents and regions on its form, and the account is connected and
-scanning when the stack completes. One update of the dashboard stack then updates the dashboard and
+one stack: launch it, and the account is connected and scanning when the stack completes. Every agent
+runs; pause the ones you do not want from the dashboard. One update of the dashboard stack then updates the dashboard and
 this account's agents together.
 
-| Parameter | Default | Meaning |
-|---|---|---|
-| `ScanThisAccount` | `yes` | `yes` creates this account's agents in this stack, as the nested stack `AgentsStack`. `no` leaves the account to the Connect account wizard, or to an agents stack of your own |
-| `ScanRegions` | empty | the regions the agents scan (the agents template's `Regions`); empty is the stack's own region |
-| `Deploy<Agent>`, `OrgContext` | the agents template's own | passed straight through |
-| `AgentsResourcePrefix` | empty | Advanced. Empty names the agents `opsybots-<account id>`, as the wizard does; only set it to avoid a taken bucket name or to adopt a stack you already have |
-| `AgentsExternalId` | empty | Advanced. Empty derives one from the stack's id; only for adopting a stack you already have |
-| `AgentsTemplateUrl`, `AgentsArtifactVersion` | empty | Advanced, for testing a release candidate only. A value here pins the agents to it on every later update |
+The console's form shows each parameter by its label.
+
+| Parameter | On the form | Default | Meaning |
+|---|---|---|---|
+| `ScanThisAccount` | Scan this account | `yes` | `yes` creates this account's agents in this stack, as the nested stack `AgentsStack`. `no` leaves the account to the Connect account wizard, or to an agents stack of your own |
+| `ScanRegions` | Regions to scan | empty | the regions the agents scan (the agents template's `Regions`); empty is the stack's own region |
+| `OrgContext` | About your organization | the agents template's own | passed straight through |
+| `AgentsResourcePrefix` | Agents' resource prefix | empty | Advanced. Empty names the agents `opsybots-<account id>`, as the wizard does; only set it to avoid a taken bucket name or to adopt a stack you already have |
+| `AgentsExternalId` | Agents' external ID | empty | Advanced. Empty derives one from the stack's id; only for adopting a stack you already have |
 
 - **The nested stack is kept when the dashboard stack is deleted, or when `ScanThisAccount` is set to
   `no`**, so your agents and their findings stay. Delete that agents stack yourself, as in "Teardown of
   the agents stack" below, when you want it gone.
   A first install that fails deletes it, so the retry is not refused for a taken bucket name.
-- **Change this account's agents through the dashboard stack's parameters**, not by updating the
+- **Pause an agent you do not want from the dashboard**, on the account's page. Change the regions or the
+  description of your organization through the dashboard stack's parameters, not by updating the
   nested stack, which CloudFormation expects to be changed only through its parent.
 - **Set `ScanThisAccount` to `no`** when this account already has OpsyBots agents (connected from the
   wizard or launched by hand), and when you run only the agents without the dashboard. A console
@@ -57,12 +59,13 @@ this account's agents together.
   under another prefix, are not caught, so set `no` yourself for those.
 - **Mirroring the artifacts to your own bucket (`ArtifactBucket`):** the nested stack loads
   `cloudformation/<version>/opsybots-onboarding.yaml` from that bucket, so copy it there along with
-  the dashboard template and the zips.
+  the dashboard template and the zips. It creates every agent, so the bucket needs every agent's zip, and an
+  update fails and rolls back when one is missing.
 
 ## Launching `opsybots-onboarding.yaml` (the agents stack)
 
 The stack deploys the agents you select, with one `Deploy<Agent>` yes/no parameter for each agent in
-`agents.manifest.json`, as zip Lambdas pulled from
+`agents.manifest.json` (`yes` unless you change it), as zip Lambdas pulled from
 `s3://opsybots-artifacts-<launch-region>/agents/<version>/` on their EventBridge schedules. It also
 creates the in-account findings S3 bucket (KMS-encrypted) and its CMK, and the
 `<prefix>-dashboard-reader` role the OpsyBots dashboard assumes (ExternalId-guarded). That role reads

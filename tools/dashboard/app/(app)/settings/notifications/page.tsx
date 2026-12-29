@@ -5,6 +5,7 @@ import { getAccountsRepo } from "@/lib/tenancy/accounts-repo";
 import { getSlackChannelsRepo } from "@/lib/tenancy/slack-channels-repo";
 import { buildSlackView } from "@/lib/slack/channels-view";
 import { reportEmailConfigured } from "@/lib/reports/email-configured";
+import { DASHBOARD_SETTING_LABELS } from "@/lib/updates/dashboard-stack";
 import { WeeklyEmailToggle } from "./toggle";
 import { SlackSection } from "./slack-section";
 
@@ -28,7 +29,7 @@ export default async function NotificationsPage() {
           <p className="max-w-prose text-sm text-fg">
             Email is not set up on this install, so nobody gets the weekly report by email. To set
             it up, an admin updates the dashboard stack with the address to send from in{" "}
-            <span className="font-mono text-xs">ReportSenderEmail</span>.
+            <span className="font-medium">{DASHBOARD_SETTING_LABELS.ReportSenderEmail}</span>.
           </p>
         )}
         <p className="max-w-prose text-xs text-fg-muted">

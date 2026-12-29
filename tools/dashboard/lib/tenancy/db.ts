@@ -164,7 +164,7 @@ function isSchemaChange(err: unknown): boolean {
  * Only OC001. A lost race for a row (OC000) is the caller's to handle, and lib/tenancy/job-lock.ts
  * reads it as busy. Transactions do not come through here: withTx repeats the whole callback.
  */
-function retrySchemaChange(pool: Pool, retries: number): void {
+export function retrySchemaChange(pool: Pool, retries: number): void {
   const query = pool.query.bind(pool) as (...args: unknown[]) => Promise<unknown>;
   pool.query = (async (...args: unknown[]) => {
     for (let retry = 0; ; retry++) {

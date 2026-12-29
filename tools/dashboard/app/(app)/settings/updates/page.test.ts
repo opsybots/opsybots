@@ -207,7 +207,7 @@ describe("/settings/updates: where things stand", () => {
       expect(html).toContain(CHECKS_OFF_DETAIL);
       expect(html).toContain(`href="${RELEASES_LINK.href}"`);
       expect(html).toContain(TURN_ON_CHECKS);
-      expect(html).toMatch(/Set <code[^>]*>CheckForUpdates<\/code> to <code[^>]*>yes<\/code>\./);
+      expect(html).toMatch(/Set <code[^>]*>Check for updates<\/code> to <code[^>]*>yes<\/code>\./);
       expect(html).toContain(`Choose ${UPDATE_STACK}, then`);
       expect(html).toContain(`href="${DASHBOARD.consoleUrl}"`);
       expect(html).not.toContain(CHECK_NOW);

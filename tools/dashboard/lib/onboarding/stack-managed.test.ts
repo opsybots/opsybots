@@ -22,7 +22,7 @@ describe("isStackManaged", () => {
 describe("the copy", () => {
   it("is pinned word for word and has no long dashes", () => {
     expect(STACK_MANAGED_NOTE).toBe(
-      "This account's agents are part of your dashboard's stack. To change them or turn them off, update the dashboard stack's Scan this account settings.",
+      "This account's agents are part of your dashboard's stack. To stop one, pause it in the list on this page. To change the regions they scan or what they know about your organization, update the dashboard's stack.",
     );
     expect(STACK_MANAGED_REFUSAL).toBe(
       "This account's agents are part of your dashboard's stack, so change them by updating that stack.",

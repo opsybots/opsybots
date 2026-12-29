@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { DASHBOARD_SETTING_LABELS } from "@/lib/updates/dashboard-stack";
 import type { ReleaseLine } from "@/lib/updates/release-line";
 import { SUCCESS, failed, messageOf, type CfnEvent, type CfnOutcome } from "./cfn";
 import { compareRelease, lineOf, parseRelease, type Release } from "./versions";
@@ -82,7 +83,7 @@ export function describeStackResourceRefusal(requestType: "Create" | "Update", e
   return (
     "This install function cannot read its own stack's AgentsStack resource (cloudformation:DescribeStackResource), " +
     `which Scan this account needs. ${create ? "Nothing was installed." : "Nothing was changed."} Allow that action on ` +
-    "this stack for the install function's role, in the policy PermissionsBoundaryArn names and in any service " +
+    `this stack for the install function's role, in the policy ${DASHBOARD_SETTING_LABELS.PermissionsBoundaryArn} names and in any service ` +
     `control policy, then ${create ? "create" : "update"} the stack again. The error was: ${messageOf(error)}`
   );
 }
@@ -96,7 +97,7 @@ function isAccessDenied(e: unknown): boolean {
 export function bucketTakenRefusal(name: string): string {
   return (
     `The findings bucket name ${name} is already taken, by agents left from an earlier install or by another AWS ` +
-    "account. Update again with Scan this account set to no, or set AgentsResourcePrefix to another prefix. " +
+    `account. Update again with Scan this account set to no, or set ${DASHBOARD_SETTING_LABELS.AgentsResourcePrefix} to another prefix. ` +
     "Nothing was changed."
   );
 }
@@ -105,7 +106,7 @@ export function bucketTakenRefusal(name: string): string {
 export function bucketTakenCreateRefusal(name: string): string {
   return (
     `The findings bucket name ${name} is already taken, by agents left from an earlier install or by another AWS ` +
-    "account. Create the stack again with Scan this account set to no, or with AgentsResourcePrefix set to another " +
+    `account. Create the stack again with Scan this account set to no, or with ${DASHBOARD_SETTING_LABELS.AgentsResourcePrefix} set to another ` +
     "prefix. Nothing was installed."
   );
 }

@@ -10,17 +10,7 @@ export interface OnboardingAgent {
   /** The agent's `Deploy<Agent>` CFN param. Typed so a typo or a new agent whose param
    *  isn't wired into DEPLOY_PARAMS/STACK_PARAM_NAMES is a compile error, not a runtime gap. */
   cfnParam: DeployParamName;
-  /** Ticked when an account is connected, as the install template turns it on by default. */
-  onByDefault: boolean;
 }
-
-/** The template's `Default: "yes"` agents. The connect wizard's test holds this to the template. */
-const ON_BY_DEFAULT: ReadonlySet<string> = new Set([
-  "cost-watchdog",
-  "iam-auditor",
-  "security-scanner",
-  "drift-watcher",
-]);
 
 /** The agents a customer can self-deploy, in display order. Derived from agents.manifest.json.
  *  The manifest's cfnParam is validated against DEPLOY_PARAMS (same generated source) by
@@ -29,7 +19,6 @@ export const ONBOARDING_AGENTS: OnboardingAgent[] = ONBOARDING_AGENTS_DATA.map((
   id: a.id,
   label: a.label,
   cfnParam: a.cfnParam as DeployParamName,
-  onByDefault: ON_BY_DEFAULT.has(a.id),
 }));
 
 /** Turn a selected-agent-id list into the template's per-agent yes/no params. Emits EVERY Deploy*

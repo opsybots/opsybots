@@ -87,7 +87,7 @@ const UPGRADE_CHANGED_PARAMS = ["ArtifactVersion"] as const;
  *  every other parameter the STACK has, read from the stack in the same command. A fixed list failed
  *  on every stack older than a parameter in it (an agent added since, above all), because
  *  CloudFormation refuses UsePreviousValue for a parameter the stack lacks; read from the stack, a
- *  parameter the new template adds takes its default instead, "no" for an agent. If the read prints
+ *  parameter the new template adds takes its default instead, "yes" for a released agent. If the read prints
  *  nothing, CloudFormation refuses the update, since DashboardPrincipalArn and ExternalId have no
  *  default, so a failed read can never reset the stack's settings. */
 export function buildUpgradeStackCli(region: string, stackName: string, latestVersion: string): string {

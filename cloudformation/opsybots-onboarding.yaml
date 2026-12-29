@@ -49,47 +49,51 @@ Parameters:
     Type: String
     AllowedValues: ["yes", "no"]
     Default: "yes"
+    Description: Deploy the Cost Watchdog agent (idle, unattached and oversized resources you are paying for).
   DeployIamAuditor:
     Type: String
     AllowedValues: ["yes", "no"]
     Default: "yes"
+    Description: Deploy the IAM Auditor agent (users, roles, policies and access keys that allow too much or go unused).
   DeploySecurityScanner:
     Type: String
     AllowedValues: ["yes", "no"]
     Default: "yes"
+    Description: Deploy the Guardrail Auditor agent (encryption, public access, logging and network exposure).
   DeployDriftWatcher:
     Type: String
     AllowedValues: ["yes", "no"]
     Default: "yes"
+    Description: Deploy the Drift Watcher agent (resources that appeared or disappeared since the last scan).
   DeployReliabilityScanner:
     Type: String
     AllowedValues: ["yes", "no"]
-    Default: "no"
+    Default: "yes"
     Description: Deploy the Reliability Scanner agent (resilience posture, backups, Multi-AZ, DLQs, deletion protection).
   DeployThreatScanner:
     Type: String
     AllowedValues: ["yes", "no"]
-    Default: "no"
+    Default: "yes"
     Description: Deploy the Threat Digest agent (reads GuardDuty threats, Inspector CVEs, and Security Hub control failures into a weekly digest).
   DeployPerformanceScanner:
     Type: String
     AllowedValues: ["yes", "no"]
-    Default: "no"
+    Default: "yes"
     Description: Deploy the Performance Scanner agent (performance-efficiency posture, saturation, scaling headroom, caching).
   DeployCommitmentScanner:
     Type: String
     AllowedValues: ["yes", "no"]
-    Default: "no"
+    Default: "yes"
     Description: Deploy the Commitment Scanner agent (Savings Plans + RDS Reserved Instance coverage, utilization, and expiry).
   DeploySunsetScanner:
     Type: String
     AllowedValues: ["yes", "no"]
-    Default: "no"
+    Default: "yes"
     Description: Deploy the Sunset Scanner agent (end-of-support / currency, deprecated runtimes, EOL engines, previous-gen hardware, expiring CA certs, pending forced maintenance).
   DeployQuantumScanner:
     Type: String
     AllowedValues: ["yes", "no"]
-    Default: "no"
+    Default: "yes"
     Description: Deploy the Quantum Readiness agent (post-quantum readiness of key exchange, keys and certificates, with a cryptographic inventory).
   ResourcePrefix:
     Type: String
@@ -98,12 +102,14 @@ Parameters:
     Description: Names every resource; findings bucket is <prefix>-agent-findings.
   ArtifactVersion:
     Type: String
-    Default: v2.3.0
+    Default: v2.4.0
     Description: Pinned agent artifact version under s3://opsybots-artifacts-<region>/agents/.
   OrgContext:
     Type: String
     Default: an organization running on AWS
-    Description: Compliance context woven into each agent's LLM prompt.
+    Description: >-
+      Optional. A few words the agents weigh when they grade findings, such as a healthcare company
+      that must meet HIPAA.
   ArtifactBucket:
     Type: String
     Default: ""

@@ -27,8 +27,10 @@ import { shellSingleQuote } from "../onboarding/update-url";
  * list and its Parameters: block disagree (the same guard check-agents Check 15 gives the onboarding
  * template), and when the template lacks a name from its frozen list of every parameter ever shipped.
  *
- * v2.0.0 dropped LicenseKey, the one exception. An update from v1.8.0 or older goes through the
- * console, or takes that name out of the command. The rule stands from v2.0.0 on.
+ * There are two exceptions. v2.0.0 dropped LicenseKey. The release after v2.3.0 dropped the ten
+ * Deploy<Agent> switches, because every agent is on and the dashboard pauses them, and AgentsTemplateUrl
+ * and AgentsArtifactVersion, which only tested releases. An update from an older version goes through the
+ * console, or takes those names out of the command. The rule stands from that release on.
  */
 export const DASHBOARD_STACK_PARAM_NAMES = [
   "OrganizationName",
@@ -44,16 +46,6 @@ export const DASHBOARD_STACK_PARAM_NAMES = [
   "CheckForUpdates",
   "ScanThisAccount",
   "ScanRegions",
-  "DeployCostWatchdog",
-  "DeployIamAuditor",
-  "DeploySecurityScanner",
-  "DeployDriftWatcher",
-  "DeployReliabilityScanner",
-  "DeployPerformanceScanner",
-  "DeployCommitmentScanner",
-  "DeploySunsetScanner",
-  "DeployThreatScanner",
-  "DeployQuantumScanner",
   "OrgContext",
   "ResourcePrefix",
   "ArtifactBucket",
@@ -61,9 +53,21 @@ export const DASHBOARD_STACK_PARAM_NAMES = [
   "AdditionalSigningProfileArns",
   "AgentsResourcePrefix",
   "AgentsExternalId",
-  "AgentsTemplateUrl",
-  "AgentsArtifactVersion",
 ] as const;
+
+/**
+ * What CloudFormation's form calls the settings this dashboard points people at: the template's
+ * ParameterLabels, which the console shows in place of the parameters' own names. Text that sends someone
+ * to a setting takes its name from here, and dashboard-stack.test.ts holds these to the template.
+ */
+export const DASHBOARD_SETTING_LABELS = {
+  AdminEmail: "Admin email",
+  ReportSenderEmail: "Report sender email",
+  EnableAgentAccess: "Agent access",
+  CheckForUpdates: "Check for updates",
+  PermissionsBoundaryArn: "Permissions boundary ARN",
+  AgentsResourcePrefix: "Agents' resource prefix",
+} as const satisfies Partial<Record<(typeof DASHBOARD_STACK_PARAM_NAMES)[number], string>>;
 
 export interface OwnStack {
   /** The full stack ARN the web function was given (`OPSYBOTS_STACK_ID`), or null when unset

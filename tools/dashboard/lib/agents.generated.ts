@@ -55,7 +55,7 @@ export const AGENT_SCAN_MODES: Record<string, string[]> = {
 
 };
 
-export const GENERATED_DEFAULT_ARTIFACT_VERSION = "v2.3.0";
+export const GENERATED_DEFAULT_ARTIFACT_VERSION = "v2.4.0";
 
 // Launch regions, from agents.manifest.json homeRegions. The manifest is the
 // authority: check-agents asserts the CloudFormation launch rule, the RegionToGeo

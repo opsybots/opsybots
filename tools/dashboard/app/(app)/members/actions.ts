@@ -18,6 +18,7 @@ import { assertScopeAllowed } from "./scope-core";
 import { getCognitoAdmin } from "@/lib/people/cognito-admin";
 import { provisionMember, LoginCreateError } from "@/lib/people/provision-member";
 import { isInstallAdmin } from "@/lib/install/install-admin";
+import { DASHBOARD_SETTING_LABELS } from "@/lib/updates/dashboard-stack";
 
 export type ActionResult = { ok: true; notice?: string } | { ok: false; message: string };
 
@@ -64,7 +65,7 @@ export async function changeMemberRole(membershipId: string, role: string): Prom
     );
     return {
       ok: false,
-      message: `${m.email} is the install admin, set by the stack's AdminEmail parameter, so they stay an admin. To change the install admin, update that parameter.`,
+      message: `${m.email} is the install admin, set by ${DASHBOARD_SETTING_LABELS.AdminEmail} on the dashboard's stack, so they stay an admin. To change the install admin, update that setting.`,
     };
   }
 
@@ -364,7 +365,7 @@ export async function resetPassword(membershipId: string): Promise<ActionResult>
           : errorName === "AccessDeniedException"
             ? [
                 "access_denied",
-                "AWS doesn't allow this dashboard to reset passwords. If its stack sets PermissionsBoundaryArn, that policy must allow cognito-idp:AdminUserGlobalSignOut and cognito-idp:AdminSetUserPassword." +
+                `AWS doesn't allow this dashboard to reset passwords. If its stack sets ${DASHBOARD_SETTING_LABELS.PermissionsBoundaryArn}, that policy must allow cognito-idp:AdminUserGlobalSignOut and cognito-idp:AdminSetUserPassword.` +
                   (signedOut ? ` ${m.email} was signed out, but their password is unchanged.` : ""),
               ]
             : [
@@ -444,7 +445,7 @@ export async function removeMember(membershipId: string): Promise<ActionResult> 
   if (isInstallAdmin(m.email)) {
     return refuse(
       "install_admin",
-      `${m.email} is the install admin, set by the stack's AdminEmail parameter. To change the install admin, update that parameter.`,
+      `${m.email} is the install admin, set by ${DASHBOARD_SETTING_LABELS.AdminEmail} on the dashboard's stack. To change the install admin, update that setting.`,
     );
   }
   if (

@@ -9,7 +9,7 @@ export function isStackManaged(a: { managedByStack?: string | null }): boolean {
 
 /** Shown on the account page in place of the reconfigure, disconnect and teardown panels. */
 export const STACK_MANAGED_NOTE =
-  "This account's agents are part of your dashboard's stack. To change them or turn them off, update the dashboard stack's Scan this account settings.";
+  "This account's agents are part of your dashboard's stack. To stop one, pause it in the list on this page. To change the regions they scan or what they know about your organization, update the dashboard's stack.";
 
 /** Returned by the four fleet actions when called for a managed account, even directly. */
 export const STACK_MANAGED_REFUSAL =

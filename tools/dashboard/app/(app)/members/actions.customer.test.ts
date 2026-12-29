@@ -537,7 +537,7 @@ describe("resetPassword", () => {
     expect(await resetPassword("m-2")).toEqual({
       ok: false,
       message:
-        "AWS doesn't allow this dashboard to reset passwords. If its stack sets PermissionsBoundaryArn, that policy must allow cognito-idp:AdminUserGlobalSignOut and cognito-idp:AdminSetUserPassword." +
+        "AWS doesn't allow this dashboard to reset passwords. If its stack sets Permissions boundary ARN, that policy must allow cognito-idp:AdminUserGlobalSignOut and cognito-idp:AdminSetUserPassword." +
         after,
     });
     expect(outsideRows()[0]![3]).toEqual({ reason: "access_denied", step, errorName: "AccessDeniedException" });
@@ -652,7 +652,7 @@ describe("removeMember", () => {
     expect(await removeMember("m-1")).toEqual({
       ok: false,
       message:
-        "owner@example.com is the install admin, set by the stack's AdminEmail parameter. To change the install admin, update that parameter.",
+        "owner@example.com is the install admin, set by Admin email on the dashboard's stack. To change the install admin, update that setting.",
     });
     expect(deleteLogin).not.toHaveBeenCalled();
     expect(outsideRows()[0]![3]).toEqual({ reason: "install_admin" });
@@ -730,7 +730,7 @@ describe("changeMemberRole", () => {
     expect(await changeMemberRole("m-1", "editor")).toEqual({
       ok: false,
       message:
-        "owner@example.com is the install admin, set by the stack's AdminEmail parameter, so they stay an admin. To change the install admin, update that parameter.",
+        "owner@example.com is the install admin, set by Admin email on the dashboard's stack, so they stay an admin. To change the install admin, update that setting.",
     });
     expect(writeRole).not.toHaveBeenCalled();
     expect(outsideRows()).toEqual([

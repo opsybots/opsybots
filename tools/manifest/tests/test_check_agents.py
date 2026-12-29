@@ -358,6 +358,18 @@ def test_unpublished_agent_defaulting_yes_fails(tmp_path):
     assert any('Default: "no"' in e or "default" in e.lower() for e in errs)
 
 
+def test_released_agent_defaulting_no_fails(tmp_path):
+    # Every later agent shipped as "no" because it was not released yet, and nobody turned it on.
+    root = _make_repo(tmp_path, _good_manifest())
+    cfn = root / "cloudformation" / "opsybots-onboarding.yaml"
+    before = cfn.read_text()
+    cfn.write_text(before.replace('DeployCostWatchdog:\n    Type: String\n    Default: "yes"',
+                                  'DeployCostWatchdog:\n    Type: String\n    Default: "no"'))
+    assert cfn.read_text() != before
+    errs = [e for e in run_checks(root, online=False) if "DeployCostWatchdog" in e]
+    assert len(errs) == 1 and "cost-watchdog" in errs[0] and 'must have Default: "yes"' in errs[0], errs
+
+
 # ---- Check 3b: the invoke grants are an explicit per-agent list (#397) -------------------
 
 def test_manager_role_missing_agent_invoke_grant_fails(tmp_path):
@@ -2973,11 +2985,14 @@ def test_what_a_line_comment_holds_does_not_change_the_providers_read(tmp_path, 
 
 # ---- The dashboard template (customer-edition install package spec 4.4, 4.5) ------------------
 
-def _dashboard_template(version: str, boundary: bool = True, choices=("DeployCostWatchdog",),
-                        passed=None) -> str:
-    passed = choices if passed is None else passed
-    params = "".join(f'  {c}:\n    Type: String\n    Default: "yes"\n' for c in choices)
-    passes = "".join(f"        {c}: !Ref {c}\n" for c in passed)
+def _dashboard_template(version: str, boundary: bool = True, passed=None, registered=None, switches=()) -> str:
+    """`passed` is what AgentsStack gets and `registered` what Install is told, as YAML values by agent
+    parameter; `switches` are agent parameters on the form, which should have none."""
+    passed = {"DeployCostWatchdog": '"yes"'} if passed is None else passed
+    registered = passed if registered is None else registered
+    params = "  ScanThisAccount:\n    Type: String\n" + "".join(f"  {s}:\n    Type: String\n" for s in switches)
+    passes = "".join(f"        {k}: {v}\n" for k, v in passed.items())
+    agents = ", ".join(f"{k}: {v}" for k, v in registered.items())
     dep = "ApiDeploymentV" + version[1:].replace(".", "x")
     line = f"      {check_agents.CFN_BOUNDARY_IF}\n" if boundary else ""
     return (
@@ -2988,6 +3003,8 @@ def _dashboard_template(version: str, boundary: bool = True, choices=("DeployCos
         "Resources:\n"
         "  AgentsStack:\n    Type: AWS::CloudFormation::Stack\n    Properties:\n      Parameters:\n"
         f"        ResourcePrefix: x\n{passes}"
+        "  Install:\n    Type: Custom::OpsybotsInstall\n    Properties:\n"
+        f"      ThisAccount: !If [ScansThisAccount, {{Agents: {{{agents}}}}}, !Ref \"AWS::NoValue\"]\n"
         "  DashboardRole:\n    Type: AWS::IAM::Role\n    Properties:\n"
         f"{line}"
         "      Policies:\n        - PolicyName: dashboard\n          PolicyDocument:\n            Statement:\n"
@@ -3039,33 +3056,51 @@ def test_check_24_covers_the_dashboard_template(tmp_path):
     assert len(errors) == 1 and "DashboardRole" in errors[0] and "opsybots-dashboard.yaml" in errors[0], errors
 
 
-def test_check_25_passes_when_every_agent_is_a_choice_and_passed_through(tmp_path):
-    root = _make_repo(tmp_path, _good_manifest())
-    (root / check_agents.DASHBOARD_TEMPLATE).write_text(_dashboard_template(_version(root)))
-    assert [e for e in run_checks(root) if "opsybots-dashboard.yaml" in e] == []
+def _check_25(tmp_path, manifest=None, **template):
+    root = _make_repo(tmp_path, manifest or _good_manifest())
+    (root / check_agents.DASHBOARD_TEMPLATE).write_text(_dashboard_template(_version(root), **template))
+    return [e for e in run_checks(root) if "opsybots-dashboard.yaml" in e]
 
 
-def test_check_25_names_an_agent_the_dashboard_template_does_not_offer(tmp_path):
-    root = _make_repo(tmp_path, _good_manifest())
-    (root / check_agents.DASHBOARD_TEMPLATE).write_text(
-        _dashboard_template(_version(root), choices=(), passed=()))
-    errors = [e for e in run_checks(root) if "opsybots-dashboard.yaml" in e]
-    assert any("DeployCostWatchdog" in e and "not a parameter" in e for e in errors), errors
+def test_check_25_passes_when_every_released_agent_is_on(tmp_path):
+    assert _check_25(tmp_path) == []
 
 
-def test_check_25_names_an_agent_the_agents_stack_does_not_pass(tmp_path):
-    root = _make_repo(tmp_path, _good_manifest())
-    (root / check_agents.DASHBOARD_TEMPLATE).write_text(_dashboard_template(_version(root), passed=()))
-    errors = [e for e in run_checks(root) if "opsybots-dashboard.yaml" in e]
-    assert any("DeployCostWatchdog" in e and "not passed to AgentsStack" in e for e in errors), errors
+def test_check_25_names_an_agent_the_agents_stack_leaves_out(tmp_path):
+    [error] = _check_25(tmp_path, passed={}, registered={"DeployCostWatchdog": '"yes"'})
+    assert "check 25" in error and 'AgentsStack must pass DeployCostWatchdog as "yes"' in error
 
 
-def test_check_25_names_a_choice_no_agent_has(tmp_path):
-    root = _make_repo(tmp_path, _good_manifest())
-    both = ("DeployCostWatchdog", "DeployGhost")
-    (root / check_agents.DASHBOARD_TEMPLATE).write_text(_dashboard_template(_version(root), choices=both))
-    errors = [e for e in run_checks(root) if "opsybots-dashboard.yaml" in e]
-    assert any("DeployGhost" in e and "no agent in the manifest" in e for e in errors), errors
+def test_check_25_names_a_released_agent_left_off(tmp_path):
+    [error] = _check_25(tmp_path, passed={"DeployCostWatchdog": '"no"'}, registered={"DeployCostWatchdog": '"yes"'})
+    assert 'AgentsStack must pass DeployCostWatchdog as "yes"' in error
+
+
+def test_check_25_names_an_agent_install_is_told_nothing_about(tmp_path):
+    # Install writes which agents the account runs from this, so a wrong value is a wrong Accounts page.
+    [error] = _check_25(tmp_path, passed={"DeployCostWatchdog": '"yes"'}, registered={})
+    assert "Install's ThisAccount must pass DeployCostWatchdog as \"yes\"" in error
+
+
+def test_check_25_keeps_an_unreleased_agent_off(tmp_path):
+    m = _good_manifest()
+    m["agents"][0]["onboardable"] = False
+    errors = _check_25(tmp_path, m)
+    assert len(errors) == 2 and all('must pass DeployCostWatchdog as "no"' in e for e in errors), errors
+
+
+def test_check_25_refuses_an_unquoted_yes_which_yaml_reads_as_true(tmp_path):
+    assert len(_check_25(tmp_path, passed={"DeployCostWatchdog": "yes"})) == 2
+
+
+def test_check_25_names_a_value_no_agent_has(tmp_path):
+    errors = _check_25(tmp_path, passed={"DeployCostWatchdog": '"yes"', "DeployGhost": '"yes"'})
+    assert len(errors) == 2 and all("DeployGhost" in e and "no agent in the manifest" in e for e in errors), errors
+
+
+def test_check_25_refuses_a_switch_on_the_dashboard_form(tmp_path):
+    [error] = _check_25(tmp_path, switches=("DeployCostWatchdog",))
+    assert "DeployCostWatchdog" in error and "not a setting" in error
 
 
 # --- Check 26: every action an agent records as refused is granted by its role -----------------

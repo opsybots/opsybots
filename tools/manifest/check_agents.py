@@ -1060,7 +1060,9 @@ def run_checks(repo_root: Path, *, online: bool = False, head_status=_http_head_
                     "tools/dashboard/lib/practices.generated.ts is stale - run `make sync-agents`"
                 )
 
-    # Check 3: structural completeness (bidirectional) + CFN block presence + unpublished-default rule
+    # Check 3: structural completeness (bidirectional) + CFN block presence + the default follows
+    # `onboardable`: an agent that is not released yet is off, and a released one is on. Without the
+    # second half every agent after the first four stayed off, because nothing said to turn it on.
     cfn_path = repo_root / "cloudformation" / "opsybots-onboarding.yaml"
     cfn = cfn_path.read_text() if cfn_path.exists() else ""
     manifest_ids = {a.id for a in m.agents}
@@ -1076,10 +1078,12 @@ def run_checks(repo_root: Path, *, online: bool = False, head_status=_http_head_
         block = _cfn_param_block(cfn, a.cfn_param)
         if block is None:
             errors.append(f"agent {a.id}: CFN parameter {a.cfn_param} not found in opsybots-onboarding.yaml")
-        elif not a.onboardable:
+        else:
             mdef = re.search(r'Default:\s*"?(yes|no)"?', block)
-            if not mdef or mdef.group(1) != "no":
-                errors.append(f"agent {a.id}: not onboardable, so CFN {a.cfn_param} must have Default: \"no\"")
+            want = "yes" if a.onboardable else "no"
+            if not mdef or mdef.group(1) != want:
+                state = "onboardable" if a.onboardable else "not onboardable"
+                errors.append(f"agent {a.id}: {state}, so CFN {a.cfn_param} must have Default: \"{want}\"")
         if f"Create{base}:" not in cfn:
             errors.append(f"agent {a.id}: CFN condition Create{base} not found")
         if f"{base}Function:" not in cfn:
@@ -1340,28 +1344,29 @@ def run_checks(repo_root: Path, *, online: bool = False, head_status=_http_head_
             if stale:
                 errors.append(f"{DASHBOARD_TEMPLATE}'s version lines are not {m.artifact_version}: run make sync-agents")
 
-    # Check 25: the dashboard template offers and passes every agent (one-stack design).
+    # Check 25: the dashboard template runs every released agent in its own account, tells Install the
+    # same, and has no switch for one on its form. The values are quoted: a bare yes is YAML's true.
     if dash.exists():
-        want = {a.cfn_param for a in m.agents}
+        want = {a.cfn_param: "yes" if a.onboardable else "no" for a in m.agents}
         try:
             doc = load_cfn(dash.read_text())
-            offered = {k for k in (doc.get("Parameters") or {}) if k.startswith("Deploy")}
-            props = ((doc.get("Resources") or {}).get("AgentsStack") or {}).get("Properties") or {}
-            passed = props.get("Parameters") or {}
+            switches = sorted(k for k in doc["Parameters"] if k.startswith("Deploy"))
+            given = {
+                "AgentsStack": doc["Resources"]["AgentsStack"]["Properties"]["Parameters"],
+                "Install's ThisAccount": doc["Resources"]["Install"]["Properties"]["ThisAccount"]["Fn::If"][1]["Agents"],
+            }
+            given = {where: {k: v for k, v in values.items() if k.startswith("Deploy")} for where, values in given.items()}
         except Exception as e:  # unparseable or odd shape: say so rather than crash the gate
-            errors.append(f"{DASHBOARD_TEMPLATE}: check 25 could not read its Parameters or AgentsStack: {e}")
+            errors.append(f"{DASHBOARD_TEMPLATE}: check 25 could not read its Parameters, AgentsStack or Install: {e!r}")
         else:
-            for name in sorted(want - offered):
-                errors.append(f"{DASHBOARD_TEMPLATE}: check 25: agent parameter {name} is not a parameter of the template")
-            for name in sorted(offered - want):
-                errors.append(f"{DASHBOARD_TEMPLATE}: check 25: parameter {name} matches no agent in the manifest")
-            for name in sorted(want):
-                if passed.get(name) != {"Ref": name}:
-                    errors.append(
-                        f"{DASHBOARD_TEMPLATE}: check 25: {name} is not passed to AgentsStack as `!Ref {name}`"
-                    )
-            for name in sorted(k for k in passed if k.startswith("Deploy") and k not in want):
-                errors.append(f"{DASHBOARD_TEMPLATE}: check 25: AgentsStack passes {name}, which no agent in the manifest has")
+            for name in switches:
+                errors.append(f"{DASHBOARD_TEMPLATE}: check 25: {name} is not a setting of the dashboard's form; pass its value to AgentsStack")
+            for where, values in given.items():
+                for name in sorted(want):
+                    if values.get(name) != want[name]:
+                        errors.append(f'{DASHBOARD_TEMPLATE}: check 25: {where} must pass {name} as "{want[name]}"')
+                for name in sorted(set(values) - set(want)):
+                    errors.append(f"{DASHBOARD_TEMPLATE}: check 25: {where} passes {name}, which no agent in the manifest has")
 
     # Check 6: fleet-wide runtime settings present in the template (#185, #200).
     # These are near-identical edits across ten places, so a missed one is invisible without

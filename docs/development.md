@@ -219,9 +219,11 @@ ships no `suppress.py`, so there is no CLI yet to author them for it.)
 Mirror an existing one: a new `agents/<name>/` uv project depending on `opsybots-agents` via
 `[tool.uv.sources]`; an agent-specific `scanners.py`, system prompt, and severity rubric; a
 `lambda_handler` with the `handler_multiregion` entrypoint the template calls; the agent's resources
-in `cloudformation/opsybots-onboarding.yaml` (a `Deploy<Agent>` parameter and its condition, a
+in `cloudformation/opsybots-onboarding.yaml` (a `Deploy<Agent>` parameter, `"no"` until a release
+offers the agent and `"yes"` from then on, and its condition, a
 role that reads what it scans and writes only its own `agent_id=<name>/` findings (and its own `_inventory/` file, if it keeps one), a log group, a signed function
-and its schedule); and one entry in `agents.manifest.json`. `make sync-agents` and `make lock`
+and its schedule); the same `"no"` or `"yes"` twice in `cloudformation/opsybots-dashboard.yaml`
+(`AgentsStack` and `Install`); and one entry in `agents.manifest.json`. `make sync-agents` and `make lock`
 regenerate what derives from the manifest, and `make check-agents` fails on anything still missing.
 **Do a Cost-Explorer / discovery pass against the target account first**: a spec's service list is
 reliably incomplete.

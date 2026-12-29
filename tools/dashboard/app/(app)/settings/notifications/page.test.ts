@@ -65,7 +65,7 @@ describe("/settings/notifications", () => {
     vi.stubEnv("REPORT_FROM_EMAIL", undefined);
     const html = await render();
     expect(html).toContain("Email is not set up on this install, so nobody gets the weekly report by email");
-    expect(html).toContain("ReportSenderEmail");
+    expect(html).toContain("Report sender email");
     expect(html).toContain("Amazon SES in this AWS account");
     expect(html).toContain("production access");
     // The choice stays, so it is already made when someone sets email up.

@@ -58,7 +58,7 @@ You need an AWS account and permission to create stacks and IAM roles in it.
    short form, then send the model one message. [DEPLOY.md](DEPLOY.md#prerequisites) has the details.
 2. **Launch the dashboard's stack.** The [install guide](https://opsybots.com/docs/install/) has a button for each
    region that opens CloudFormation with the newest release filled in. Enter a name for your organization and your
-   email address. It takes about 10 minutes. Unless you choose otherwise, it also sets up four of the agents to
+   email address. It takes about 10 minutes. Unless you choose otherwise, it also sets up all the agents to
    scan the account it is in.
 3. **Sign in.** AWS emails you a temporary password.
 4. **Connect more accounts** from the dashboard's AWS Connections page, if you have them.

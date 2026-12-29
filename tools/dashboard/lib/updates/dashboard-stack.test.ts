@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { DASHBOARD_ROOT } from "@/test/source-scan";
 import {
+  DASHBOARD_SETTING_LABELS,
   DASHBOARD_STACK_PARAM_NAMES,
   dashboardLinkPrefilled,
   dashboardStackConsoleUrl,
@@ -219,8 +220,8 @@ describe("dashboardUpdateCli", () => {
     expect(cli).not.toContain("\n");
   });
 
-  it("names every one of the 32 parameters exactly once, each as UsePreviousValue", () => {
-    expect(DASHBOARD_STACK_PARAM_NAMES).toHaveLength(32);
+  it("names every one of the 20 parameters exactly once, each as UsePreviousValue", () => {
+    expect(DASHBOARD_STACK_PARAM_NAMES).toHaveLength(20);
     const cli = dashboardUpdateCli("us-east-1", "opsybots-dashboard", URL);
     for (const name of DASHBOARD_STACK_PARAM_NAMES) {
       const token = `ParameterKey=${name},UsePreviousValue=true`;
@@ -261,8 +262,8 @@ describe("dashboardUpdateCli", () => {
 });
 
 /**
- * Every parameter a shipped dashboard template has ever declared, except LicenseKey, which v2.0.0
- * dropped (lib/updates/dashboard-stack.ts says what that costs an older dashboard). A shipped parameter is never removed
+ * Every parameter a shipped dashboard template has ever declared, except the ones in DROPPED_PARAMETERS
+ * below (lib/updates/dashboard-stack.ts says what those cost an older dashboard). A shipped parameter is never removed
  * while any supported update source still names it: updates skip releases, and every older dashboard's
  * update command names every parameter it shipped with as UsePreviousValue, which CloudFormation refuses
  * for a parameter the new template lacks, so that customer's update would fail. Add a name here when a
@@ -284,6 +285,20 @@ const EVER_SHIPPED_PARAMETERS = [
   "AdditionalSigningProfileArns",
   "ScanThisAccount",
   "ScanRegions",
+  "OrgContext",
+  "AgentsResourcePrefix",
+  "AgentsExternalId",
+  "EnableAgentAccess",
+  "CheckForUpdates",
+] as const;
+
+/**
+ * The parameters dropped on purpose, each release's decision written down in lib/updates/dashboard-stack.ts:
+ * LicenseKey in v2.0.0, the rest in the release after v2.3.0. A name here must never come back with
+ * another meaning, because an older dashboard's command would then apply a value nobody chose for it.
+ */
+const DROPPED_PARAMETERS = [
+  "LicenseKey",
   "DeployCostWatchdog",
   "DeployIamAuditor",
   "DeploySecurityScanner",
@@ -294,17 +309,34 @@ const EVER_SHIPPED_PARAMETERS = [
   "DeploySunsetScanner",
   "DeployThreatScanner",
   "DeployQuantumScanner",
-  "OrgContext",
-  "AgentsResourcePrefix",
-  "AgentsExternalId",
   "AgentsTemplateUrl",
   "AgentsArtifactVersion",
-  "EnableAgentAccess",
-  "CheckForUpdates",
 ] as const;
 
+/** The labels CloudFormation's form shows, by parameter, from the template's ParameterLabels. */
+function templateLabels(): Map<string, string> {
+  const text = readFileSync(DASHBOARD_TEMPLATE, "utf8");
+  const block = text.slice(text.indexOf("    ParameterLabels:\n"), text.indexOf("\nParameters:\n"));
+  return new Map([...block.matchAll(/^ {6}(\w+): \{ default: "?([^"}]+?)"? \}$/gm)].map((m) => [m[1]!, m[2]!]));
+}
+
+describe("DASHBOARD_SETTING_LABELS", () => {
+  it("are the names the CloudFormation form shows, so a page never sends anyone to a setting they cannot find", () => {
+    const labels = templateLabels();
+    expect(labels.size).toBe(DASHBOARD_STACK_PARAM_NAMES.length);
+    for (const [name, label] of Object.entries(DASHBOARD_SETTING_LABELS)) {
+      expect(labels.get(name), name).toBe(label);
+    }
+  });
+});
+
 describe("DASHBOARD_STACK_PARAM_NAMES", () => {
-  it("keeps every parameter a shipped template ever declared, so an older dashboard's command still applies", () => {
+  it("leaves out every parameter that was dropped", () => {
+    const declared = new Set(templateParameterNames());
+    expect(DROPPED_PARAMETERS.filter((name) => declared.has(name))).toEqual([]);
+  });
+
+  it("keeps every parameter a shipped template ever declared, except those dropped on purpose", () => {
     const declared = new Set(templateParameterNames());
     for (const name of EVER_SHIPPED_PARAMETERS) {
       expect(declared.has(name), `${name} was shipped and is gone from the template`).toBe(true);

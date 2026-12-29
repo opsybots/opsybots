@@ -48,8 +48,8 @@ describe("buildUpgradeStackCli", () => {
   });
   // A stack made before an agent existed has no Deploy<Agent> parameter, and CloudFormation refuses
   // UsePreviousValue for one the stack lacks, so a fixed list failed every update across a new-agent
-  // boundary. Naming nothing but ArtifactVersion leaves each new parameter to its default, "no" for
-  // an agent. It also fails safe when the read prints nothing: DashboardPrincipalArn and ExternalId
+  // boundary. Naming nothing but ArtifactVersion leaves each new parameter to its default, "yes" for
+  // a released agent. It also fails safe when the read prints nothing: DashboardPrincipalArn and ExternalId
   // have no default, so CloudFormation refuses the update rather than reset anything.
   it("names no parameter of its own beyond ArtifactVersion", () => {
     const named = [...cli.matchAll(/ParameterKey=(\w+)/g)].map((m) => m[1]);

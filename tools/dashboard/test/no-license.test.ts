@@ -19,7 +19,7 @@ const ALLOWED: readonly { file: string; line: RegExp; why: string }[] = [
   { file: "next.config.ts", line: /versions before v2\.0\.0 had for a license/, why: "the redirects' comment" },
   { file: "next.config.ts", line: /^\{ source: "(\/settings)?\/license", destination: "\/(settings)?", permanent: false \},$/, why: "old bookmarks" },
   { file: "lib/install/prepare.ts", line: /that took a LicenseKey carries one in its old properties, and it is not read\./, why: "what an update from v1.8.0 sends" },
-  { file: "lib/updates/dashboard-stack.ts", line: /v2\.0\.0 dropped LicenseKey, the one exception\./, why: "the shipped-parameter rule's one exception" },
+  { file: "lib/updates/dashboard-stack.ts", line: /There are two exceptions\. v2\.0\.0 dropped LicenseKey\./, why: "an exception to the shipped-parameter rule" },
   { file: "lib/tenancy/schema.ts", line: /installed_?licenses|The licenses an install held|finds its license, and|by the license check-in/i, why: "the table stays, for a rollback to v1.8.0" },
   { file: "lib/tenancy/dsql.integration.ts", line: /^"installed_licenses",$/, why: "the same table, in the live test's reset" },
   { file: "package.json", line: /^"license": "Apache-2\.0",$/, why: "the source code's own license" },

@@ -77,7 +77,7 @@ describe("/settings/agent-access, on", () => {
     expect(html).not.toContain("AWS Ops Agent");
     expect(html).not.toContain("ops-client-id-222");
     expect(html).not.toContain("auth.example.test");
-    expect(html).not.toContain("EnableAgentAccess");
+    expect(html).not.toMatch(/Set <code/);
     expect(html).not.toContain("Agent access is off");
   });
 
@@ -191,7 +191,7 @@ describe("/settings/agent-access, off", () => {
     setEnv({ OPSYBOTS_STACK_ID: STACK_ID, AWS_REGION: "us-east-1" });
     const html = await render();
     expect(html).toContain("Agent access is off.");
-    expect(html).toMatch(/Set <code[^>]*>EnableAgentAccess<\/code> to <code[^>]*>yes<\/code>\./);
+    expect(html).toMatch(/Set <code[^>]*>Agent access<\/code> to <code[^>]*>yes<\/code>\./);
     expect(html).toContain("us-east-1.console.aws.amazon.com/cloudformation/home?region=us-east-1#/stacks/stackinfo?stackId=");
     expect(html).toContain(`Choose ${UPDATE_STACK}, then ${MAKE_A_DIRECT_UPDATE}.`);
     expect(html).toContain(`Choose ${USE_EXISTING_TEMPLATE}, then ${NEXT}.`);
@@ -208,7 +208,7 @@ describe("/settings/agent-access, off", () => {
     setEnv({});
     const html = await render();
     expect(html).toContain("Agent access is off.");
-    expect(html).toContain("EnableAgentAccess");
+    expect(html).toMatch(/Set <code[^>]*>Agent access<\/code>/);
     expect(html).not.toContain("console.aws.amazon.com");
     expect(html).not.toContain("undefined");
     expect(html).not.toContain("null");
@@ -219,7 +219,7 @@ describe("/settings/agent-access, off", () => {
     h.role = "viewer";
     const html = await render();
     expect(html).toContain("Agent access is off. An admin can turn it on.");
-    expect(html).not.toContain("EnableAgentAccess");
+    expect(html).not.toMatch(/Set <code/);
     expect(html).not.toContain("console.aws.amazon.com");
     expect(html).not.toContain("Disconnect my agents");
   });
